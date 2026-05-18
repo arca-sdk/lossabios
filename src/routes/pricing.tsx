@@ -1,4 +1,15 @@
 import { createFileRoute } from '@tanstack/react-router'
+import {
+  CakeSlice,
+  CupSoda,
+  Info,
+  Moon,
+  Scale,
+  Soup,
+  Sparkles,
+  Sun,
+  UtensilsCrossed,
+} from 'lucide-react'
 
 import {
   Table,
@@ -8,6 +19,15 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
+import { Separator } from '@/components/ui/separator'
 import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/pricing')({ component: Pricing })
@@ -50,9 +70,9 @@ const RAMEN: Array<RamenItem> = [
 ]
 
 type BeverageItem = {
-  name: string;
-  price: string;
-  flavors?: Array<string>;
+  name: string
+  price: string
+  flavors?: Array<string>
 }
 
 const BEVERAGES: Array<BeverageItem> = [
@@ -104,42 +124,99 @@ const PRICING: Record<string, Price> = {
   sun: { lunch: flat('32.000'), dinner: flat('32.000') },
 }
 
+/* --------------------------------------------------------------------------
+ * Brand palette helpers
+ *
+ * The Los Sabios logo uses warm browns (#7c6344) on a soft cream (#f0eada).
+ * We lean into those tones so the FONDO.svg texture and the logo watermark
+ * feel cohesive with the page.
+ * ------------------------------------------------------------------------ */
+const brandText = 'text-[#5a4830]'
+const brandAccent = 'text-[#7c6344]'
+
+function PriceTag({
+  slot,
+  size = 'md',
+  showLabel = true,
+}: {
+  slot: Slot
+  size?: 'sm' | 'md' | 'lg'
+  showLabel?: boolean
+}) {
+  if (slot.kind === 'closed') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-[#e9dec5]/70 px-2.5 py-0.5 text-xs font-medium italic text-[#7c6344]/70">
+        Cerrado
+      </span>
+    )
+  }
+
+  const isWeight = slot.kind === 'weight'
+  const priceSize =
+    size === 'lg'
+      ? 'text-2xl sm:text-3xl'
+      : size === 'sm'
+        ? 'text-base'
+        : 'text-xl sm:text-2xl'
+
+  const label = showLabel ? (isWeight ? 'por kilo' : 'tenedor libre') : null
+
+  return (
+    <span className="inline-flex flex-col items-start leading-none">
+      <span className="inline-flex items-baseline gap-1">
+        <span className="text-[0.65em] font-medium text-[#7c6344]/70">$</span>
+        <span className={cn('font-semibold tabular-nums', brandText, priceSize)}>
+          {slot.amount}
+        </span>
+      </span>
+      {label && (
+        <span className="mt-1 text-[10px] font-medium uppercase tracking-wider text-[#7c6344]/70">
+          {label}
+        </span>
+      )}
+    </span>
+  )
+}
+
 function PriceCell({ slot }: { slot: Slot }) {
   const isClosed = slot.kind === 'closed'
   return (
     <TableCell
       className={cn(
-        'border border-border px-2 py-4 text-center align-middle',
-        isClosed ? 'bg-muted/60 text-muted-foreground' : 'bg-background/70',
+        'border border-[#7c6344]/15 px-2 py-4 text-center align-middle transition-colors',
+        isClosed
+          ? 'bg-[#e9dec5]/40 text-[#7c6344]/60'
+          : 'bg-white/55 hover:bg-white/75',
       )}
     >
-      {slot.kind === 'closed' ? (
-        <span className="text-base font-semibold italic">Cerrado</span>
-      ) : (
-        <span className="flex flex-col items-center leading-tight">
-          <span className="text-xl font-semibold tabular-nums sm:text-2xl">
-            ${slot.amount}
-          </span>
-          {slot.kind === 'weight' && (
-            <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground sm:text-xs">
-              / kg
-            </span>
-          )}
-        </span>
-      )}
+      <div className="flex flex-col items-center gap-1.5">
+        <PriceTag slot={slot} />
+      </div>
     </TableCell>
   )
 }
 
-function MobilePrice({ slot }: { slot: Slot }) {
-  if (slot.kind === 'closed') return null
+function SectionHeader({
+  icon: Icon,
+  title,
+  description,
+}: {
+  icon: React.ComponentType<{ className?: string }>
+  title: string
+  description: string
+}) {
   return (
-    <span className="inline-flex items-baseline gap-1">
-      <span className="text-xl font-semibold tabular-nums">${slot.amount}</span>
-      {slot.kind === 'weight' && (
-        <span className="text-xs font-medium text-muted-foreground">/ kg</span>
-      )}
-    </span>
+    <CardHeader className="text-center">
+      <div className="mx-auto mb-2 flex size-12 items-center justify-center rounded-full bg-[#f0eada] ring-1 ring-[#7c6344]/20">
+        <Icon className={cn('size-6', brandAccent)} />
+      </div>
+      <CardTitle className={cn('text-3xl font-bold tracking-tight', brandText)}>
+        {title}
+      </CardTitle>
+      <CardDescription className="text-[#7c6344]/80">
+        {description}
+      </CardDescription>
+    </CardHeader>
   )
 }
 
@@ -149,7 +226,7 @@ function Pricing() {
       className="relative min-h-screen w-full bg-cover bg-center bg-no-repeat bg-fixed"
       style={{ backgroundImage: "url('/FONDO.svg')" }}
     >
-      {/* Decorative logo watermark — layered above FONDO.svg but behind the content. */}
+      {/* Decorative logo watermark — layered above FONDO.svg but behind content. */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-0 bg-center bg-no-repeat opacity-15 mix-blend-multiply"
@@ -158,381 +235,299 @@ function Pricing() {
           backgroundSize: 'min(70vmin, 720px)',
         }}
       />
-      <div className="relative z-10 mx-auto max-w-5xl p-8">
-        <header className="mb-8 text-center">
-        <h1 className="text-4xl font-bold tracking-tight">Precios</h1>
-          <p className="mt-2 text-muted-foreground">
-            Buffet libre — por persona. El mismo gran menú en cada servicio.
-          </p>
+
+      {/* Soft cream wash to lift content readability on top of FONDO.svg. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 bg-linear-to-b from-[#f7f1e2]/30 via-transparent to-[#f7f1e2]/40"
+      />
+
+      <div className="relative z-10 mx-auto max-w-5xl px-4 py-12 sm:px-6 sm:py-16">
+        {/* ----- Hero ----- */}
+        <header className="mb-12 text-center">
+          <div className="mx-auto mb-6 flex size-20 items-center justify-center rounded-full bg-[#f0eada] shadow-md ring-1 ring-[#7c6344]/20 sm:size-24">
+            <img
+              src="/LOGOS  (6).svg"
+              alt="Los Sabios"
+              className="size-16 sm:size-20"
+            />
+          </div>
+          <h1
+            className={cn(
+              'text-4xl font-bold tracking-tight sm:text-5xl',
+              brandText,
+            )}
+          >
+            Precios
+          </h1>
         </header>
 
-        {/* Desktop / tablet table */}
-        <div className="hidden overflow-hidden rounded-lg border border-border bg-background/80 shadow-lg backdrop-blur-md md:block">
-          <Table className="table-fixed border-collapse">
-            <colgroup>
-              {/* "Servicio" column is narrower; the 7 day columns share the rest equally (86% / 7 ≈ 12.2857%). */}
-              <col className="w-[14%]" />
-              {DAYS.map((day) => (
-                <col key={day.key} className="w-[12.2857%]" />
-              ))}
-            </colgroup>
-            <TableHeader>
-              <TableRow className="bg-muted/90 hover:bg-muted/90">
-                <TableHead
-                  scope="col"
-                  className="border border-border px-2 py-3 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground sm:text-sm"
-                >
-                  Servicio
-                </TableHead>
-                {DAYS.map((day) => {
-                  const isClosed =
-                    PRICING[day.key].lunch.kind === 'closed' &&
-                    PRICING[day.key].dinner.kind === 'closed'
-                  return (
+        {/* ----- Weekly schedule ----- */}
+        <Card className="mb-10 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
+          <SectionHeader
+            icon={UtensilsCrossed}
+            title="Tenedor libre y comida por peso"
+            description=""
+          />
+          <CardContent>
+            {/* Desktop / tablet table */}
+            <div className="hidden overflow-hidden rounded-lg border border-[#7c6344]/15 bg-white/40 md:block">
+              <Table className="table-fixed border-collapse">
+                <colgroup>
+                  <col className="w-[14%]" />
+                  {DAYS.map((day) => (
+                    <col key={day.key} className="w-[12.2857%]" />
+                  ))}
+                </colgroup>
+                <TableHeader>
+                  <TableRow className="bg-[#f0eada]/70 hover:bg-[#f0eada]/70">
                     <TableHead
-                      key={day.key}
                       scope="col"
                       className={cn(
-                        'border border-border px-2 py-3 text-center text-sm font-semibold',
-                        isClosed && 'text-muted-foreground',
+                        'border border-[#7c6344]/15 px-2 py-3 text-left text-xs font-semibold uppercase tracking-wider',
+                        brandAccent,
                       )}
                     >
-                      <span className="block">{day.short}</span>
+                      Servicio
                     </TableHead>
-                  )
-                })}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              <TableRow>
-                <TableHead
-                  scope="row"
-                  className="border border-border bg-muted/70 px-2 py-4 text-left text-sm font-medium"
-                >
-                  Almuerzo
-                  <span className="block text-xs font-normal text-muted-foreground">
-                    Mediodía
-                  </span>
-                </TableHead>
-                {DAYS.map((day) => (
-                  <PriceCell key={day.key} slot={PRICING[day.key].lunch} />
-                ))}
-              </TableRow>
-              <TableRow>
-                <TableHead
-                  scope="row"
-                  className="border border-border bg-muted/70 px-2 py-4 text-left text-sm font-medium"
-                >
-                  Cena
-                  <span className="block text-xs font-normal text-muted-foreground">
-                    Noche
-                  </span>
-                </TableHead>
-                {DAYS.map((day) => (
-                  <PriceCell key={day.key} slot={PRICING[day.key].dinner} />
-                ))}
-              </TableRow>
-            </TableBody>
-          </Table>
-        </div>
+                    {DAYS.map((day) => {
+                      const isClosed =
+                        PRICING[day.key].lunch.kind === 'closed' &&
+                        PRICING[day.key].dinner.kind === 'closed'
+                      return (
+                        <TableHead
+                          key={day.key}
+                          scope="col"
+                          className={cn(
+                            'border border-[#7c6344]/15 px-2 py-3 text-center text-sm font-semibold',
+                            isClosed
+                              ? 'text-[#7c6344]/50'
+                              : brandText,
+                          )}
+                        >
+                          <span className="block uppercase tracking-wide">
+                            {day.short}
+                          </span>
+                        </TableHead>
+                      )
+                    })}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <TableRow>
+                    <TableHead
+                      scope="row"
+                      className={cn(
+                        'border border-[#7c6344]/15 bg-[#f0eada]/50 px-3 py-4 text-left text-sm font-semibold',
+                        brandText,
+                      )}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Sun className={cn('size-4', brandAccent)} />
+                        Almuerzo
+                      </span>
+                    </TableHead>
+                    {DAYS.map((day) => (
+                      <PriceCell key={day.key} slot={PRICING[day.key].lunch} />
+                    ))}
+                  </TableRow>
+                  <TableRow>
+                    <TableHead
+                      scope="row"
+                      className={cn(
+                        'border border-[#7c6344]/15 bg-[#f0eada]/50 px-3 py-4 text-left text-sm font-semibold',
+                        brandText,
+                      )}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Moon className={cn('size-4', brandAccent)} />
+                        Cena
+                      </span>
+                    </TableHead>
+                    {DAYS.map((day) => (
+                      <PriceCell key={day.key} slot={PRICING[day.key].dinner} />
+                    ))}
+                  </TableRow>
+                </TableBody>
+              </Table>
+            </div>
 
-        {/* Mobile stacked layout */}
-        <div className="grid gap-3 md:hidden">
-          {DAYS.map((day) => {
-            const { lunch, dinner } = PRICING[day.key]
-            const isClosed =
-              lunch.kind === 'closed' && dinner.kind === 'closed'
-            return (
-              <div
-                key={day.key}
-                className={cn(
-                  'rounded-lg border border-border p-4 shadow-md backdrop-blur-md',
-                  isClosed ? 'bg-muted/70' : 'bg-background/80',
-                )}
-              >
-                <div className="mb-2 flex items-center justify-between">
-                  <h2 className="text-lg font-semibold">{day.long}</h2>
-                  {isClosed && (
-                    <span className="text-sm italic text-muted-foreground">
-                      Cerrado
-                    </span>
+            {/* Mobile stacked layout */}
+            <div className="grid gap-3 md:hidden">
+              {DAYS.map((day) => {
+                const { lunch, dinner } = PRICING[day.key]
+                const isClosed =
+                  lunch.kind === 'closed' && dinner.kind === 'closed'
+                return (
+                  <Card
+                    key={day.key}
+                    className={cn(
+                      'border-[#7c6344]/15 shadow-sm transition-colors',
+                      isClosed
+                        ? 'bg-[#e9dec5]/40'
+                        : 'bg-white/70 backdrop-blur-sm',
+                    )}
+                  >
+                    <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                      <CardTitle
+                        className={cn(
+                          'text-lg font-semibold',
+                          isClosed ? 'text-[#7c6344]/60' : brandText,
+                        )}
+                      >
+                        {day.long}
+                      </CardTitle>
+                      {isClosed && (
+                        <Badge
+                          variant="outline"
+                          className="border-[#7c6344]/25 bg-[#f0eada]/60 italic text-[#7c6344]/70"
+                        >
+                          Cerrado
+                        </Badge>
+                      )}
+                    </CardHeader>
+                    {!isClosed && (
+                      <CardContent>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="rounded-md border border-[#7c6344]/15 bg-white/60 p-3">
+                            <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#7c6344]/80">
+                              <Sun className="size-3.5" />
+                              Almuerzo
+                            </div>
+                            {lunch.kind === 'closed' ? (
+                              <PriceTag slot={lunch} />
+                            ) : (
+                              <div className="flex flex-col items-start gap-1.5">
+                                <PriceTag slot={lunch} size="md" />
+                              </div>
+                            )}
+                          </div>
+                          <div className="rounded-md border border-[#7c6344]/15 bg-white/60 p-3">
+                            <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#7c6344]/80">
+                              <Moon className="size-3.5" />
+                              Cena
+                            </div>
+                            {dinner.kind === 'closed' ? (
+                              <PriceTag slot={dinner} />
+                            ) : (
+                              <div className="flex flex-col items-start gap-1.5">
+                                <PriceTag slot={dinner} size="md" />
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </CardContent>
+                    )}
+                  </Card>
+                )
+              })}
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* ----- Ramen ----- */}
+        <Card className="mb-10 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
+          <SectionHeader
+            icon={Soup}
+            title="Ramen"
+            description="Disponible en individual y en combo"
+          />
+          <CardContent>
+            <ul className="divide-y divide-[#7c6344]/10 rounded-lg border border-[#7c6344]/15 bg-white/40">
+              {RAMEN.map((item) => (
+                <li
+                  key={item.name}
+                  className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <h3 className={cn('text-lg font-semibold', brandText)}>
+                    {item.name}
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-2 sm:gap-4">
+                    <div className="flex items-center gap-2 rounded-md bg-[#f0eada]/60 px-3 py-1.5">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7c6344]/80">
+                        Individual
+                      </span>
+                      <PriceTag slot={flat(item.small)} size="sm" showLabel={false} />
+                    </div>
+                    <div className="flex items-center gap-2 rounded-md bg-[#f0eada]/60 px-3 py-1.5">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7c6344]/80">
+                        Combo
+                      </span>
+                      <PriceTag slot={flat(item.big)} size="sm" showLabel={false} />
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+
+        {/* ----- Beverages ----- */}
+        <Card className="mb-10 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
+          <SectionHeader
+            icon={CupSoda}
+            title="Bebidas"
+            description="Refrescos, jugos y más."
+          />
+          <CardContent>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {BEVERAGES.map((item) => (
+                <div
+                  key={item.name}
+                  className="rounded-lg border border-[#7c6344]/15 bg-white/55 p-4 transition-colors hover:bg-white/75"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <h3 className={cn('text-base font-semibold', brandText)}>
+                      {item.name}
+                    </h3>
+                    <PriceTag slot={flat(item.price)} size="sm" showLabel={false} />
+                  </div>
+                  {item.flavors && (
+                    <>
+                      <Separator className="my-2.5 bg-[#7c6344]/10" />
+                      <ul className="flex flex-wrap gap-1.5">
+                        {item.flavors.map((flavor) => (
+                          <li key={flavor}>
+                            <Badge
+                              variant="secondary"
+                              className="border-[#7c6344]/15 bg-[#f0eada]/70 font-normal text-[#7c6344]"
+                            >
+                              {flavor}
+                            </Badge>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
                   )}
                 </div>
-                {!isClosed && (
-                  <dl className="grid grid-cols-2 gap-2 text-sm">
-                    <div>
-                      <dt className="text-muted-foreground">
-                        Almuerzo (mediodía)
-                      </dt>
-                      <dd>
-                        {lunch.kind === 'closed' ? (
-                          <span className="text-sm italic text-muted-foreground">
-                            Cerrado
-                          </span>
-                        ) : (
-                          <MobilePrice slot={lunch} />
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted-foreground">Cena (noche)</dt>
-                      <dd>
-                        {dinner.kind === 'closed' ? (
-                          <span className="text-sm italic text-muted-foreground">
-                            Cerrado
-                          </span>
-                        ) : (
-                          <MobilePrice slot={dinner} />
-                        )}
-                      </dd>
-                    </div>
-                  </dl>
-                )}
-              </div>
-            )
-          })}
-        </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
 
-        {/* Ramen section */}
-        <section className="mt-10">
-          <header className="mb-4 text-center">
-            <h2 className="text-3xl font-bold tracking-tight">Ramen</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Disponible en tamaño chico y grande.
-            </p>
-          </header>
-
-          {/* Desktop / tablet table */}
-          <div className="hidden overflow-hidden rounded-lg border border-border bg-background/80 shadow-lg backdrop-blur-md sm:block">
-            <Table className="table-fixed border-collapse">
-              <colgroup>
-                <col className="w-[40%]" />
-                <col className="w-[30%]" />
-                <col className="w-[30%]" />
-              </colgroup>
-              <TableHeader>
-                <TableRow className="bg-muted/90 hover:bg-muted/90">
-                  <TableHead
-                    scope="col"
-                    className="border border-border px-2 py-3 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground sm:text-sm"
-                  >
-                    Variedad
-                  </TableHead>
-                  <TableHead
-                    scope="col"
-                    className="border border-border px-2 py-3 text-center text-sm font-semibold"
-                  >
-                    Chico
-                  </TableHead>
-                  <TableHead
-                    scope="col"
-                    className="border border-border px-2 py-3 text-center text-sm font-semibold"
-                  >
-                    Grande
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {RAMEN.map((item) => (
-                  <TableRow key={item.name}>
-                    <TableHead
-                      scope="row"
-                      className="border border-border bg-muted/70 px-2 py-4 text-left text-sm font-medium"
-                    >
-                      {item.name}
-                    </TableHead>
-                    <PriceCell slot={flat(item.small)} />
-                    <PriceCell slot={flat(item.big)} />
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-
-          {/* Mobile stacked layout */}
-          <div className="grid gap-3 sm:hidden">
-            {RAMEN.map((item) => (
-              <div
-                key={item.name}
-                className="rounded-lg border border-border bg-background/80 p-4 shadow-md backdrop-blur-md"
-              >
-                <h3 className="mb-2 text-lg font-semibold">{item.name}</h3>
-                <dl className="grid grid-cols-2 gap-2 text-sm">
-                  <div>
-                    <dt className="text-muted-foreground">Chico</dt>
-                    <dd>
-                      <MobilePrice slot={flat(item.small)} />
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">Grande</dt>
-                    <dd>
-                      <MobilePrice slot={flat(item.big)} />
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* Beverages section */}
-        <section className="mt-10">
-          <header className="mb-4 text-center">
-            <h2 className="text-3xl font-bold tracking-tight">Bebidas</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Refrescos, jugos y más.
-            </p>
-          </header>
-
-          {/* Desktop / tablet table */}
-          <div className="hidden overflow-hidden rounded-lg border border-border bg-background/80 shadow-lg backdrop-blur-md sm:block">
-            <Table className="table-fixed border-collapse">
-              <colgroup>
-                <col className="w-[70%]" />
-                <col className="w-[30%]" />
-              </colgroup>
-              <TableHeader>
-                <TableRow className="bg-muted/90 hover:bg-muted/90">
-                  <TableHead
-                    scope="col"
-                    className="border border-border px-2 py-3 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground sm:text-sm"
-                  >
-                    Bebida
-                  </TableHead>
-                  <TableHead
-                    scope="col"
-                    className="border border-border px-2 py-3 text-center text-sm font-semibold"
-                  >
-                    Precio
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {BEVERAGES.map((item) => (
-                  <TableRow key={item.name}>
-                    <TableHead
-                      scope="row"
-                      className="border border-border bg-muted/70 px-2 py-4 text-left text-sm font-medium align-top"
-                    >
-                      <span className="block">{item.name}</span>
-                      {item.flavors && (
-                        <span className="mt-1 block text-xs font-normal text-muted-foreground">
-                          {item.flavors.join(' · ')}
-                        </span>
-                      )}
-                    </TableHead>
-                    <PriceCell slot={flat(item.price)} />
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-
-          {/* Mobile stacked layout */}
-          <div className="grid gap-3 sm:hidden">
-            {BEVERAGES.map((item) => (
-              <div
-                key={item.name}
-                className="rounded-lg border border-border bg-background/80 p-4 shadow-md backdrop-blur-md"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <h3 className="text-lg font-semibold">{item.name}</h3>
-                  <MobilePrice slot={flat(item.price)} />
-                </div>
-                {item.flavors && (
-                  <ul className="mt-2 flex flex-wrap gap-1.5">
-                    {item.flavors.map((flavor) => (
-                      <li
-                        key={flavor}
-                        className="rounded-full bg-muted/70 px-2 py-0.5 text-xs text-muted-foreground"
-                      >
-                        {flavor}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* Desserts section */}
-        <section className="mt-10">
-          <header className="mb-4 text-center">
-            <h2 className="text-3xl font-bold tracking-tight">Postres</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Para cerrar la comida con algo dulce.
-            </p>
-          </header>
-
-          {/* Desktop / tablet table */}
-          <div className="hidden overflow-hidden rounded-lg border border-border bg-background/80 shadow-lg backdrop-blur-md sm:block">
-            <Table className="table-fixed border-collapse">
-              <colgroup>
-                <col className="w-[70%]" />
-                <col className="w-[30%]" />
-              </colgroup>
-              <TableHeader>
-                <TableRow className="bg-muted/90 hover:bg-muted/90">
-                  <TableHead
-                    scope="col"
-                    className="border border-border px-2 py-3 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground sm:text-sm"
-                  >
-                    Postre
-                  </TableHead>
-                  <TableHead
-                    scope="col"
-                    className="border border-border px-2 py-3 text-center text-sm font-semibold"
-                  >
-                    Precio
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {DESSERTS.map((item) => (
-                  <TableRow key={item.name}>
-                    <TableHead
-                      scope="row"
-                      className="border border-border bg-muted/70 px-2 py-4 text-left text-sm font-medium"
-                    >
-                      {item.name}
-                    </TableHead>
-                    <PriceCell slot={flat(item.price)} />
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-
-          {/* Mobile stacked layout */}
-          <div className="grid gap-3 sm:hidden">
-            {DESSERTS.map((item) => (
-              <div
-                key={item.name}
-                className="rounded-lg border border-border bg-background/80 p-4 shadow-md backdrop-blur-md"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <h3 className="text-lg font-semibold">{item.name}</h3>
-                  <MobilePrice slot={flat(item.price)} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <footer className="mt-6 space-y-1 rounded-md bg-background/70 p-3 text-sm text-muted-foreground backdrop-blur-sm">
-          <p>* Precios en pesos, impuestos no incluidos.</p>
-          <p>
-            * Los almuerzos de lunes, miércoles, jueves y viernes se cobran
-            por peso (por kilogramo).
-          </p>
-          <p>
-            * El almuerzo del viernes mantiene el precio de día laborable, ya
-            que el viernes al mediodía sigue siendo un día de trabajo.
-          </p>
-          <p>* Cerramos todo el día los martes.</p>
-        </footer>
+        {/* ----- Desserts ----- */}
+        <Card className="mb-10 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
+          <SectionHeader
+            icon={CakeSlice}
+            title="Postres"
+            description="Para cerrar la comida con algo dulce."
+          />
+          <CardContent>
+            <ul className="grid gap-2 sm:grid-cols-2">
+              {DESSERTS.map((item) => (
+                <li
+                  key={item.name}
+                  className="flex items-center justify-between rounded-md border border-[#7c6344]/15 bg-white/55 px-4 py-3 transition-colors hover:bg-white/75"
+                >
+                  <span className={cn('text-sm font-medium', brandText)}>
+                    {item.name}
+                  </span>
+                  <PriceTag slot={flat(item.price)} size="sm" showLabel={false} />
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
       </div>
     </div>
   )
