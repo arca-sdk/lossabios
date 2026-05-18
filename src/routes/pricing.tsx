@@ -1,5 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
 
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/pricing')({ component: Pricing })
@@ -41,6 +49,51 @@ const RAMEN: Array<RamenItem> = [
   { name: 'Tomate', small: '25.000', big: '30.000' },
 ]
 
+type BeverageItem = {
+  name: string;
+  price: string;
+  flavors?: Array<string>;
+}
+
+const BEVERAGES: Array<BeverageItem> = [
+  { name: 'Limonada', price: '12.000' },
+  { name: 'Coca Cola', price: '4.000' },
+  { name: 'Aquarius', price: '4.000' },
+  { name: 'Agua', price: '4.000' },
+  { name: 'Leche de Coco', price: '9.500' },
+  {
+    name: 'Sabo OKF',
+    price: '6.500',
+    flavors: ['Aloe', 'Melón', 'Guaraná', 'Manzana', 'Pera'],
+  },
+  {
+    name: 'Jugo PET',
+    price: '5.000',
+    flavors: ['Uva', 'Guayaba'],
+  },
+  {
+    name: 'TQF',
+    price: '3.600',
+    flavors: ['Jugo de calabaza', 'Limonada con té negro'],
+  },
+  {
+    name: 'Paolisu',
+    price: '5.500',
+    flavors: ['Uva', 'Uva violeta', 'Sandía', 'Ananá', 'Maracuyá', 'Durazno'],
+  },
+]
+
+type DessertItem = { name: string; price: string }
+
+const DESSERTS: Array<DessertItem> = [
+  { name: 'Cheesecake común', price: '7.000' },
+  { name: 'Cheesecake chocolate', price: '8.000' },
+  { name: 'Cookie matcha', price: '5.000' },
+  { name: 'Scon de queso', price: '5.000' },
+  { name: 'Crumble de pera', price: '5.000' },
+  { name: 'Brownie', price: '5.000' },
+]
+
 const PRICING: Record<string, Price> = {
   mon: { lunch: perKg('22.000'), dinner: flat('28.000') },
   tue: { lunch: closed, dinner: closed },
@@ -54,7 +107,7 @@ const PRICING: Record<string, Price> = {
 function PriceCell({ slot }: { slot: Slot }) {
   const isClosed = slot.kind === 'closed'
   return (
-    <td
+    <TableCell
       className={cn(
         'border border-border px-2 py-4 text-center align-middle',
         isClosed ? 'bg-muted/60 text-muted-foreground' : 'bg-background/70',
@@ -74,7 +127,7 @@ function PriceCell({ slot }: { slot: Slot }) {
           )}
         </span>
       )}
-    </td>
+    </TableCell>
   )
 }
 
@@ -93,10 +146,19 @@ function MobilePrice({ slot }: { slot: Slot }) {
 function Pricing() {
   return (
     <div
-      className="min-h-screen w-full bg-cover bg-center bg-no-repeat bg-fixed"
+      className="relative min-h-screen w-full bg-cover bg-center bg-no-repeat bg-fixed"
       style={{ backgroundImage: "url('/FONDO.svg')" }}
     >
-      <div className="mx-auto max-w-5xl p-8">
+      {/* Decorative logo watermark — layered above FONDO.svg but behind the content. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 bg-center bg-no-repeat opacity-15 mix-blend-multiply"
+        style={{
+          backgroundImage: "url('/LOGOS  (6).svg')",
+          backgroundSize: 'min(70vmin, 720px)',
+        }}
+      />
+      <div className="relative z-10 mx-auto max-w-5xl p-8">
         <header className="mb-8 text-center">
         <h1 className="text-4xl font-bold tracking-tight">Precios</h1>
           <p className="mt-2 text-muted-foreground">
@@ -105,8 +167,8 @@ function Pricing() {
         </header>
 
         {/* Desktop / tablet table */}
-        <div className="hidden overflow-hidden rounded-lg border border-border bg-background/80 shadow-lg backdrop-blur-md sm:block">
-          <table className="w-full table-fixed border-collapse">
+        <div className="hidden overflow-hidden rounded-lg border border-border bg-background/80 shadow-lg backdrop-blur-md md:block">
+          <Table className="table-fixed border-collapse">
             <colgroup>
               {/* "Servicio" column is narrower; the 7 day columns share the rest equally (86% / 7 ≈ 12.2857%). */}
               <col className="w-[14%]" />
@@ -114,20 +176,20 @@ function Pricing() {
                 <col key={day.key} className="w-[12.2857%]" />
               ))}
             </colgroup>
-            <thead>
-              <tr className="bg-muted/90">
-                <th
+            <TableHeader>
+              <TableRow className="bg-muted/90 hover:bg-muted/90">
+                <TableHead
                   scope="col"
                   className="border border-border px-2 py-3 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground sm:text-sm"
                 >
                   Servicio
-                </th>
+                </TableHead>
                 {DAYS.map((day) => {
                   const isClosed =
                     PRICING[day.key].lunch.kind === 'closed' &&
                     PRICING[day.key].dinner.kind === 'closed'
                   return (
-                    <th
+                    <TableHead
                       key={day.key}
                       scope="col"
                       className={cn(
@@ -136,14 +198,14 @@ function Pricing() {
                       )}
                     >
                       <span className="block">{day.short}</span>
-                    </th>
+                    </TableHead>
                   )
                 })}
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow>
+                <TableHead
                   scope="row"
                   className="border border-border bg-muted/70 px-2 py-4 text-left text-sm font-medium"
                 >
@@ -151,13 +213,13 @@ function Pricing() {
                   <span className="block text-xs font-normal text-muted-foreground">
                     Mediodía
                   </span>
-                </th>
+                </TableHead>
                 {DAYS.map((day) => (
                   <PriceCell key={day.key} slot={PRICING[day.key].lunch} />
                 ))}
-              </tr>
-              <tr>
-                <th
+              </TableRow>
+              <TableRow>
+                <TableHead
                   scope="row"
                   className="border border-border bg-muted/70 px-2 py-4 text-left text-sm font-medium"
                 >
@@ -165,17 +227,17 @@ function Pricing() {
                   <span className="block text-xs font-normal text-muted-foreground">
                     Noche
                   </span>
-                </th>
+                </TableHead>
                 {DAYS.map((day) => (
                   <PriceCell key={day.key} slot={PRICING[day.key].dinner} />
                 ))}
-              </tr>
-            </tbody>
-          </table>
+              </TableRow>
+            </TableBody>
+          </Table>
         </div>
 
         {/* Mobile stacked layout */}
-        <div className="grid gap-3 sm:hidden">
+        <div className="grid gap-3 md:hidden">
           {DAYS.map((day) => {
             const { lunch, dinner } = PRICING[day.key]
             const isClosed =
@@ -242,49 +304,49 @@ function Pricing() {
 
           {/* Desktop / tablet table */}
           <div className="hidden overflow-hidden rounded-lg border border-border bg-background/80 shadow-lg backdrop-blur-md sm:block">
-            <table className="w-full table-fixed border-collapse">
+            <Table className="table-fixed border-collapse">
               <colgroup>
                 <col className="w-[40%]" />
                 <col className="w-[30%]" />
                 <col className="w-[30%]" />
               </colgroup>
-              <thead>
-                <tr className="bg-muted/90">
-                  <th
+              <TableHeader>
+                <TableRow className="bg-muted/90 hover:bg-muted/90">
+                  <TableHead
                     scope="col"
                     className="border border-border px-2 py-3 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground sm:text-sm"
                   >
                     Variedad
-                  </th>
-                  <th
+                  </TableHead>
+                  <TableHead
                     scope="col"
                     className="border border-border px-2 py-3 text-center text-sm font-semibold"
                   >
                     Chico
-                  </th>
-                  <th
+                  </TableHead>
+                  <TableHead
                     scope="col"
                     className="border border-border px-2 py-3 text-center text-sm font-semibold"
                   >
                     Grande
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {RAMEN.map((item) => (
-                  <tr key={item.name}>
-                    <th
+                  <TableRow key={item.name}>
+                    <TableHead
                       scope="row"
                       className="border border-border bg-muted/70 px-2 py-4 text-left text-sm font-medium"
                     >
                       {item.name}
-                    </th>
+                    </TableHead>
                     <PriceCell slot={flat(item.small)} />
                     <PriceCell slot={flat(item.big)} />
-                  </tr>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
 
           {/* Mobile stacked layout */}
@@ -309,6 +371,151 @@ function Pricing() {
                     </dd>
                   </div>
                 </dl>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Beverages section */}
+        <section className="mt-10">
+          <header className="mb-4 text-center">
+            <h2 className="text-3xl font-bold tracking-tight">Bebidas</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Refrescos, jugos y más.
+            </p>
+          </header>
+
+          {/* Desktop / tablet table */}
+          <div className="hidden overflow-hidden rounded-lg border border-border bg-background/80 shadow-lg backdrop-blur-md sm:block">
+            <Table className="table-fixed border-collapse">
+              <colgroup>
+                <col className="w-[70%]" />
+                <col className="w-[30%]" />
+              </colgroup>
+              <TableHeader>
+                <TableRow className="bg-muted/90 hover:bg-muted/90">
+                  <TableHead
+                    scope="col"
+                    className="border border-border px-2 py-3 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground sm:text-sm"
+                  >
+                    Bebida
+                  </TableHead>
+                  <TableHead
+                    scope="col"
+                    className="border border-border px-2 py-3 text-center text-sm font-semibold"
+                  >
+                    Precio
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {BEVERAGES.map((item) => (
+                  <TableRow key={item.name}>
+                    <TableHead
+                      scope="row"
+                      className="border border-border bg-muted/70 px-2 py-4 text-left text-sm font-medium align-top"
+                    >
+                      <span className="block">{item.name}</span>
+                      {item.flavors && (
+                        <span className="mt-1 block text-xs font-normal text-muted-foreground">
+                          {item.flavors.join(' · ')}
+                        </span>
+                      )}
+                    </TableHead>
+                    <PriceCell slot={flat(item.price)} />
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+
+          {/* Mobile stacked layout */}
+          <div className="grid gap-3 sm:hidden">
+            {BEVERAGES.map((item) => (
+              <div
+                key={item.name}
+                className="rounded-lg border border-border bg-background/80 p-4 shadow-md backdrop-blur-md"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <h3 className="text-lg font-semibold">{item.name}</h3>
+                  <MobilePrice slot={flat(item.price)} />
+                </div>
+                {item.flavors && (
+                  <ul className="mt-2 flex flex-wrap gap-1.5">
+                    {item.flavors.map((flavor) => (
+                      <li
+                        key={flavor}
+                        className="rounded-full bg-muted/70 px-2 py-0.5 text-xs text-muted-foreground"
+                      >
+                        {flavor}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Desserts section */}
+        <section className="mt-10">
+          <header className="mb-4 text-center">
+            <h2 className="text-3xl font-bold tracking-tight">Postres</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Para cerrar la comida con algo dulce.
+            </p>
+          </header>
+
+          {/* Desktop / tablet table */}
+          <div className="hidden overflow-hidden rounded-lg border border-border bg-background/80 shadow-lg backdrop-blur-md sm:block">
+            <Table className="table-fixed border-collapse">
+              <colgroup>
+                <col className="w-[70%]" />
+                <col className="w-[30%]" />
+              </colgroup>
+              <TableHeader>
+                <TableRow className="bg-muted/90 hover:bg-muted/90">
+                  <TableHead
+                    scope="col"
+                    className="border border-border px-2 py-3 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground sm:text-sm"
+                  >
+                    Postre
+                  </TableHead>
+                  <TableHead
+                    scope="col"
+                    className="border border-border px-2 py-3 text-center text-sm font-semibold"
+                  >
+                    Precio
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {DESSERTS.map((item) => (
+                  <TableRow key={item.name}>
+                    <TableHead
+                      scope="row"
+                      className="border border-border bg-muted/70 px-2 py-4 text-left text-sm font-medium"
+                    >
+                      {item.name}
+                    </TableHead>
+                    <PriceCell slot={flat(item.price)} />
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+
+          {/* Mobile stacked layout */}
+          <div className="grid gap-3 sm:hidden">
+            {DESSERTS.map((item) => (
+              <div
+                key={item.name}
+                className="rounded-lg border border-border bg-background/80 p-4 shadow-md backdrop-blur-md"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <h3 className="text-lg font-semibold">{item.name}</h3>
+                  <MobilePrice slot={flat(item.price)} />
+                </div>
               </div>
             ))}
           </div>
