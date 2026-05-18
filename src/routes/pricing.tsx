@@ -2,11 +2,8 @@ import { createFileRoute } from '@tanstack/react-router'
 import {
   CakeSlice,
   CupSoda,
-  Info,
   Moon,
-  Scale,
   Soup,
-  Sparkles,
   Sun,
   UtensilsCrossed,
 } from 'lucide-react'
@@ -134,6 +131,68 @@ const PRICING: Record<string, Price> = {
 const brandText = 'text-[#5a4830]'
 const brandAccent = 'text-[#7c6344]'
 
+/* --------------------------------------------------------------------------
+ * Section navigation
+ *
+ * Each entry corresponds to a Card on the page; the `id` is used both as the
+ * anchor target (on the Card) and as the link `href`. Using `scroll-mt-*` on
+ * the targets ensures the sticky nav doesn't cover the section heading when
+ * a user jumps to it.
+ * ------------------------------------------------------------------------ */
+const SECTIONS: Array<{
+  id: string
+  label: string
+  icon: React.ComponentType<{ className?: string }>
+}> = [
+  { id: 'buffet', label: 'Buffet', icon: UtensilsCrossed },
+  { id: 'ramen', label: 'Ramen', icon: Soup },
+  { id: 'bebidas', label: 'Bebidas', icon: CupSoda },
+  { id: 'postres', label: 'Postres', icon: CakeSlice },
+]
+
+function SectionNav() {
+  return (
+    <nav
+      aria-label="Secciones de la página"
+      className={cn(
+        'sticky top-0 z-50 -mx-4 mb-10 px-4 pt-2 pb-3 sm:-mx-6 sm:px-6 sm:pt-4',
+'backdrop-blur-lg'
+      )}
+    >
+      <ul
+        className={cn(
+          'mx-auto flex max-w-3xl items-center justify-around gap-1 rounded-full border border-[#7c6344]/20 bg-white p-1.5 shadow-md backdrop-blur-md sm:gap-2 sm:p-2',
+        )}
+      >
+        {SECTIONS.map((section) => {
+          const Icon = section.icon
+          return (
+            <li key={section.id} className="flex-1">
+              <a
+                href={`#${section.id}`}
+                className={cn(
+                  'group flex items-center justify-center gap-2 rounded-full px-3 py-2 text-xs font-semibold transition-colors sm:text-sm',
+                  'hover:bg-[#f0eada] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7c6344]',
+                  brandText,
+                )}
+              >
+                <Icon
+                  className={cn(
+                    'size-4 shrink-0 transition-transform group-hover:scale-110 sm:size-4.5',
+                    brandAccent,
+                  )}
+                />
+                <span className="hidden sm:inline">{section.label}</span>
+                <span className="sr-only sm:hidden">{section.label}</span>
+              </a>
+            </li>
+          )
+        })}
+      </ul>
+    </nav>
+  )
+}
+
 function PriceTag({
   slot,
   size = 'md',
@@ -223,7 +282,7 @@ function SectionHeader({
 function Pricing() {
   return (
     <div
-      className="relative min-h-screen w-full bg-cover bg-center bg-no-repeat bg-fixed"
+      className="relative min-h-screen w-full scroll-smooth bg-cover bg-center bg-no-repeat bg-fixed"
       style={{ backgroundImage: "url('/FONDO.svg')" }}
     >
       {/* Decorative logo watermark — layered above FONDO.svg but behind content. */}
@@ -258,12 +317,18 @@ function Pricing() {
               brandText,
             )}
           >
-            Precios
+            Menu
           </h1>
         </header>
 
+        {/* ----- Section navigation ----- */}
+        <SectionNav />
+
         {/* ----- Weekly schedule ----- */}
-        <Card className="mb-10 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
+        <Card
+          id="buffet"
+          className="mb-10 scroll-mt-24 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md"
+        >
           <SectionHeader
             icon={UtensilsCrossed}
             title="Tenedor libre y comida por peso"
@@ -426,7 +491,10 @@ function Pricing() {
         </Card>
 
         {/* ----- Ramen ----- */}
-        <Card className="mb-10 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
+        <Card
+          id="ramen"
+          className="mb-10 scroll-mt-24 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md"
+        >
           <SectionHeader
             icon={Soup}
             title="Ramen"
@@ -463,7 +531,10 @@ function Pricing() {
         </Card>
 
         {/* ----- Beverages ----- */}
-        <Card className="mb-10 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
+        <Card
+          id="bebidas"
+          className="mb-10 scroll-mt-24 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md"
+        >
           <SectionHeader
             icon={CupSoda}
             title="Bebidas"
@@ -506,7 +577,10 @@ function Pricing() {
         </Card>
 
         {/* ----- Desserts ----- */}
-        <Card className="mb-10 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
+        <Card
+          id="postres"
+          className="mb-10 scroll-mt-24 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md"
+        >
           <SectionHeader
             icon={CakeSlice}
             title="Postres"
