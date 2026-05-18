@@ -57,7 +57,12 @@ const DAYS: Array<{ key: string; short: string; long: string }> = [
 //   - Weekday dinner (Mon, Wed, Thu, Fri): flat AYCE price.
 //   - Weekend lunch & dinner (Sat, Sun): flat AYCE price.
 //   - Tuesday: closed all day.
-type RamenItem = { name: string; small: string; big: string };
+type RamenItem = {
+  name: string;
+  small: string;
+  big: string;
+  outOfStock?: boolean;
+};
 
 const RAMEN: Array<RamenItem> = [
   { name: "Soja", small: "23.000", big: "28.000" },
@@ -66,11 +71,23 @@ const RAMEN: Array<RamenItem> = [
   { name: "Tomate", small: "25.000", big: "30.000" },
 ];
 
+type Flavor = { name: string; outOfStock?: boolean };
+
 type BeverageItem = {
   name: string;
   price: string;
-  flavors?: Array<string>;
+  flavors?: Array<string | Flavor>;
+  outOfStock?: boolean;
 };
+
+/**
+ * Allow flavor lists to be authored as plain strings or as `{ name, outOfStock }`
+ * objects, so individual flavors can be marked unavailable without forcing a
+ * full schema migration on every existing entry.
+ */
+function normalizeFlavor(flavor: string | Flavor): Flavor {
+  return typeof flavor === "string" ? { name: flavor } : flavor;
+}
 
 const BEVERAGES: Array<BeverageItem> = [
   { name: "Limonada", price: "12.000" },
@@ -111,7 +128,7 @@ const BEVERAGES: Array<BeverageItem> = [
   },
 ];
 
-type DessertItem = { name: string; price: string };
+type DessertItem = { name: string; price: string; outOfStock?: boolean };
 
 const DESSERTS: Array<DessertItem> = [
   { name: "Cheesecake japonés común", price: "7.000" },
@@ -339,6 +356,150 @@ function SectionHeader({
   );
 }
 
+/* --------------------------------------------------------------------------
+ * Out-of-stock helpers
+ *
+ * `OutOfStockBadge` is a small pill we attach next to item/flavor names when
+ * something can't be served right now. We also rely on Tailwind utility combos
+ * (line-through + opacity) at the call site so the whole row visually recedes
+ * without disappearing — customers should still see the dish exists, just so
+ * they don't ask the waiter for it today.
+ * ------------------------------------------------------------------------ */
+function OutOfStockBadge({ className }: { className?: string }) {
+  return (
+    <Badge
+      variant="secondary"
+      title="Hoy no disponible"
+      className={cn(
+        "border-red-300/40 bg-red-50 px-1.5 py-0 text-[10px] font-semibold uppercase tracking-wider text-red-700",
+        className,
+      )}
+    >
+      Agotado
+    </Badge>
+  );
+}
+
+function RamenRow({ item }: { item: RamenItem }) {
+  const isOut = item.outOfStock === true;
+  return (
+    <li
+      aria-disabled={isOut || undefined}
+      className={cn(
+        "flex items-center gap-3 px-3 py-2.5 sm:px-4 sm:py-4",
+        isOut && "opacity-60",
+      )}
+    >
+      <h3
+        className={cn(
+          "text-base font-semibold sm:text-lg",
+          brandText,
+          isOut && "line-through decoration-[#7c6344]/50",
+        )}
+      >
+        {item.name}
+      </h3>
+      {isOut && <OutOfStockBadge />}
+      <div className="ml-auto flex items-center gap-1.5 sm:gap-4">
+        <div className="flex items-center gap-1.5 rounded-md bg-[#f0eada]/60 px-2 py-1 sm:gap-2 sm:px-3 sm:py-1.5">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7c6344]/80">
+            Indiv.
+          </span>
+          <PriceTag slot={flat(item.small)} size="sm" showLabel={false} />
+        </div>
+        <div className="flex items-center gap-1.5 rounded-md bg-[#f0eada]/60 px-2 py-1 sm:gap-2 sm:px-3 sm:py-1.5">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7c6344]/80">
+            Combo
+          </span>
+          <PriceTag slot={flat(item.big)} size="sm" showLabel={false} />
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function BeverageCard({ item }: { item: BeverageItem }) {
+  const isOut = item.outOfStock === true;
+  const flavors = item.flavors?.map(normalizeFlavor);
+  return (
+    <div
+      aria-disabled={isOut || undefined}
+      className={cn(
+        "rounded-lg border border-[#7c6344]/15 bg-white/55 p-4",
+        isOut ? "opacity-60" : "transition-colors hover:bg-white/75",
+      )}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3
+            className={cn(
+              "text-base font-semibold",
+              brandText,
+              isOut && "line-through decoration-[#7c6344]/50",
+            )}
+          >
+            {item.name}
+          </h3>
+          {isOut && <OutOfStockBadge />}
+        </div>
+        <PriceTag slot={flat(item.price)} size="sm" showLabel={false} />
+      </div>
+      {flavors && flavors.length > 0 && (
+        <>
+          <Separator className="my-2.5 bg-[#7c6344]/10" />
+          <ul className="flex flex-wrap gap-1.5">
+            {flavors.map((flavor) => {
+              const flavorOut = flavor.outOfStock === true;
+              return (
+                <li key={flavor.name}>
+                  <Badge
+                    variant="secondary"
+                    title={flavorOut ? "Hoy no disponible" : undefined}
+                    className={cn(
+                      "border-[#7c6344]/15 bg-[#f0eada]/70 font-normal text-[#7c6344]",
+                      flavorOut &&
+                        "line-through opacity-60 decoration-[#7c6344]/50",
+                    )}
+                  >
+                    {flavor.name}
+                  </Badge>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+function DessertRow({ item }: { item: DessertItem }) {
+  const isOut = item.outOfStock === true;
+  return (
+    <li
+      aria-disabled={isOut || undefined}
+      className={cn(
+        "flex items-center justify-between gap-2 rounded-md border border-[#7c6344]/15 bg-white/55 px-4 py-3",
+        isOut ? "opacity-60" : "transition-colors hover:bg-white/75",
+      )}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span
+          className={cn(
+            "text-sm font-medium",
+            brandText,
+            isOut && "line-through decoration-[#7c6344]/50",
+          )}
+        >
+          {item.name}
+        </span>
+        {isOut && <OutOfStockBadge />}
+      </div>
+      <PriceTag slot={flat(item.price)} size="sm" showLabel={false} />
+    </li>
+  );
+}
+
 function Pricing() {
   return (
     <div
@@ -527,41 +688,7 @@ function Pricing() {
           <CardContent>
             <ul className="divide-y divide-[#7c6344]/10 overflow-hidden rounded-lg border border-[#7c6344]/15 bg-white/40">
               {RAMEN.map((item) => (
-                <li
-                  key={item.name}
-                  className="flex items-center gap-3 px-3 py-2.5 sm:px-4 sm:py-4"
-                >
-                  <h3
-                    className={cn(
-                      "text-base font-semibold sm:text-lg",
-                      brandText,
-                    )}
-                  >
-                    {item.name}
-                  </h3>
-                  <div className="ml-auto flex items-center gap-1.5 sm:gap-4">
-                    <div className="flex items-center gap-1.5 rounded-md bg-[#f0eada]/60 px-2 py-1 sm:gap-2 sm:px-3 sm:py-1.5">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7c6344]/80">
-                        Indiv.
-                      </span>
-                      <PriceTag
-                        slot={flat(item.small)}
-                        size="sm"
-                        showLabel={false}
-                      />
-                    </div>
-                    <div className="flex items-center gap-1.5 rounded-md bg-[#f0eada]/60 px-2 py-1 sm:gap-2 sm:px-3 sm:py-1.5">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7c6344]/80">
-                        Combo
-                      </span>
-                      <PriceTag
-                        slot={flat(item.big)}
-                        size="sm"
-                        showLabel={false}
-                      />
-                    </div>
-                  </div>
-                </li>
+                <RamenRow key={item.name} item={item} />
               ))}
             </ul>
           </CardContent>
@@ -580,38 +707,7 @@ function Pricing() {
           <CardContent>
             <div className="grid gap-3 sm:grid-cols-2">
               {BEVERAGES.map((item) => (
-                <div
-                  key={item.name}
-                  className="rounded-lg border border-[#7c6344]/15 bg-white/55 p-4 transition-colors hover:bg-white/75"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <h3 className={cn("text-base font-semibold", brandText)}>
-                      {item.name}
-                    </h3>
-                    <PriceTag
-                      slot={flat(item.price)}
-                      size="sm"
-                      showLabel={false}
-                    />
-                  </div>
-                  {item.flavors && (
-                    <>
-                      <Separator className="my-2.5 bg-[#7c6344]/10" />
-                      <ul className="flex flex-wrap gap-1.5">
-                        {item.flavors.map((flavor) => (
-                          <li key={flavor}>
-                            <Badge
-                              variant="secondary"
-                              className="border-[#7c6344]/15 bg-[#f0eada]/70 font-normal text-[#7c6344]"
-                            >
-                              {flavor}
-                            </Badge>
-                          </li>
-                        ))}
-                      </ul>
-                    </>
-                  )}
-                </div>
+                <BeverageCard key={item.name} item={item} />
               ))}
             </div>
           </CardContent>
@@ -630,19 +726,7 @@ function Pricing() {
           <CardContent>
             <ul className="grid gap-2 sm:grid-cols-2">
               {DESSERTS.map((item) => (
-                <li
-                  key={item.name}
-                  className="flex items-center justify-between rounded-md border border-[#7c6344]/15 bg-white/55 px-4 py-3 transition-colors hover:bg-white/75"
-                >
-                  <span className={cn("text-sm font-medium", brandText)}>
-                    {item.name}
-                  </span>
-                  <PriceTag
-                    slot={flat(item.price)}
-                    size="sm"
-                    showLabel={false}
-                  />
-                </li>
+                <DessertRow key={item.name} item={item} />
               ))}
             </ul>
           </CardContent>
