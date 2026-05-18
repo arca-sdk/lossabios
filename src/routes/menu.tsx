@@ -1,4 +1,4 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute } from "@tanstack/react-router";
 import {
   CakeSlice,
   CupSoda,
@@ -6,7 +6,7 @@ import {
   Soup,
   Sun,
   UtensilsCrossed,
-} from 'lucide-react'
+} from "lucide-react";
 
 import {
   Table,
@@ -15,40 +15,40 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
+} from "@/components/ui/table";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
-import { Separator } from '@/components/ui/separator'
-import { cn } from '@/lib/utils'
+} from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Separator } from "@/components/ui/separator";
+import { cn } from "@/lib/utils";
 
-export const Route = createFileRoute('/menu')({ component: Pricing })
+export const Route = createFileRoute("/menu")({ component: Pricing });
 
 type Slot =
-  | { kind: 'closed' }
-  | { kind: 'flat'; amount: string }
-  | { kind: 'weight'; amount: string }
+  | { kind: "closed" }
+  | { kind: "flat"; amount: string }
+  | { kind: "weight"; amount: string };
 
-type Price = { lunch: Slot; dinner: Slot }
+type Price = { lunch: Slot; dinner: Slot };
 
-const closed: Slot = { kind: 'closed' }
-const flat = (amount: string): Slot => ({ kind: 'flat', amount })
-const perKg = (amount: string): Slot => ({ kind: 'weight', amount })
+const closed: Slot = { kind: "closed" };
+const flat = (amount: string): Slot => ({ kind: "flat", amount });
+const perKg = (amount: string): Slot => ({ kind: "weight", amount });
 
 const DAYS: Array<{ key: string; short: string; long: string }> = [
-  { key: 'mon', short: 'Lun', long: 'Lunes' },
-  { key: 'tue', short: 'Mar', long: 'Martes' },
-  { key: 'wed', short: 'Mié', long: 'Miércoles' },
-  { key: 'thu', short: 'Jue', long: 'Jueves' },
-  { key: 'fri', short: 'Vie', long: 'Viernes' },
-  { key: 'sat', short: 'Sáb', long: 'Sábado' },
-  { key: 'sun', short: 'Dom', long: 'Domingo' },
-]
+  { key: "mon", short: "Lun", long: "Lunes" },
+  { key: "tue", short: "Mar", long: "Martes" },
+  { key: "wed", short: "Mié", long: "Miércoles" },
+  { key: "thu", short: "Jue", long: "Jueves" },
+  { key: "fri", short: "Vie", long: "Viernes" },
+  { key: "sat", short: "Sáb", long: "Sábado" },
+  { key: "sun", short: "Dom", long: "Domingo" },
+];
 
 // Pricing rules:
 //   - Weekday lunch (Mon, Wed, Thu, Fri): pricing by weight (per kilogram).
@@ -57,69 +57,80 @@ const DAYS: Array<{ key: string; short: string; long: string }> = [
 //   - Weekday dinner (Mon, Wed, Thu, Fri): flat AYCE price.
 //   - Weekend lunch & dinner (Sat, Sun): flat AYCE price.
 //   - Tuesday: closed all day.
-type RamenItem = { name: string; small: string; big: string }
+type RamenItem = { name: string; small: string; big: string };
 
 const RAMEN: Array<RamenItem> = [
-  { name: 'Soja', small: '23.000', big: '28.000' },
-  { name: 'Miso', small: '23.000', big: '28.000' },
-  { name: 'Hongo', small: '25.000', big: '30.000' },
-  { name: 'Tomate', small: '25.000', big: '30.000' },
-]
+  { name: "Soja", small: "23.000", big: "28.000" },
+  { name: "Miso", small: "23.000", big: "28.000" },
+  { name: "Hongo", small: "25.000", big: "30.000" },
+  { name: "Tomate", small: "25.000", big: "30.000" },
+];
 
 type BeverageItem = {
-  name: string
-  price: string
-  flavors?: Array<string>
-}
+  name: string;
+  price: string;
+  flavors?: Array<string>;
+};
 
 const BEVERAGES: Array<BeverageItem> = [
-  { name: 'Limonada', price: '12.000' },
-  { name: 'Coca Cola', price: '4.000' },
-  { name: 'Aquarius', price: '4.000' },
-  { name: 'Agua', price: '4.000' },
+  { name: "Limonada", price: "12.000" },
+  { name: "Coca Cola", price: "4.000" },
+  { name: "Aquarius", price: "4.000" },
+  { name: "Agua", price: "4.000" },
   {
-    name: 'Agua saborizada OKF',
-    price: '6.500',
-    flavors: ['Aloe', 'Melón', 'Guaraná', 'Manzana', 'Pera'],
-  },
-  { name: 'Leche de Coco', price: '9.500' },
-  {
-    name: 'Jugo PET',
-    price: '5.000',
-    flavors: ['Uva', 'Guayaba'],
+    name: "Agua saborizada OKF",
+    price: "6.500",
+    flavors: ["Aloe", "Melón", "Guaraná", "Manzana", "Pera"],
   },
   {
-    name: 'TQF',
-    price: '3.600',
-    flavors: ['Jugo de calabaza', 'Limonada con té negro'],
+    name: "Limonada Jarra de 1 litro",
+    price: "12.000",
+    flavors: [
+      "Solo Limonada",
+      "Con Jengibre",
+      "Con Menta",
+      "Con Menta y Jengibre",
+    ],
   },
-  {
-    name: 'Paolisu',
-    price: '5.500',
-    flavors: ['Uva', 'Uva violeta', 'Sandía', 'Ananá', 'Maracuyá', 'Durazno'],
-  },
-]
 
-type DessertItem = { name: string; price: string }
+  { name: "Leche de Coco", price: "9.500" },
+  {
+    name: "Jugo PET",
+    price: "5.000",
+    flavors: ["Uva", "Guayaba"],
+  },
+  {
+    name: "TQF",
+    price: "3.600",
+    flavors: ["Jugo de calabaza", "Limonada con té negro"],
+  },
+  {
+    name: "Paolisu",
+    price: "5.500",
+    flavors: ["Uva", "Uva violeta", "Sandía", "Ananá", "Maracuyá", "Durazno"],
+  },
+];
+
+type DessertItem = { name: string; price: string };
 
 const DESSERTS: Array<DessertItem> = [
-  { name: 'Cheesecake japonés común', price: '7.000' },
-  { name: 'Cheesecake japonés chocolate', price: '8.000' },
-  { name: 'Cookie matcha', price: '5.000' },
-  { name: 'Scon de queso', price: '5.000' },
-  { name: 'Crumble de pera', price: '5.000' },
-  { name: 'Brownie', price: '5.000' },
-]
+  { name: "Cheesecake japonés común", price: "7.000" },
+  { name: "Cheesecake japonés chocolate", price: "8.000" },
+  { name: "Cookie matcha", price: "5.000" },
+  { name: "Scon de queso", price: "5.000" },
+  { name: "Crumble de pera", price: "5.000" },
+  { name: "Brownie", price: "5.000" },
+];
 
 const PRICING: Record<string, Price> = {
-  mon: { lunch: perKg('22.000'), dinner: flat('28.000') },
+  mon: { lunch: perKg("22.000"), dinner: flat("28.000") },
   tue: { lunch: closed, dinner: closed },
-  wed: { lunch: perKg('22.000'), dinner: flat('28.000') },
-  thu: { lunch: perKg('22.000'), dinner: flat('28.000') },
-  fri: { lunch: perKg('22.000'), dinner: flat('32.000') },
-  sat: { lunch: flat('32.000'), dinner: flat('32.000') },
-  sun: { lunch: flat('32.000'), dinner: flat('32.000') },
-}
+  wed: { lunch: perKg("22.000"), dinner: flat("28.000") },
+  thu: { lunch: perKg("22.000"), dinner: flat("28.000") },
+  fri: { lunch: perKg("22.000"), dinner: flat("32.000") },
+  sat: { lunch: flat("32.000"), dinner: flat("32.000") },
+  sun: { lunch: flat("32.000"), dinner: flat("32.000") },
+};
 
 /* --------------------------------------------------------------------------
  * Brand palette helpers
@@ -128,8 +139,8 @@ const PRICING: Record<string, Price> = {
  * We lean into those tones so the FONDO.svg texture and the logo watermark
  * feel cohesive with the page.
  * ------------------------------------------------------------------------ */
-const brandText = 'text-[#5a4830]'
-const brandAccent = 'text-[#7c6344]'
+const brandText = "text-[#5a4830]";
+const brandAccent = "text-[#7c6344]";
 
 /* --------------------------------------------------------------------------
  * Section navigation
@@ -140,90 +151,92 @@ const brandAccent = 'text-[#7c6344]'
  * a user jumps to it.
  * ------------------------------------------------------------------------ */
 const SECTIONS: Array<{
-  id: string
-  label: string
-  icon: React.ComponentType<{ className?: string }>
+  id: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'buffet', label: 'Buffet', icon: UtensilsCrossed },
-  { id: 'ramen', label: 'Ramen', icon: Soup },
-  { id: 'bebidas', label: 'Bebidas', icon: CupSoda },
-  { id: 'postres', label: 'Postres', icon: CakeSlice },
-]
+  { id: "buffet", label: "Buffet", icon: UtensilsCrossed },
+  { id: "ramen", label: "Ramen", icon: Soup },
+  { id: "bebidas", label: "Bebidas", icon: CupSoda },
+  { id: "postres", label: "Postres", icon: CakeSlice },
+];
 
 function SectionNav() {
   return (
     <nav
       aria-label="Secciones de la página"
       className={cn(
-        'sticky top-0 z-50 -mx-4 mb-10 px-4 pt-2 pb-3 sm:-mx-6 sm:px-6 sm:pt-4',
-'backdrop-blur-lg'
+        "sticky top-0 z-50 -mx-4 mb-10 px-4 pt-2 pb-3 sm:-mx-6 sm:px-6 sm:pt-4",
+        "backdrop-blur-lg",
       )}
     >
       <ul
         className={cn(
-          'mx-auto flex max-w-3xl items-center justify-around gap-1 rounded-full border border-[#7c6344]/20 bg-white p-1.5 shadow-md backdrop-blur-md sm:gap-2 sm:p-2',
+          "mx-auto flex max-w-3xl items-center justify-around gap-1 rounded-full border border-[#7c6344]/20 bg-white p-1.5 shadow-md backdrop-blur-md sm:gap-2 sm:p-2",
         )}
       >
         {SECTIONS.map((section) => {
-          const Icon = section.icon
+          const Icon = section.icon;
           return (
             <li key={section.id} className="flex-1">
               <a
                 href={`#${section.id}`}
                 className={cn(
-                  'group flex items-center justify-center gap-2 rounded-full px-3 py-2 text-xs font-semibold transition-colors sm:text-sm',
-                  'hover:bg-[#f0eada] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7c6344]',
+                  "group flex items-center justify-center gap-2 rounded-full px-3 py-2 text-xs font-semibold transition-colors sm:text-sm",
+                  "hover:bg-[#f0eada] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7c6344]",
                   brandText,
                 )}
               >
                 <Icon
                   className={cn(
-                    'hidden size-4 shrink-0 transition-transform group-hover:scale-110 sm:inline sm:size-4.5',
+                    "hidden size-4 shrink-0 transition-transform group-hover:scale-110 sm:inline sm:size-4.5",
                     brandAccent,
                   )}
                 />
                 <span>{section.label}</span>
               </a>
             </li>
-          )
+          );
         })}
       </ul>
     </nav>
-  )
+  );
 }
 
 function PriceTag({
   slot,
-  size = 'md',
+  size = "md",
   showLabel = true,
 }: {
-  slot: Slot
-  size?: 'sm' | 'md' | 'lg'
-  showLabel?: boolean
+  slot: Slot;
+  size?: "sm" | "md" | "lg";
+  showLabel?: boolean;
 }) {
-  if (slot.kind === 'closed') {
+  if (slot.kind === "closed") {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-[#e9dec5]/70 px-2.5 py-0.5 text-xs font-medium italic text-[#7c6344]/70">
         Cerrado
       </span>
-    )
+    );
   }
 
-  const isWeight = slot.kind === 'weight'
+  const isWeight = slot.kind === "weight";
   const priceSize =
-    size === 'lg'
-      ? 'text-2xl sm:text-3xl'
-      : size === 'sm'
-        ? 'text-base'
-        : 'text-xl sm:text-2xl'
+    size === "lg"
+      ? "text-2xl sm:text-3xl"
+      : size === "sm"
+        ? "text-base"
+        : "text-xl sm:text-2xl";
 
-  const label = showLabel ? (isWeight ? 'por kilo' : 'tenedor libre') : null
+  const label = showLabel ? (isWeight ? "por kilo" : "tenedor libre") : null;
 
   return (
     <span className="inline-flex flex-col items-start leading-none">
       <span className="inline-flex items-baseline gap-1">
         <span className="text-[0.65em] font-medium text-[#7c6344]/70">$</span>
-        <span className={cn('font-semibold tabular-nums', brandText, priceSize)}>
+        <span
+          className={cn("font-semibold tabular-nums", brandText, priceSize)}
+        >
           {slot.amount}
         </span>
       </span>
@@ -233,7 +246,7 @@ function PriceTag({
         </span>
       )}
     </span>
-  )
+  );
 }
 
 function CompactSlot({
@@ -241,17 +254,17 @@ function CompactSlot({
   label,
   slot,
 }: {
-  icon: React.ComponentType<{ className?: string }>
-  label: string
-  slot: Slot
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  slot: Slot;
 }) {
-  const isClosed = slot.kind === 'closed'
-  const isWeight = slot.kind === 'weight'
+  const isClosed = slot.kind === "closed";
+  const isWeight = slot.kind === "weight";
   return (
     <div
       className={cn(
-        'flex min-w-0 flex-1 flex-col gap-0.5 rounded-md border border-[#7c6344]/15 px-2 py-1.5',
-        isClosed ? 'bg-[#e9dec5]/50' : 'bg-white/70',
+        "flex min-w-0 flex-1 flex-col gap-0.5 rounded-md border border-[#7c6344]/15 px-2 py-1.5",
+        isClosed ? "bg-[#e9dec5]/50" : "bg-white/70",
       )}
     >
       <div className="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-[#7c6344]/75">
@@ -259,7 +272,7 @@ function CompactSlot({
         <span>{label}</span>
         {!isClosed && (
           <span className="ml-auto text-[8px] font-medium normal-case tracking-normal text-[#7c6344]/60">
-            {isWeight ? '/kg' : 'libre'}
+            {isWeight ? "/kg" : "libre"}
           </span>
         )}
       </div>
@@ -272,7 +285,7 @@ function CompactSlot({
           <span className="text-[10px] font-medium text-[#7c6344]/70">$</span>
           <span
             className={cn(
-              'text-base font-semibold tabular-nums leading-none',
+              "text-base font-semibold tabular-nums leading-none",
               brandText,
             )}
           >
@@ -281,25 +294,25 @@ function CompactSlot({
         </div>
       )}
     </div>
-  )
+  );
 }
 
 function PriceCell({ slot }: { slot: Slot }) {
-  const isClosed = slot.kind === 'closed'
+  const isClosed = slot.kind === "closed";
   return (
     <TableCell
       className={cn(
-        'border border-[#7c6344]/15 px-2 py-4 text-center align-middle transition-colors',
+        "border border-[#7c6344]/15 px-2 py-4 text-center align-middle transition-colors",
         isClosed
-          ? 'bg-[#e9dec5]/40 text-[#7c6344]/60'
-          : 'bg-white/55 hover:bg-white/75',
+          ? "bg-[#e9dec5]/40 text-[#7c6344]/60"
+          : "bg-white/55 hover:bg-white/75",
       )}
     >
       <div className="flex flex-col items-center gap-1.5">
         <PriceTag slot={slot} />
       </div>
     </TableCell>
-  )
+  );
 }
 
 function SectionHeader({
@@ -307,23 +320,23 @@ function SectionHeader({
   title,
   description,
 }: {
-  icon: React.ComponentType<{ className?: string }>
-  title: string
-  description: string
+  icon: React.ComponentType<{ className?: string }>;
+  title: string;
+  description: string;
 }) {
   return (
     <CardHeader className="text-center">
       <div className="mx-auto mb-2 flex size-12 items-center justify-center rounded-full bg-[#f0eada] ring-1 ring-[#7c6344]/20">
-        <Icon className={cn('size-6', brandAccent)} />
+        <Icon className={cn("size-6", brandAccent)} />
       </div>
-      <CardTitle className={cn('text-3xl font-bold tracking-tight', brandText)}>
+      <CardTitle className={cn("text-3xl font-bold tracking-tight", brandText)}>
         {title}
       </CardTitle>
       <CardDescription className="text-[#7c6344]/80">
         {description}
       </CardDescription>
     </CardHeader>
-  )
+  );
 }
 
 function Pricing() {
@@ -338,7 +351,7 @@ function Pricing() {
         className="pointer-events-none fixed inset-0 z-0 bg-center bg-no-repeat opacity-15 mix-blend-multiply"
         style={{
           backgroundImage: "url('/LOGOS  (6).svg')",
-          backgroundSize: 'min(70vmin, 720px)',
+          backgroundSize: "min(70vmin, 720px)",
         }}
       />
 
@@ -360,7 +373,7 @@ function Pricing() {
           </div>
           <h1
             className={cn(
-              'text-4xl font-bold tracking-tight sm:text-5xl',
+              "text-4xl font-bold tracking-tight sm:text-5xl",
               brandText,
             )}
           >
@@ -396,7 +409,7 @@ function Pricing() {
                     <TableHead
                       scope="col"
                       className={cn(
-                        'border border-[#7c6344]/15 px-2 py-3 text-left text-xs font-semibold uppercase tracking-wider',
+                        "border border-[#7c6344]/15 px-2 py-3 text-left text-xs font-semibold uppercase tracking-wider",
                         brandAccent,
                       )}
                     >
@@ -404,24 +417,22 @@ function Pricing() {
                     </TableHead>
                     {DAYS.map((day) => {
                       const isClosed =
-                        PRICING[day.key].lunch.kind === 'closed' &&
-                        PRICING[day.key].dinner.kind === 'closed'
+                        PRICING[day.key].lunch.kind === "closed" &&
+                        PRICING[day.key].dinner.kind === "closed";
                       return (
                         <TableHead
                           key={day.key}
                           scope="col"
                           className={cn(
-                            'border border-[#7c6344]/15 px-2 py-3 text-center text-sm font-semibold',
-                            isClosed
-                              ? 'text-[#7c6344]/50'
-                              : brandText,
+                            "border border-[#7c6344]/15 px-2 py-3 text-center text-sm font-semibold",
+                            isClosed ? "text-[#7c6344]/50" : brandText,
                           )}
                         >
                           <span className="block uppercase tracking-wide">
                             {day.short}
                           </span>
                         </TableHead>
-                      )
+                      );
                     })}
                   </TableRow>
                 </TableHeader>
@@ -430,12 +441,12 @@ function Pricing() {
                     <TableHead
                       scope="row"
                       className={cn(
-                        'border border-[#7c6344]/15 bg-[#f0eada]/50 px-3 py-4 text-left text-sm font-semibold',
+                        "border border-[#7c6344]/15 bg-[#f0eada]/50 px-3 py-4 text-left text-sm font-semibold",
                         brandText,
                       )}
                     >
                       <span className="flex items-center gap-2">
-                        <Sun className={cn('size-4', brandAccent)} />
+                        <Sun className={cn("size-4", brandAccent)} />
                         Almuerzo
                       </span>
                     </TableHead>
@@ -447,12 +458,12 @@ function Pricing() {
                     <TableHead
                       scope="row"
                       className={cn(
-                        'border border-[#7c6344]/15 bg-[#f0eada]/50 px-3 py-4 text-left text-sm font-semibold',
+                        "border border-[#7c6344]/15 bg-[#f0eada]/50 px-3 py-4 text-left text-sm font-semibold",
                         brandText,
                       )}
                     >
                       <span className="flex items-center gap-2">
-                        <Moon className={cn('size-4', brandAccent)} />
+                        <Moon className={cn("size-4", brandAccent)} />
                         Cena
                       </span>
                     </TableHead>
@@ -467,21 +478,21 @@ function Pricing() {
             {/* Mobile compact list */}
             <ul className="divide-y divide-[#7c6344]/10 overflow-hidden rounded-lg border border-[#7c6344]/15 bg-white/40 md:hidden">
               {DAYS.map((day) => {
-                const { lunch, dinner } = PRICING[day.key]
+                const { lunch, dinner } = PRICING[day.key];
                 const isClosed =
-                  lunch.kind === 'closed' && dinner.kind === 'closed'
+                  lunch.kind === "closed" && dinner.kind === "closed";
                 return (
                   <li
                     key={day.key}
                     className={cn(
-                      'flex items-center gap-3 px-3 py-2.5',
-                      isClosed ? 'bg-[#e9dec5]/40' : 'bg-white/60',
+                      "flex items-center gap-3 px-3 py-2.5",
+                      isClosed ? "bg-[#e9dec5]/40" : "bg-white/60",
                     )}
                   >
                     <span
                       className={cn(
-                        'w-14 shrink-0 text-sm font-semibold',
-                        isClosed ? 'text-[#7c6344]/60' : brandText,
+                        "w-14 shrink-0 text-sm font-semibold",
+                        isClosed ? "text-[#7c6344]/60" : brandText,
                       )}
                     >
                       {day.long}
@@ -497,7 +508,7 @@ function Pricing() {
                       </div>
                     )}
                   </li>
-                )
+                );
               })}
             </ul>
           </CardContent>
@@ -522,7 +533,7 @@ function Pricing() {
                 >
                   <h3
                     className={cn(
-                      'text-base font-semibold sm:text-lg',
+                      "text-base font-semibold sm:text-lg",
                       brandText,
                     )}
                   >
@@ -533,13 +544,21 @@ function Pricing() {
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7c6344]/80">
                         Indiv.
                       </span>
-                      <PriceTag slot={flat(item.small)} size="sm" showLabel={false} />
+                      <PriceTag
+                        slot={flat(item.small)}
+                        size="sm"
+                        showLabel={false}
+                      />
                     </div>
                     <div className="flex items-center gap-1.5 rounded-md bg-[#f0eada]/60 px-2 py-1 sm:gap-2 sm:px-3 sm:py-1.5">
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7c6344]/80">
                         Combo
                       </span>
-                      <PriceTag slot={flat(item.big)} size="sm" showLabel={false} />
+                      <PriceTag
+                        slot={flat(item.big)}
+                        size="sm"
+                        showLabel={false}
+                      />
                     </div>
                   </div>
                 </li>
@@ -566,10 +585,14 @@ function Pricing() {
                   className="rounded-lg border border-[#7c6344]/15 bg-white/55 p-4 transition-colors hover:bg-white/75"
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <h3 className={cn('text-base font-semibold', brandText)}>
+                    <h3 className={cn("text-base font-semibold", brandText)}>
                       {item.name}
                     </h3>
-                    <PriceTag slot={flat(item.price)} size="sm" showLabel={false} />
+                    <PriceTag
+                      slot={flat(item.price)}
+                      size="sm"
+                      showLabel={false}
+                    />
                   </div>
                   {item.flavors && (
                     <>
@@ -611,10 +634,14 @@ function Pricing() {
                   key={item.name}
                   className="flex items-center justify-between rounded-md border border-[#7c6344]/15 bg-white/55 px-4 py-3 transition-colors hover:bg-white/75"
                 >
-                  <span className={cn('text-sm font-medium', brandText)}>
+                  <span className={cn("text-sm font-medium", brandText)}>
                     {item.name}
                   </span>
-                  <PriceTag slot={flat(item.price)} size="sm" showLabel={false} />
+                  <PriceTag
+                    slot={flat(item.price)}
+                    size="sm"
+                    showLabel={false}
+                  />
                 </li>
               ))}
             </ul>
@@ -622,5 +649,5 @@ function Pricing() {
         </Card>
       </div>
     </div>
-  )
+  );
 }
