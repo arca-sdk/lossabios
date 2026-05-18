@@ -27,7 +27,7 @@ import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
 import { cn } from '@/lib/utils'
 
-export const Route = createFileRoute('/pricing')({ component: Pricing })
+export const Route = createFileRoute('/menu')({ component: Pricing })
 
 type Slot =
   | { kind: 'closed' }
