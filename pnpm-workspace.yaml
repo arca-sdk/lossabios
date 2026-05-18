@@ -1,2 +1,9 @@
 allowBuilds:
-  esbuild: set this to true or false
+  "@clerk/shared": true
+  "@sentry/cli": true
+  core-js: true
+  esbuild: true
+  msgpackr-extract: true
+  msw: true
+  protobufjs: true
+minimumReleaseAge: 1440
