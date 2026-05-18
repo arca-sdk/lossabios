@@ -178,12 +178,11 @@ function SectionNav() {
               >
                 <Icon
                   className={cn(
-                    'size-4 shrink-0 transition-transform group-hover:scale-110 sm:size-4.5',
+                    'hidden size-4 shrink-0 transition-transform group-hover:scale-110 sm:inline sm:size-4.5',
                     brandAccent,
                   )}
                 />
-                <span className="hidden sm:inline">{section.label}</span>
-                <span className="sr-only sm:hidden">{section.label}</span>
+                <span>{section.label}</span>
               </a>
             </li>
           )
