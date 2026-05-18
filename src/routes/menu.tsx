@@ -77,12 +77,12 @@ const BEVERAGES: Array<BeverageItem> = [
   { name: 'Coca Cola', price: '4.000' },
   { name: 'Aquarius', price: '4.000' },
   { name: 'Agua', price: '4.000' },
-  { name: 'Leche de Coco', price: '9.500' },
   {
-    name: 'Sabo OKF',
+    name: 'Agua saborizada OKF',
     price: '6.500',
     flavors: ['Aloe', 'Melón', 'Guaraná', 'Manzana', 'Pera'],
   },
+  { name: 'Leche de Coco', price: '9.500' },
   {
     name: 'Jugo PET',
     price: '5.000',
@@ -103,8 +103,8 @@ const BEVERAGES: Array<BeverageItem> = [
 type DessertItem = { name: string; price: string }
 
 const DESSERTS: Array<DessertItem> = [
-  { name: 'Cheesecake común', price: '7.000' },
-  { name: 'Cheesecake chocolate', price: '8.000' },
+  { name: 'Cheesecake japonés común', price: '7.000' },
+  { name: 'Cheesecake japonés chocolate', price: '8.000' },
   { name: 'Cookie matcha', price: '5.000' },
   { name: 'Scon de queso', price: '5.000' },
   { name: 'Crumble de pera', price: '5.000' },
@@ -237,6 +237,54 @@ function PriceTag({
   )
 }
 
+function CompactSlot({
+  icon: Icon,
+  label,
+  slot,
+}: {
+  icon: React.ComponentType<{ className?: string }>
+  label: string
+  slot: Slot
+}) {
+  const isClosed = slot.kind === 'closed'
+  const isWeight = slot.kind === 'weight'
+  return (
+    <div
+      className={cn(
+        'flex min-w-0 flex-1 flex-col gap-0.5 rounded-md border border-[#7c6344]/15 px-2 py-1.5',
+        isClosed ? 'bg-[#e9dec5]/50' : 'bg-white/70',
+      )}
+    >
+      <div className="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-[#7c6344]/75">
+        <Icon className="size-3" />
+        <span>{label}</span>
+        {!isClosed && (
+          <span className="ml-auto text-[8px] font-medium normal-case tracking-normal text-[#7c6344]/60">
+            {isWeight ? '/kg' : 'libre'}
+          </span>
+        )}
+      </div>
+      {isClosed ? (
+        <span className="text-xs font-medium italic text-[#7c6344]/70">
+          Cerrado
+        </span>
+      ) : (
+        <div className="flex items-baseline gap-0.5">
+          <span className="text-[10px] font-medium text-[#7c6344]/70">$</span>
+          <span
+            className={cn(
+              'text-base font-semibold tabular-nums leading-none',
+              brandText,
+            )}
+          >
+            {slot.amount}
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function PriceCell({ slot }: { slot: Slot }) {
   const isClosed = slot.kind === 'closed'
   return (
@@ -332,7 +380,7 @@ function Pricing() {
           <SectionHeader
             icon={UtensilsCrossed}
             title="Tenedor libre y comida por peso"
-            description=""
+            description="También está la opción de comida para llevar por $22.000 el kilo (sea almuerzo o cena)"
           />
           <CardContent>
             {/* Desktop / tablet table */}
@@ -417,76 +465,42 @@ function Pricing() {
               </Table>
             </div>
 
-            {/* Mobile stacked layout */}
-            <div className="grid gap-3 md:hidden">
+            {/* Mobile compact list */}
+            <ul className="divide-y divide-[#7c6344]/10 overflow-hidden rounded-lg border border-[#7c6344]/15 bg-white/40 md:hidden">
               {DAYS.map((day) => {
                 const { lunch, dinner } = PRICING[day.key]
                 const isClosed =
                   lunch.kind === 'closed' && dinner.kind === 'closed'
                 return (
-                  <Card
+                  <li
                     key={day.key}
                     className={cn(
-                      'border-[#7c6344]/15 shadow-sm transition-colors',
-                      isClosed
-                        ? 'bg-[#e9dec5]/40'
-                        : 'bg-white/70 backdrop-blur-sm',
+                      'flex items-center gap-3 px-3 py-2.5',
+                      isClosed ? 'bg-[#e9dec5]/40' : 'bg-white/60',
                     )}
                   >
-                    <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                      <CardTitle
-                        className={cn(
-                          'text-lg font-semibold',
-                          isClosed ? 'text-[#7c6344]/60' : brandText,
-                        )}
-                      >
-                        {day.long}
-                      </CardTitle>
-                      {isClosed && (
-                        <Badge
-                          variant="outline"
-                          className="border-[#7c6344]/25 bg-[#f0eada]/60 italic text-[#7c6344]/70"
-                        >
-                          Cerrado
-                        </Badge>
+                    <span
+                      className={cn(
+                        'w-14 shrink-0 text-sm font-semibold',
+                        isClosed ? 'text-[#7c6344]/60' : brandText,
                       )}
-                    </CardHeader>
-                    {!isClosed && (
-                      <CardContent>
-                        <div className="grid grid-cols-2 gap-3">
-                          <div className="rounded-md border border-[#7c6344]/15 bg-white/60 p-3">
-                            <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#7c6344]/80">
-                              <Sun className="size-3.5" />
-                              Almuerzo
-                            </div>
-                            {lunch.kind === 'closed' ? (
-                              <PriceTag slot={lunch} />
-                            ) : (
-                              <div className="flex flex-col items-start gap-1.5">
-                                <PriceTag slot={lunch} size="md" />
-                              </div>
-                            )}
-                          </div>
-                          <div className="rounded-md border border-[#7c6344]/15 bg-white/60 p-3">
-                            <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#7c6344]/80">
-                              <Moon className="size-3.5" />
-                              Cena
-                            </div>
-                            {dinner.kind === 'closed' ? (
-                              <PriceTag slot={dinner} />
-                            ) : (
-                              <div className="flex flex-col items-start gap-1.5">
-                                <PriceTag slot={dinner} size="md" />
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </CardContent>
+                    >
+                      {day.long}
+                    </span>
+                    {isClosed ? (
+                      <span className="ml-auto text-xs font-medium italic text-[#7c6344]/70">
+                        Cerrado
+                      </span>
+                    ) : (
+                      <div className="ml-auto flex flex-1 items-center justify-end gap-2">
+                        <CompactSlot icon={Sun} label="Almuerzo" slot={lunch} />
+                        <CompactSlot icon={Moon} label="Cena" slot={dinner} />
+                      </div>
                     )}
-                  </Card>
+                  </li>
                 )
               })}
-            </div>
+            </ul>
           </CardContent>
         </Card>
 
@@ -501,23 +515,28 @@ function Pricing() {
             description="Disponible en individual y en combo"
           />
           <CardContent>
-            <ul className="divide-y divide-[#7c6344]/10 rounded-lg border border-[#7c6344]/15 bg-white/40">
+            <ul className="divide-y divide-[#7c6344]/10 overflow-hidden rounded-lg border border-[#7c6344]/15 bg-white/40">
               {RAMEN.map((item) => (
                 <li
                   key={item.name}
-                  className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between"
+                  className="flex items-center gap-3 px-3 py-2.5 sm:px-4 sm:py-4"
                 >
-                  <h3 className={cn('text-lg font-semibold', brandText)}>
+                  <h3
+                    className={cn(
+                      'text-base font-semibold sm:text-lg',
+                      brandText,
+                    )}
+                  >
                     {item.name}
                   </h3>
-                  <div className="flex flex-wrap items-center gap-2 sm:gap-4">
-                    <div className="flex items-center gap-2 rounded-md bg-[#f0eada]/60 px-3 py-1.5">
+                  <div className="ml-auto flex items-center gap-1.5 sm:gap-4">
+                    <div className="flex items-center gap-1.5 rounded-md bg-[#f0eada]/60 px-2 py-1 sm:gap-2 sm:px-3 sm:py-1.5">
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7c6344]/80">
-                        Individual
+                        Indiv.
                       </span>
                       <PriceTag slot={flat(item.small)} size="sm" showLabel={false} />
                     </div>
-                    <div className="flex items-center gap-2 rounded-md bg-[#f0eada]/60 px-3 py-1.5">
+                    <div className="flex items-center gap-1.5 rounded-md bg-[#f0eada]/60 px-2 py-1 sm:gap-2 sm:px-3 sm:py-1.5">
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7c6344]/80">
                         Combo
                       </span>
