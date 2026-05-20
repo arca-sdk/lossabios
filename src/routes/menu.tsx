@@ -765,7 +765,7 @@ function ContactFooter() {
   return (
     <footer className="mt-12 mb-4">
       <Card className="border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
-        <CardContent className="flex flex-col gap-6 p-6 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+        <CardContent className="grid grid-cols-1 gap-6 p-6 md:grid-cols-3 md:items-start md:gap-8">
           <a
             href="https://maps.app.goo.gl/WrFzpjL4uaYg4vf47"
             target="_blank"
@@ -796,6 +796,27 @@ function ContactFooter() {
             </div>
           </a>
 
+          <div
+            className={cn(
+              "flex items-start gap-3 rounded-lg p-2 -m-2",
+              brandText,
+            )}
+          >
+            <Clock
+              className={cn("size-5 shrink-0", brandAccent)}
+              aria-hidden="true"
+            />
+            <div className="text-sm">
+              <div className="font-semibold uppercase tracking-wide text-xs mb-0.5">
+                Horario
+              </div>
+              <div className="leading-snug">Martes &mdash; Cerrado</div>
+              <div className="leading-snug">
+                Miércoles a Lunes: de 11:30 a 15:00 y de 20:00 a 23:00
+              </div>
+            </div>
+          </div>
+
           <a
             href="https://wa.me/5491128845383"
             target="_blank"
@@ -823,27 +844,6 @@ function ContactFooter() {
               </div>
             </div>
           </a>
-
-          <div
-            className={cn(
-              "flex items-start gap-3 rounded-lg p-2 -m-2",
-              brandText,
-            )}
-          >
-            <Clock
-              className={cn("size-5 shrink-0", brandAccent)}
-              aria-hidden="true"
-            />
-            <div className="text-sm">
-              <div className="font-semibold uppercase tracking-wide text-xs mb-0.5">
-                Horario
-              </div>
-              <div className="leading-snug">Martes &mdash; Cerrado</div>
-              <div className="leading-snug">
-                Miércoles a Lunes: de 11:30 a 15:00 y de 20:00 a 23:00
-              </div>
-            </div>
-          </div>
         </CardContent>
       </Card>
     </footer>
