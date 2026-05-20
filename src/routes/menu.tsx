@@ -2,6 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
   CakeSlice,
   CupSoda,
+  MapPin,
+  MessageCircle,
   Moon,
   Soup,
   Sun,
@@ -27,7 +29,19 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
-export const Route = createFileRoute("/menu")({ component: Pricing });
+export const Route = createFileRoute("/menu")({
+  head: ({ loaderData }) => ({
+    meta: [
+      { title: "Menu - Los Sabios" },
+      { name: "description", content: "Menú del restaurante Los Sabios" },
+      { property: "og:title", content: "Menu - Los Sabios" },
+      { property: "og:description", content: "Menú del restaurante Los Sabios" },
+      { property: "og:image", content: "/LOGOS6.svg" },
+      { property: "og:type", content: "website" },
+    ],
+  }),
+  component: Menu,
+});
 
 type Slot =
   | { kind: "closed" }
@@ -500,7 +514,7 @@ function DessertRow({ item }: { item: DessertItem }) {
   );
 }
 
-function Pricing() {
+function Menu() {
   return (
     <div
       className="relative min-h-screen w-full scroll-smooth bg-cover bg-center bg-no-repeat bg-fixed"
@@ -511,7 +525,7 @@ function Pricing() {
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-0 bg-center bg-no-repeat opacity-15 mix-blend-multiply"
         style={{
-          backgroundImage: "url('/LOGOS  (6).svg')",
+          backgroundImage: "url('/LOGOS6.svg')",
           backgroundSize: "min(70vmin, 720px)",
         }}
       />
@@ -527,7 +541,7 @@ function Pricing() {
         <header className="mb-12 text-center">
           <div className="mx-auto mb-6 flex size-20 items-center justify-center rounded-full bg-[#f0eada] shadow-md ring-1 ring-[#7c6344]/20 sm:size-24">
             <img
-              src="/LOGOS  (6).svg"
+              src="/LOGOS6.svg"
               alt="Los Sabios"
               className="size-16 sm:size-20"
             />
@@ -731,7 +745,85 @@ function Pricing() {
             </ul>
           </CardContent>
         </Card>
+
+        {/* ----- Contact / location ----- */}
+        <ContactFooter />
       </div>
     </div>
+  );
+}
+
+/* --------------------------------------------------------------------------
+ * Contact footer
+ *
+ * Always rendered at the very bottom of the menu page. Both the address and
+ * the WhatsApp number are actionable: tapping the address opens Google Maps
+ * and tapping the WhatsApp number opens a chat via wa.me.
+ * ------------------------------------------------------------------------ */
+function ContactFooter() {
+  return (
+    <footer className="mt-12 mb-4">
+      <Card className="border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
+        <CardContent className="flex flex-col gap-4 p-6 sm:flex-row sm:items-center sm:justify-between">
+          <a
+            href="https://maps.app.goo.gl/WrFzpjL4uaYg4vf47"
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cn(
+              "group flex items-start gap-3 rounded-lg p-2 -m-2 transition-colors hover:bg-[#f0eada] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7c6344]",
+              brandText,
+            )}
+            aria-label="Abrir ubicación en Google Maps"
+          >
+            <MapPin
+              className={cn(
+                "size-5 shrink-0 transition-transform group-hover:scale-110",
+                brandAccent,
+              )}
+              aria-hidden="true"
+            />
+            <div className="text-sm">
+              <div className="font-semibold uppercase tracking-wide text-xs mb-0.5">
+                Ubicación
+              </div>
+              <div className="leading-snug">
+                Av. Corrientes 3733, C1194 Cdad. Autónoma de Buenos Aires
+              </div>
+              <div className={cn("mt-1 text-xs underline", brandAccent)}>
+                Ver en Google Maps
+              </div>
+            </div>
+          </a>
+
+          <a
+            href="https://wa.me/5491128845383"
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cn(
+              "group flex items-start gap-3 rounded-lg p-2 -m-2 transition-colors hover:bg-[#f0eada] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7c6344]",
+              brandText,
+            )}
+            aria-label="Enviar mensaje por WhatsApp"
+          >
+            <MessageCircle
+              className={cn(
+                "size-5 shrink-0 transition-transform group-hover:scale-110",
+                brandAccent,
+              )}
+              aria-hidden="true"
+            />
+            <div className="text-sm">
+              <div className="font-semibold uppercase tracking-wide text-xs mb-0.5">
+                WhatsApp
+              </div>
+              <div className="leading-snug">+54 9 11 2884-5383</div>
+              <div className={cn("mt-1 text-xs underline", brandAccent)}>
+                Enviar mensaje
+              </div>
+            </div>
+          </a>
+        </CardContent>
+      </Card>
+    </footer>
   );
 }
