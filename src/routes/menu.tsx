@@ -287,19 +287,16 @@ function CompactSlot({
       <div className="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-[#7c6344]/75">
         <Icon className="size-3" />
         <span>{label}</span>
-        {!isClosed && (
-          <span className="ml-auto text-[8px] font-medium normal-case tracking-normal text-[#7c6344]/60">
-            {isWeight ? "/kg" : "libre"}
-          </span>
-        )}
       </div>
       {isClosed ? (
         <span className="text-xs font-medium italic text-[#7c6344]/70">
           Cerrado
         </span>
       ) : (
-        <div className="flex items-baseline gap-0.5">
-          <span className="text-[10px] font-medium text-[#7c6344]/70">$</span>
+        <div className="flex items-center gap-0.5">
+          <span className="text-[10px] font-medium leading-none text-[#7c6344]/70">
+            $
+          </span>
           <span
             className={cn(
               "text-base font-semibold tabular-nums leading-none",
@@ -307,6 +304,9 @@ function CompactSlot({
             )}
           >
             {slot.amount}
+          </span>
+          <span className="ml-1 text-[8px] font-medium uppercase leading-[1.1] tracking-wider text-[#7c6344]/60">
+            {isWeight ? "por kilo" : "tenedor libre"}
           </span>
         </div>
       )}
