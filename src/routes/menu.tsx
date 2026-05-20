@@ -105,9 +105,10 @@ function normalizeFlavor(flavor: string | Flavor): Flavor {
 }
 
 const BEVERAGES: Array<BeverageItem> = [
-  { name: "Limonada", price: "12.000" },
   { name: "Coca Cola", price: "4.000" },
-  { name: "Aquarius", price: "4.000" },
+  { name: "Sprite", price: "4.000" },
+  { name: "Fanta", price: "4.000" },
+  { name: "Aquarius", price: "4.000", flavors: ["Manzana", "Pera", "Pomelo"]},
   { name: "Agua", price: "4.000" },
   {
     name: "Agua saborizada OKF",
@@ -125,22 +126,22 @@ const BEVERAGES: Array<BeverageItem> = [
     ],
   },
 
-  { name: "Leche de Coco", price: "9.500" },
+  { name: "Leche de Coco", price: "5.800" },
   {
     name: "Jugo PET",
     price: "5.000",
     flavors: ["Uva", "Guayaba"],
   },
   {
-    name: "TQF",
-    price: "3.600",
-    flavors: ["Jugo de calabaza", "Limonada con té negro"],
-  },
-  {
     name: "Paolisu",
     price: "5.500",
-    flavors: ["Uva", "Uva violeta", "Sandía", "Ananá", "Maracuyá", "Durazno"],
+    flavors: ["Uva verde", "Uva violeta", "Sandía", "Ananá", "Maracuyá", "Durazno", "Lichi"],
   },
+  {
+    name: "Jugo natural La Tranquilina",
+    price: "6.500",
+    flavors: ["Limonada", "Pomelada"],
+  }
 ];
 
 type DessertItem = { name: string; price: string; outOfStock?: boolean };
