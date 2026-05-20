@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import {
   CakeSlice,
+  Clock,
   CupSoda,
   MapPin,
   MessageCircle,
@@ -517,10 +518,10 @@ function DessertRow({ item }: { item: DessertItem }) {
 function Menu() {
   return (
     <div
-      className="relative min-h-screen w-full scroll-smooth bg-cover bg-center bg-no-repeat bg-fixed"
-      style={{ backgroundImage: "url('/FONDO.svg')" }}
+      className="relative min-h-screen w-full scroll-smooth bg-cover bg-center bg-no-repeat"
+      style={{ backgroundImage: "url('/FONDO.webp')" }}
     >
-      {/* Decorative logo watermark — layered above FONDO.svg but behind content. */}
+      {/* Decorative logo watermark — layered above FONDO.webp but behind content. */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-0 bg-center bg-no-repeat opacity-15 mix-blend-multiply"
@@ -530,7 +531,7 @@ function Menu() {
         }}
       />
 
-      {/* Soft cream wash to lift content readability on top of FONDO.svg. */}
+      {/* Soft cream wash to lift content readability on top of FONDO.webp. */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-0 bg-linear-to-b from-[#f7f1e2]/30 via-transparent to-[#f7f1e2]/40"
@@ -764,7 +765,7 @@ function ContactFooter() {
   return (
     <footer className="mt-12 mb-4">
       <Card className="border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
-        <CardContent className="flex flex-col gap-4 p-6 sm:flex-row sm:items-center sm:justify-between">
+        <CardContent className="flex flex-col gap-6 p-6 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
           <a
             href="https://maps.app.goo.gl/WrFzpjL4uaYg4vf47"
             target="_blank"
@@ -822,6 +823,27 @@ function ContactFooter() {
               </div>
             </div>
           </a>
+
+          <div
+            className={cn(
+              "flex items-start gap-3 rounded-lg p-2 -m-2",
+              brandText,
+            )}
+          >
+            <Clock
+              className={cn("size-5 shrink-0", brandAccent)}
+              aria-hidden="true"
+            />
+            <div className="text-sm">
+              <div className="font-semibold uppercase tracking-wide text-xs mb-0.5">
+                Horario
+              </div>
+              <div className="leading-snug">Martes &mdash; Cerrado</div>
+              <div className="leading-snug">
+                Miércoles a Lunes: de 11:30 a 15:00 y de 20:00 a 23:00
+              </div>
+            </div>
+          </div>
         </CardContent>
       </Card>
     </footer>
