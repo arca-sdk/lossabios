@@ -813,7 +813,7 @@ function ContactFooter() {
               </div>
               <div className="leading-snug">Martes &mdash; Cerrado</div>
               <div className="leading-snug">
-                Miércoles a Lunes: de 11:30 a 15:00 y de 20:00 a 23:00
+                Miércoles a Lunes: de 11:30 a 15:00 y de 19:30 a 23:00
               </div>
             </div>
           </div>
