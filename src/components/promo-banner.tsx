@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 
-import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -67,30 +67,30 @@ export function PromoBanner() {
         "text-[#fff7e6] shadow-md",
       )}
     >
-      <AlertDescription
-        className={cn(
-          "mx-auto max-w-5xl text-center text-[11px] leading-snug font-medium text-[#fff7e6] sm:text-sm",
-          "sm:flex sm:items-center sm:justify-center sm:gap-2",
-        )}
-      >
-        <Badge
+      <div className="mx-auto flex max-w-5xl items-center justify-center gap-2 sm:gap-3">
+        <AlertDescription
           className={cn(
-            "mr-1.5 align-middle sm:mr-0",
-            "bg-[#f5d98a] text-[10px] font-bold tracking-wide text-[#5a4830] uppercase sm:text-[11px]",
+            "text-center text-[11px] leading-snug font-medium text-[#fff7e6] sm:text-sm",
+            "sm:flex sm:items-center sm:justify-center sm:gap-2",
           )}
         >
-          20% OFF
-        </Badge>
-        <span className="align-middle">
-          Descuento del 20% en efectivo para el mes de apertura
-          <span className="hidden sm:inline">
-            {" "}
-            (hasta el 17 de junio inclusive)
+          <Badge
+            className={cn(
+              "mr-1.5 align-middle sm:mr-0",
+              "bg-[#f5d98a] text-[10px] font-bold tracking-wide text-[#5a4830] uppercase sm:text-[11px]",
+            )}
+          >
+            20% OFF
+          </Badge>
+          <span className="align-middle">
+            Descuento del 20% en efectivo para el mes de apertura
+            <span className="hidden sm:inline">
+              {" "}
+              (hasta el 17 de junio inclusive)
+            </span>
+            <span className="sm:hidden"> (hasta 17/06)</span>
           </span>
-          <span className="sm:hidden"> (hasta 17/06)</span>
-        </span>
-      </AlertDescription>
-      <AlertAction className="top-1/2 right-2 -translate-y-1/2 sm:right-3">
+        </AlertDescription>
         <Button
           type="button"
           variant="ghost"
@@ -98,14 +98,14 @@ export function PromoBanner() {
           onClick={dismiss}
           aria-label="Cerrar promoción"
           className={cn(
-            "rounded-full text-[#fff7e6]/80",
+            "shrink-0 rounded-full text-[#fff7e6]/80",
             "hover:bg-white/15 hover:text-white",
             "focus-visible:ring-[#f5d98a]/50",
           )}
         >
           <X />
         </Button>
-      </AlertAction>
+      </div>
     </Alert>
   );
 }
