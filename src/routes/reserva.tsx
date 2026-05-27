@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Calendar } from "@/components/ui/calendar";
 import {
   Card,
   CardContent,
@@ -19,6 +20,19 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/reserva")({
@@ -74,7 +88,8 @@ const DINNER_SLOTS = [
   "22:30",
 ];
 
-const MAX_PARTY_SIZE = 10;
+const PARTY_SIZE_PRESET_COUNT = 10;
+const CUSTOM_PARTY_SIZE_VALUE = "custom";
 
 const brandText = "text-[#5a4830]";
 const brandAccent = "text-[#7c6344]";
@@ -172,13 +187,17 @@ function Reserva() {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [date, setDate] = useState("");
+  const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const [time, setTime] = useState("");
   const [people, setPeople] = useState("2");
+  const [isCustomPeople, setIsCustomPeople] = useState(false);
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const minDate = useMemo(todayISO, []);
   const maxDate = useMemo(maxDateISO, []);
+  const minBookingDate = useMemo(() => parseLocalDate(minDate), [minDate]);
+  const maxBookingDate = useMemo(() => parseLocalDate(maxDate), [maxDate]);
 
   const selectedDate = useMemo(
     () => (date ? parseLocalDate(date) : null),
@@ -189,14 +208,28 @@ function Reserva() {
     : false;
 
   const peopleNum = Number(people);
+  const isPresetPeople =
+    Number.isInteger(peopleNum) &&
+    peopleNum >= 1 &&
+    peopleNum <= PARTY_SIZE_PRESET_COUNT;
+  const peopleSelectValue = isCustomPeople
+    ? CUSTOM_PARTY_SIZE_VALUE
+    : isPresetPeople
+      ? String(peopleNum)
+      : CUSTOM_PARTY_SIZE_VALUE;
+  const peopleSelectLabel = isCustomPeople
+    ? "Otra cantidad"
+    : peopleNum === 1
+      ? "1 persona"
+      : `${peopleNum} personas`;
+  const hasValidPeople = Number.isInteger(peopleNum) && peopleNum >= 1;
   const canSubmit =
     name.trim().length > 0 &&
     phone.trim().length > 0 &&
     date !== "" &&
     !isClosedDay &&
     time !== "" &&
-    peopleNum >= 1 &&
-    peopleNum <= MAX_PARTY_SIZE;
+    hasValidPeople;
 
   const previewMessage = canSubmit
     ? buildMessage({
@@ -221,10 +254,8 @@ function Reserva() {
         "Los martes el restaurante está cerrado. Elegí otra fecha.",
       );
     if (!time) return setError("Elegí un horario.");
-    if (!(peopleNum >= 1 && peopleNum <= MAX_PARTY_SIZE)) {
-      return setError(
-        `La cantidad de personas debe estar entre 1 y ${MAX_PARTY_SIZE}.`,
-      );
+    if (!hasValidPeople) {
+      return setError("Ingresá una cantidad válida de personas.");
     }
 
     const message = buildMessage({
@@ -374,26 +405,56 @@ function Reserva() {
                     <CalendarDays className="size-4" aria-hidden="true" />
                     Fecha
                   </label>
-                  <input
-                    id="date"
-                    name="date"
-                    type="date"
-                    required
-                    min={minDate}
-                    max={maxDate}
-                    value={date}
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      setDate(next);
-                      // Drop any previously chosen time if the new date falls
-                      // on a closed day, so the form can't carry a stale slot.
-                      const parsed = parseLocalDate(next);
-                      if (parsed && CLOSED_WEEKDAYS.has(parsed.getDay())) {
-                        setTime("");
-                      }
-                    }}
-                    className={fieldClass}
-                  />
+                  <input type="hidden" name="date" value={date} />
+                  <Popover
+                    open={isDatePickerOpen}
+                    onOpenChange={setIsDatePickerOpen}
+                  >
+                    <PopoverTrigger
+                      id="date"
+                      type="button"
+                      className={cn(
+                        fieldClass,
+                        "flex h-10 items-center justify-between text-left font-normal",
+                        !date && "text-[#7c6344]/50",
+                      )}
+                    >
+                      <span>
+                        {date ? formatDisplayDate(date) : "Elegí una fecha"}
+                      </span>
+                      <CalendarDays
+                        className="size-4 opacity-70"
+                        aria-hidden="true"
+                      />
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="start"
+                      className="w-auto border-[#7c6344]/15 bg-white/95 p-0 text-[#5a4830]"
+                    >
+                      <Calendar
+                        mode="single"
+                        selected={selectedDate ?? undefined}
+                        onSelect={(next) => {
+                          if (!next) return;
+                          setDate(toLocalISODate(next));
+                          setTime("");
+                          setIsDatePickerOpen(false);
+                        }}
+                        disabled={(day) =>
+                          (minBookingDate !== null && day < minBookingDate) ||
+                          (maxBookingDate !== null && day > maxBookingDate) ||
+                          CLOSED_WEEKDAYS.has(day.getDay())
+                        }
+                        className="bg-transparent text-[#5a4830]"
+                        buttonVariant="ghost"
+                      />
+                    </PopoverContent>
+                  </Popover>
+                  {!date && (
+                    <p className="mt-1 text-xs text-[#7c6344]/70">
+                      Elegí una fecha disponible. Los martes está cerrado.
+                    </p>
+                  )}
                   {isClosedDay && (
                     <p className="mt-1 text-xs font-medium text-[#a13d2a]">
                       Los martes el restaurante está cerrado.
@@ -445,25 +506,52 @@ function Reserva() {
                   <Users className="size-4" aria-hidden="true" />
                   Personas
                 </label>
-                <select
-                  id="people"
-                  name="people"
-                  required
-                  value={people}
-                  onChange={(e) => setPeople(e.target.value)}
-                  className={fieldClass}
+                <Select
+                  value={peopleSelectValue}
+                  onValueChange={(value) => {
+                    const isCustom = value === CUSTOM_PARTY_SIZE_VALUE;
+                    setIsCustomPeople(isCustom);
+                    setPeople(isCustom ? "" : String(value));
+                  }}
                 >
-                  {Array.from({ length: MAX_PARTY_SIZE }, (_, i) => i + 1).map(
-                    (n) => (
-                      <option key={n} value={String(n)}>
+                  <SelectTrigger id="people" className={fieldClass}>
+                    <SelectValue>{peopleSelectLabel}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Array.from(
+                      { length: PARTY_SIZE_PRESET_COUNT },
+                      (_, i) => i + 1,
+                    ).map((n) => (
+                      <SelectItem key={n} value={String(n)}>
                         {n === 1 ? "1 persona" : `${n} personas`}
-                      </option>
-                    ),
-                  )}
-                </select>
+                      </SelectItem>
+                    ))}
+                    <SelectItem value={CUSTOM_PARTY_SIZE_VALUE}>
+                      Otra cantidad
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+
+                {isCustomPeople && (
+                  <Input
+                    id="custom-people"
+                    name="people"
+                    type="number"
+                    inputMode="numeric"
+                    required
+                    min={1}
+                    step={1}
+                    value={people}
+                    onChange={(e) => setPeople(e.target.value)}
+                    placeholder="Ej: 12"
+                    aria-label="Cantidad de personas"
+                    className={cn(fieldClass, "mt-3")}
+                  />
+                )}
+
                 <p className="mt-1 text-xs text-[#7c6344]/70">
-                  ¿Sos un grupo más grande? Escribinos directamente por
-                  WhatsApp.
+                  Elegí hasta {PARTY_SIZE_PRESET_COUNT} personas o ingresá una
+                  cantidad personalizada.
                 </p>
               </div>
 
