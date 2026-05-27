@@ -106,11 +106,11 @@ function normalizeFlavor(flavor: string | Flavor): Flavor {
 }
 
 const BEVERAGES: Array<BeverageItem> = [
-  { name: "Coca Cola", price: "4.000" },
-  { name: "Sprite", price: "4.000" },
-  { name: "Fanta", price: "4.000" },
-  { name: "Aquarius", price: "4.000", flavors: ["Manzana", "Pera", "Pomelo"]},
-  { name: "Agua", price: "4.000" },
+  { name: "Coca Cola", price: "5.000" },
+  { name: "Sprite", price: "5.000" },
+  { name: "Fanta", price: "5.000" },
+  { name: "Aquarius", price: "5.000", flavors: ["Manzana", "Pera", "Pomelo"]},
+  { name: "Agua", price: "5.000" },
   {
     name: "Agua saborizada OKF",
     price: "6.500",
@@ -127,16 +127,20 @@ const BEVERAGES: Array<BeverageItem> = [
     ],
   },
 
-  { name: "Leche de Coco", price: "5.800" },
+  { name: "Leche de Coco", price: "5.500" },
   {
-    name: "Jugo PET",
-    price: "5.000",
-    flavors: ["Uva", "Guayaba"],
+    name: "Te caliente",
+    price: "12.000",
   },
   {
     name: "Paolisu",
-    price: "5.500",
-    flavors: ["Uva verde", "Uva violeta", "Sandía", "Ananá", "Maracuyá", "Durazno", "Lichi"],
+    price: "6.500",
+    flavors: ["Uva verde", "Uva roja", "Sandía", "Ananá con limón", "Maracuyá", "Durazno", "Lichi"],
+  },
+  {
+    name: "Línea Taiwanesa",
+    price: "7.000",
+    flavors: ["Jugo de Guayaba", "Jugo de Ananá", "Jugo de Mango", "Te negro con Limón", "Tong Kua", "Jugo de guayaba de Taiwan", "Te verde (Tong-i)", "Te verde con ciruela", "Te de jazmín con miel", "Te verde con maracuyá", "Te de manzana y durazno", "Lii - chee"],
   },
   {
     name: "Jugo natural La Tranquilina",
@@ -150,10 +154,13 @@ type DessertItem = { name: string; price: string; outOfStock?: boolean };
 const DESSERTS: Array<DessertItem> = [
   { name: "Cheesecake japonés común", price: "7.000" },
   { name: "Cheesecake japonés chocolate", price: "8.000" },
-  { name: "Cookie matcha", price: "5.000" },
-  { name: "Scon de queso", price: "5.000" },
-  { name: "Crumble de pera", price: "5.000" },
-  { name: "Brownie", price: "5.000" },
+  { name: "Roll de Matcha", price: "8.000" },
+  { name: "Red Velvet", price: "8.500" },
+  { name: "Torta de te inglesa", price: "8.500" },
+  { name: "Mouse de coco", price: "8.500" },
+  { name: "Moca cafe", price: "8.500" },
+  { name: "Torta de Oreo", price: "8.500" },
+  { name: "Torta de matcha", price: "8.500" }
 ];
 
 const PRICING: Record<string, Price> = {
