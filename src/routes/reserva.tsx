@@ -605,6 +605,23 @@ function Reserva() {
                 </p>
               )}
 
+              {/* Reservation hold notice */}
+              <section className="rounded-lg border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-3">
+                <div className={cn("flex items-start gap-2", brandText)}>
+                  <Clock
+                    className="mt-0.5 size-4 shrink-0 text-[#7c6344]"
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <h2 className="text-sm font-semibold">Importante</h2>
+                    <p className="mt-1 text-sm leading-relaxed text-[#7c6344]">
+                      Guardamos tu mesa durante 15 minutos a partir del horario
+                      reservado.
+                    </p>
+                  </div>
+                </div>
+              </section>
+
               {/* Submit */}
               <Button
                 type="submit"
