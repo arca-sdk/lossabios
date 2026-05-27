@@ -1,6 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import {
   CakeSlice,
+  CalendarCheck,
   Clock,
   CupSoda,
   MapPin,
@@ -31,7 +32,7 @@ import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/menu")({
-  head: ({ loaderData }) => ({
+  head: () => ({
     meta: [
       { title: "Menu - Los Sabios" },
       { name: "description", content: "Menú del restaurante Los Sabios" },
@@ -556,6 +557,13 @@ function Menu() {
           >
             Menu
           </h1>
+          <Link
+            to="/reserva"
+            className="mx-auto mt-6 inline-flex items-center justify-center gap-2 rounded-full bg-[#7c6344] px-6 py-3 text-base font-bold text-[#f7f1e2] shadow-lg shadow-[#7c6344]/20 ring-1 ring-white/40 transition-all hover:-translate-y-0.5 hover:bg-[#5a4830] hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7c6344] sm:px-7 sm:py-3.5 sm:text-lg"
+          >
+            <CalendarCheck className="size-5" aria-hidden="true" />
+            Reservar una mesa
+          </Link>
         </header>
 
         {/* ----- Section navigation ----- */}
@@ -818,33 +826,55 @@ function ContactFooter() {
             </div>
           </div>
 
-          <a
-            href="https://wa.me/5491128845383"
-            target="_blank"
-            rel="noopener noreferrer"
-            className={cn(
-              "group flex items-start gap-3 rounded-lg p-2 -m-2 transition-colors hover:bg-[#f0eada] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7c6344]",
-              brandText,
-            )}
-            aria-label="Enviar mensaje por WhatsApp"
-          >
-            <MessageCircle
-              className={cn(
-                "size-5 shrink-0 transition-transform group-hover:scale-110",
-                brandAccent,
-              )}
-              aria-hidden="true"
-            />
-            <div className="text-sm">
-              <div className="font-semibold uppercase tracking-wide text-xs mb-0.5">
-                WhatsApp
+          <div className={cn("flex flex-col gap-3", brandText)}>
+            <a
+              href="https://wa.me/5491128845383"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="group flex items-start gap-3 rounded-lg p-2 -m-2 transition-colors hover:bg-[#f0eada] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7c6344]"
+              aria-label="Enviar mensaje por WhatsApp"
+            >
+              <MessageCircle
+                className={cn(
+                  "size-5 shrink-0 transition-transform group-hover:scale-110",
+                  brandAccent,
+                )}
+                aria-hidden="true"
+              />
+              <div className="text-sm">
+                <div className="font-semibold uppercase tracking-wide text-xs mb-0.5">
+                  WhatsApp
+                </div>
+                <div className="leading-snug">+54 9 11 2884-5383</div>
+                <div className={cn("mt-1 text-xs underline", brandAccent)}>
+                  Enviar mensaje
+                </div>
               </div>
-              <div className="leading-snug">+54 9 11 2884-5383</div>
-              <div className={cn("mt-1 text-xs underline", brandAccent)}>
-                Enviar mensaje
+            </a>
+
+            <Link
+              to="/reserva"
+              className="group flex items-start gap-3 rounded-lg border border-[#7c6344]/15 bg-[#f0eada]/60 p-2 transition-colors hover:bg-[#f0eada] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7c6344]"
+              aria-label="Ir al formulario de reservas"
+            >
+              <CalendarCheck
+                className={cn(
+                  "size-5 shrink-0 transition-transform group-hover:scale-110",
+                  brandAccent,
+                )}
+                aria-hidden="true"
+              />
+              <div className="text-sm">
+                <div className="font-semibold uppercase tracking-wide text-xs mb-0.5">
+                  Reservas
+                </div>
+                <div className="leading-snug">Completá el formulario</div>
+                <div className={cn("mt-1 text-xs underline", brandAccent)}>
+                  Ir al formulario de reservas
+                </div>
               </div>
-            </div>
-          </a>
+            </Link>
+          </div>
         </CardContent>
       </Card>
     </footer>
