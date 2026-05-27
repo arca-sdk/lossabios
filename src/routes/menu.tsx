@@ -146,6 +146,17 @@ const BEVERAGES: Array<BeverageItem> = [
     name: "Jugo natural La Tranquilina",
     price: "6.500",
     flavors: ["Limonada", "Pomelada"],
+  },
+  {
+    name: "Estancia Los Naranjos",
+    price: "5.500",
+    flavors: [
+      "Naranja",
+      "Naranja y Maracuya",
+      "Naranja y frutilla",
+      "Pomelo",
+      "Limon, Menta y Jengibre",
+    ],
   }
 ];
 
