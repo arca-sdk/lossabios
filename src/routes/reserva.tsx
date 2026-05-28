@@ -101,6 +101,12 @@ const labelClass = cn(
   "mb-1.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide",
   brandAccent,
 );
+const fieldErrorClass =
+  "border-[#a13d2a]/60 focus:border-[#a13d2a]/70 focus:ring-[#a13d2a]/25";
+const errorTextClass = "mt-1 text-xs font-medium text-[#a13d2a]";
+
+type FieldName = "name" | "phone" | "date" | "time" | "people";
+type FieldErrors = Partial<Record<FieldName, string>>;
 
 /* --------------------------------------------------------------------------
  * Date helpers
@@ -192,7 +198,7 @@ function Reserva() {
   const [people, setPeople] = useState("2");
   const [isCustomPeople, setIsCustomPeople] = useState(false);
   const [notes, setNotes] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<FieldErrors>({});
 
   const minDate = useMemo(todayISO, []);
   const maxDate = useMemo(maxDateISO, []);
@@ -242,21 +248,34 @@ function Reserva() {
       })
     : null;
 
+  function clearFieldError(field: FieldName) {
+    setErrors((current) => {
+      if (!current[field]) return current;
+      const { [field]: _removed, ...rest } = current;
+      return rest;
+    });
+  }
+
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setError(null);
 
-    if (!name.trim()) return setError("Ingresá tu nombre.");
-    if (!phone.trim()) return setError("Ingresá tu número de WhatsApp.");
-    if (!date) return setError("Elegí una fecha.");
-    if (isClosedDay)
-      return setError(
-        "Los martes el restaurante está cerrado. Elegí otra fecha.",
-      );
-    if (!time) return setError("Elegí un horario.");
-    if (!hasValidPeople) {
-      return setError("Ingresá una cantidad válida de personas.");
+    const nextErrors: FieldErrors = {};
+
+    if (!name.trim()) nextErrors.name = "Ingresá tu nombre.";
+    if (!phone.trim()) nextErrors.phone = "Ingresá tu número de WhatsApp.";
+    if (!date) {
+      nextErrors.date = "Elegí una fecha.";
+    } else if (isClosedDay) {
+      nextErrors.date = "Los martes el restaurante está cerrado. Elegí otra fecha.";
     }
+    if (!time) nextErrors.time = "Elegí un horario.";
+    if (!hasValidPeople) {
+      nextErrors.people = "Ingresá una cantidad válida de personas.";
+    }
+
+    setErrors(nextErrors);
+
+    if (Object.keys(nextErrors).length > 0) return;
 
     const message = buildMessage({
       name,
@@ -369,10 +388,20 @@ function Reserva() {
                   required
                   maxLength={60}
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    clearFieldError("name");
+                  }}
                   placeholder="Ej: María González"
-                  className={fieldClass}
+                  aria-invalid={Boolean(errors.name)}
+                  aria-describedby={errors.name ? "name-error" : undefined}
+                  className={cn(fieldClass, errors.name && fieldErrorClass)}
                 />
+                {errors.name && (
+                  <p id="name-error" className={errorTextClass}>
+                    {errors.name}
+                  </p>
+                )}
               </div>
 
               {/* Phone */}
@@ -389,10 +418,20 @@ function Reserva() {
                   inputMode="tel"
                   required
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  onChange={(e) => {
+                    setPhone(e.target.value);
+                    clearFieldError("phone");
+                  }}
                   placeholder="+54 9 11 1234-5678"
-                  className={fieldClass}
+                  aria-invalid={Boolean(errors.phone)}
+                  aria-describedby={errors.phone ? "phone-error" : undefined}
+                  className={cn(fieldClass, errors.phone && fieldErrorClass)}
                 />
+                {errors.phone && (
+                  <p id="phone-error" className={errorTextClass}>
+                    {errors.phone}
+                  </p>
+                )}
                 <p className="mt-1 text-xs text-[#7c6344]/70">
                   Incluí el código de país para que te podamos contestar.
                 </p>
@@ -413,10 +452,13 @@ function Reserva() {
                     <PopoverTrigger
                       id="date"
                       type="button"
+                      aria-invalid={Boolean(errors.date)}
+                      aria-describedby={errors.date ? "date-error" : undefined}
                       className={cn(
                         fieldClass,
                         "flex h-10 items-center justify-between text-left font-normal",
                         !date && "text-[#7c6344]/50",
+                        errors.date && fieldErrorClass,
                       )}
                     >
                       <span>
@@ -437,7 +479,7 @@ function Reserva() {
                         onSelect={(next) => {
                           if (!next) return;
                           setDate(toLocalISODate(next));
-                          setTime("");
+                          clearFieldError("date");
                           setIsDatePickerOpen(false);
                         }}
                         disabled={(day) =>
@@ -450,13 +492,18 @@ function Reserva() {
                       />
                     </PopoverContent>
                   </Popover>
-                  {!date && (
+                  {errors.date && (
+                    <p id="date-error" className={errorTextClass}>
+                      {errors.date}
+                    </p>
+                  )}
+                  {!errors.date && !date && (
                     <p className="mt-1 text-xs text-[#7c6344]/70">
                       Elegí una fecha disponible. Los martes está cerrado.
                     </p>
                   )}
-                  {isClosedDay && (
-                    <p className="mt-1 text-xs font-medium text-[#a13d2a]">
+                  {!errors.date && isClosedDay && (
+                    <p className={errorTextClass}>
                       Los martes el restaurante está cerrado.
                     </p>
                   )}
@@ -472,9 +519,14 @@ function Reserva() {
                     name="time"
                     required
                     value={time}
-                    onChange={(e) => setTime(e.target.value)}
-                    disabled={!date || isClosedDay}
-                    className={fieldClass}
+                    onChange={(e) => {
+                      setTime(e.target.value);
+                      clearFieldError("time");
+                    }}
+                    disabled={isClosedDay}
+                    aria-invalid={Boolean(errors.time)}
+                    aria-describedby={errors.time ? "time-error" : undefined}
+                    className={cn(fieldClass, errors.time && fieldErrorClass)}
                   >
                     <option value="">Elegí un horario</option>
                     <optgroup label="Almuerzo">
@@ -492,9 +544,14 @@ function Reserva() {
                       ))}
                     </optgroup>
                   </select>
-                  {!date && (
+                  {errors.time && (
+                    <p id="time-error" className={errorTextClass}>
+                      {errors.time}
+                    </p>
+                  )}
+                  {!errors.time && !date && (
                     <p className="mt-1 text-xs text-[#7c6344]/70">
-                      Primero elegí una fecha.
+                      Podés elegir el horario antes o después de la fecha.
                     </p>
                   )}
                 </div>
@@ -512,9 +569,15 @@ function Reserva() {
                     const isCustom = value === CUSTOM_PARTY_SIZE_VALUE;
                     setIsCustomPeople(isCustom);
                     setPeople(isCustom ? "" : String(value));
+                    clearFieldError("people");
                   }}
                 >
-                  <SelectTrigger id="people" className={fieldClass}>
+                  <SelectTrigger
+                    id="people"
+                    aria-invalid={Boolean(errors.people)}
+                    aria-describedby={errors.people ? "people-error" : undefined}
+                    className={cn(fieldClass, errors.people && fieldErrorClass)}
+                  >
                     <SelectValue>{peopleSelectLabel}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
@@ -542,11 +605,26 @@ function Reserva() {
                     min={1}
                     step={1}
                     value={people}
-                    onChange={(e) => setPeople(e.target.value)}
+                    onChange={(e) => {
+                      setPeople(e.target.value);
+                      clearFieldError("people");
+                    }}
                     placeholder="Ej: 12"
                     aria-label="Cantidad de personas"
-                    className={cn(fieldClass, "mt-3")}
+                    aria-invalid={Boolean(errors.people)}
+                    aria-describedby={errors.people ? "people-error" : undefined}
+                    className={cn(
+                      fieldClass,
+                      "mt-3",
+                      errors.people && fieldErrorClass,
+                    )}
                   />
+                )}
+
+                {errors.people && (
+                  <p id="people-error" className={errorTextClass}>
+                    {errors.people}
+                  </p>
                 )}
 
                 <p className="mt-1 text-xs text-[#7c6344]/70">
@@ -595,15 +673,7 @@ function Reserva() {
                 </div>
               )}
 
-              {/* Error */}
-              {error && (
-                <p
-                  role="alert"
-                  className="rounded-md border border-[#a13d2a]/30 bg-[#a13d2a]/10 px-3 py-2 text-sm font-medium text-[#a13d2a]"
-                >
-                  {error}
-                </p>
-              )}
+
 
               {/* Reservation hold notice */}
               <section className="rounded-lg border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-3">
@@ -625,8 +695,7 @@ function Reserva() {
               {/* Submit */}
               <Button
                 type="submit"
-                disabled={!canSubmit}
-                className="h-11 w-full gap-2 bg-[#25d366] px-4 text-base font-semibold text-white shadow-md transition-colors hover:bg-[#1ebe5d] focus-visible:ring-[#25d366]/40 disabled:bg-[#7c6344]/40 disabled:text-white/80"
+                className="h-11 w-full gap-2 bg-[#25d366] px-4 text-base font-semibold text-white shadow-md transition-colors hover:bg-[#1ebe5d] focus-visible:ring-[#25d366]/40"
               >
                 <MessageCircle className="size-5" aria-hidden="true" />
                 Enviar por WhatsApp
