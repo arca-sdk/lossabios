@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useForm, useStore } from "@tanstack/react-form";
 import { Link, createFileRoute } from "@tanstack/react-router";
+import { es } from "react-day-picker/locale";
 import {
   ArrowLeft,
   CalendarDays,
@@ -546,6 +547,7 @@ function Reserva() {
                             >
                               <Calendar
                                 mode="single"
+                                locale={es}
                                 selected={selectedDate ?? undefined}
                                 onSelect={(next) => {
                                   if (!next) return;
