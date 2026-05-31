@@ -103,6 +103,13 @@ const DINNER_SLOTS = [
 const PARTY_SIZE_PRESET_COUNT = 10;
 const CUSTOM_PARTY_SIZE_VALUE = "custom";
 
+// One-off 2x1 promo restriction: June 1st, 2026 from 21:00 onward.
+const PROMO_RESTRICTED_DATE_ISO = "2026-06-01";
+const PROMO_RESTRICTED_DATE_LABEL = "1 de junio";
+const PROMO_RESTRICTED_START_TIME = "21:00";
+const PROMO_MIN_PARTY_SIZE = 6;
+const PROMO_RESTRICTION_MESSAGE = `Por la alta demanda de la promo 2x1, para esta fecha y hora solo estamos tomando grupos de ${PROMO_MIN_PARTY_SIZE} más personas.`;
+
 const brandText = "text-[#5a4830]";
 const brandAccent = "text-[#7c6344]";
 
@@ -130,7 +137,7 @@ const defaultReservaFormValues: ReservaFormValues = {
   phone: "",
   date: "",
   time: "",
-  people: "2",
+  people: "",
   notes: "",
 };
 
@@ -172,6 +179,45 @@ function formatDisplayDate(iso: string): string {
   const day = String(d.getDate()).padStart(2, "0");
   const month = String(d.getMonth() + 1).padStart(2, "0");
   return `${day}/${month}/${d.getFullYear()}`;
+}
+
+function timeToMinutes(time: string): number | null {
+  const match = /^(\d{2}):(\d{2})$/.exec(time);
+  if (!match) return null;
+
+  const [, hours, minutes] = match;
+  return Number(hours) * 60 + Number(minutes);
+}
+
+function isPromoRestrictedDate(value: string): boolean {
+  return value === PROMO_RESTRICTED_DATE_ISO;
+}
+
+function isPromoRestrictedDay(day: Date): boolean {
+  return toLocalISODate(day) === PROMO_RESTRICTED_DATE_ISO;
+}
+
+function isPromoRestrictedTime(value: string): boolean {
+  const time = timeToMinutes(value);
+  const promoStart = timeToMinutes(PROMO_RESTRICTED_START_TIME);
+
+  return time !== null && promoStart !== null && time >= promoStart;
+}
+
+function isPromoRestrictedSlot(date: string, time: string): boolean {
+  return isPromoRestrictedDate(date) && isPromoRestrictedTime(time);
+}
+
+function parsePeople(value: string): number | null {
+  if (!value.trim()) return null;
+
+  const peopleNum = Number(value);
+  return Number.isInteger(peopleNum) && peopleNum >= 1 ? peopleNum : null;
+}
+
+function hasSmallPartySelected(value: string): boolean {
+  const peopleNum = parsePeople(value);
+  return peopleNum !== null && peopleNum < PROMO_MIN_PARTY_SIZE;
 }
 
 /* --------------------------------------------------------------------------
@@ -224,6 +270,8 @@ function validateDate(
   value: string,
   minDate: string,
   maxDate: string,
+  people: string,
+  time: string,
 ): string | undefined {
   if (!value) return "Elegí una fecha.";
 
@@ -236,18 +284,54 @@ function validateDate(
     return "Los martes el restaurante está cerrado. Elegí otra fecha.";
   }
 
+  if (
+    isPromoRestrictedDate(value) &&
+    isPromoRestrictedTime(time) &&
+    hasSmallPartySelected(people)
+  ) {
+    return PROMO_RESTRICTION_MESSAGE;
+  }
+
   return undefined;
 }
 
-function validateTime(value: string): string | undefined {
-  return value ? undefined : "Elegí un horario.";
+function validateTime(
+  value: string,
+  date: string,
+  people: string,
+): string | undefined {
+  if (!value) return "Elegí un horario.";
+
+  if (
+    isPromoRestrictedDate(date) &&
+    isPromoRestrictedTime(value) &&
+    hasSmallPartySelected(people)
+  ) {
+    return PROMO_RESTRICTION_MESSAGE;
+  }
+
+  return undefined;
 }
 
-function validatePeople(value: string): string | undefined {
-  const peopleNum = Number(value);
-  return Number.isInteger(peopleNum) && peopleNum >= 1
-    ? undefined
-    : "Ingresá una cantidad válida de personas.";
+function validatePeople(
+  value: string,
+  date: string,
+  time: string,
+): string | undefined {
+  if (!value.trim()) {
+    return "Elegí la cantidad de personas.";
+  }
+
+  const peopleNum = parsePeople(value);
+  if (peopleNum === null) {
+    return "Ingresá una cantidad válida de personas.";
+  }
+
+  if (isPromoRestrictedSlot(date, time) && peopleNum < PROMO_MIN_PARTY_SIZE) {
+    return PROMO_RESTRICTION_MESSAGE;
+  }
+
+  return undefined;
 }
 
 function getErrorMessage(errors: unknown[]): string | undefined {
@@ -270,6 +354,7 @@ function toFieldErrors(error: string | undefined) {
  * ------------------------------------------------------------------------ */
 function Reserva() {
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
+  const [isCustomPartySize, setIsCustomPartySize] = useState(false);
 
   const minDate = useMemo(todayISO, []);
   const maxDate = useMemo(maxDateISO, []);
@@ -288,14 +373,20 @@ function Reserva() {
   const isClosedDay = selectedDate
     ? CLOSED_WEEKDAYS.has(selectedDate.getDay())
     : false;
-  const peopleNum = Number(values.people);
-  const hasValidPeople = Number.isInteger(peopleNum) && peopleNum >= 1;
+  const peopleNum = parsePeople(values.people);
+  const hasSelectedSmallParty = hasSmallPartySelected(values.people);
+  const isPromoDateSelected = isPromoRestrictedDate(values.date);
+  const isPromoTimeSelected = isPromoRestrictedTime(values.time);
+  const isPromoSlotSelected = isPromoRestrictedSlot(values.date, values.time);
+  const shouldBlockPromoDate = hasSelectedSmallParty && isPromoTimeSelected;
+  const shouldBlockPromoTimes = hasSelectedSmallParty && isPromoDateSelected;
+  const shouldRestrictPeopleChoices = isPromoSlotSelected;
   const canPreview =
     !validateName(values.name) &&
     !validatePhone(values.phone) &&
-    !validateDate(values.date, minDate, maxDate) &&
-    !validateTime(values.time) &&
-    hasValidPeople;
+    !validateDate(values.date, minDate, maxDate, values.people, values.time) &&
+    !validateTime(values.time, values.date, values.people) &&
+    !validatePeople(values.people, values.date, values.time);
 
   const previewMessage = canPreview
     ? buildMessage({
@@ -303,7 +394,7 @@ function Reserva() {
         phone: values.phone,
         date: values.date,
         time: values.time,
-        people: peopleNum,
+        people: peopleNum ?? 0,
         notes: values.notes,
       })
     : null;
@@ -488,13 +579,32 @@ function Reserva() {
                     name="date"
                     validators={{
                       onChange: ({ value }) =>
-                        validateDate(value, minDate, maxDate),
+                        validateDate(
+                          value,
+                          minDate,
+                          maxDate,
+                          values.people,
+                          values.time,
+                        ),
                       onSubmit: ({ value }) =>
-                        validateDate(value, minDate, maxDate),
+                        validateDate(
+                          value,
+                          minDate,
+                          maxDate,
+                          values.people,
+                          values.time,
+                        ),
                     }}
                   >
                     {(field) => {
                       const error = getErrorMessage(field.state.meta.errors);
+                      const descriptionId = error
+                        ? "date-error"
+                        : shouldBlockPromoDate
+                          ? "date-promo-restriction"
+                          : !field.state.value
+                            ? "date-description"
+                            : undefined;
 
                       return (
                         <Field data-invalid={Boolean(error)}>
@@ -521,9 +631,7 @@ function Reserva() {
                               id={field.name}
                               type="button"
                               aria-invalid={Boolean(error)}
-                              aria-describedby={
-                                error ? "date-error" : undefined
-                              }
+                              aria-describedby={descriptionId}
                               className={cn(
                                 fieldClass,
                                 "flex h-10 items-center justify-between text-left font-normal",
@@ -551,7 +659,16 @@ function Reserva() {
                                 selected={selectedDate ?? undefined}
                                 onSelect={(next) => {
                                   if (!next) return;
-                                  field.handleChange(toLocalISODate(next));
+
+                                  const nextValue = toLocalISODate(next);
+                                  if (
+                                    shouldBlockPromoDate &&
+                                    isPromoRestrictedDate(nextValue)
+                                  ) {
+                                    return;
+                                  }
+
+                                  field.handleChange(nextValue);
                                   setIsDatePickerOpen(false);
                                 }}
                                 disabled={(day) =>
@@ -559,7 +676,9 @@ function Reserva() {
                                     day < minBookingDate) ||
                                   (maxBookingDate !== null &&
                                     day > maxBookingDate) ||
-                                  CLOSED_WEEKDAYS.has(day.getDay())
+                                  CLOSED_WEEKDAYS.has(day.getDay()) ||
+                                  (shouldBlockPromoDate &&
+                                    isPromoRestrictedDay(day))
                                 }
                                 className="bg-transparent text-[#5a4830]"
                                 buttonVariant="ghost"
@@ -571,12 +690,25 @@ function Reserva() {
                             className="mt-1 text-xs font-medium text-[#a13d2a]"
                             errors={toFieldErrors(error)}
                           />
-                          {!error && !field.state.value && (
-                            <FieldDescription className="mt-1 text-xs text-[#7c6344]/70">
-                              Elegí una fecha disponible. Los martes está
-                              cerrado.
+                          {shouldBlockPromoDate && (
+                            <FieldDescription
+                              id="date-promo-restriction"
+                              className="mt-1 rounded-md border border-[#a13d2a]/15 bg-[#fff7e6]/80 p-2 text-xs leading-relaxed text-[#7c6344]"
+                            >
+                              {PROMO_RESTRICTION_MESSAGE}
                             </FieldDescription>
                           )}
+                          {!error &&
+                            !shouldBlockPromoDate &&
+                            !field.state.value && (
+                              <FieldDescription
+                                id="date-description"
+                                className="mt-1 text-xs text-[#7c6344]/70"
+                              >
+                                Elegí una fecha disponible. Los martes está
+                                cerrado.
+                              </FieldDescription>
+                            )}
                           {!error && isClosedDay && (
                             <FieldError className="mt-1 text-xs font-medium text-[#a13d2a]">
                               Los martes el restaurante está cerrado.
@@ -590,12 +722,23 @@ function Reserva() {
                   <form.Field
                     name="time"
                     validators={{
-                      onChange: ({ value }) => validateTime(value),
-                      onSubmit: ({ value }) => validateTime(value),
+                      onChange: ({ value }) =>
+                        validateTime(value, values.date, values.people),
+                      onSubmit: ({ value }) =>
+                        validateTime(value, values.date, values.people),
                     }}
                   >
                     {(field) => {
                       const error = getErrorMessage(field.state.meta.errors);
+                      const descriptionId = error
+                        ? "time-error"
+                        : shouldBlockPromoTimes
+                          ? "time-promo-restriction"
+                          : !values.date
+                            ? "time-description"
+                            : undefined;
+                      const isPromoTimeDisabled = (slot: string) =>
+                        shouldBlockPromoTimes && isPromoRestrictedTime(slot);
 
                       return (
                         <Field data-invalid={Boolean(error)}>
@@ -610,6 +753,8 @@ function Reserva() {
                             value={field.state.value}
                             onValueChange={(value) => {
                               if (value === null) return;
+                              if (isPromoTimeDisabled(value)) return;
+
                               field.handleChange(value);
                             }}
                             disabled={isClosedDay}
@@ -618,9 +763,7 @@ function Reserva() {
                               id={field.name}
                               onBlur={field.handleBlur}
                               aria-invalid={Boolean(error)}
-                              aria-describedby={
-                                error ? "time-error" : undefined
-                              }
+                              aria-describedby={descriptionId}
                               className={cn(
                                 fieldClass,
                                 error && fieldErrorClass,
@@ -641,11 +784,26 @@ function Reserva() {
                               </SelectGroup>
                               <SelectGroup>
                                 <SelectLabel>Cena</SelectLabel>
-                                {DINNER_SLOTS.map((slot) => (
-                                  <SelectItem key={slot} value={slot}>
-                                    {slot}
-                                  </SelectItem>
-                                ))}
+                                {DINNER_SLOTS.map((slot) => {
+                                  const isDisabled = isPromoTimeDisabled(slot);
+
+                                  return (
+                                    <SelectItem
+                                      key={slot}
+                                      value={slot}
+                                      disabled={isDisabled}
+                                    >
+                                      <span className="flex w-full items-center justify-between gap-2">
+                                        <span>{slot}</span>
+                                        {isDisabled && (
+                                          <span className="text-xs text-[#7c6344]/70">
+                                            6+ personas
+                                          </span>
+                                        )}
+                                      </span>
+                                    </SelectItem>
+                                  );
+                                })}
                               </SelectGroup>
                             </SelectContent>
                           </Select>
@@ -654,8 +812,19 @@ function Reserva() {
                             className="mt-1 text-xs font-medium text-[#a13d2a]"
                             errors={toFieldErrors(error)}
                           />
-                          {!error && !values.date && (
-                            <FieldDescription className="mt-1 text-xs text-[#7c6344]/70">
+                          {shouldBlockPromoTimes && (
+                            <FieldDescription
+                              id="time-promo-restriction"
+                              className="mt-1 rounded-md border border-[#a13d2a]/15 bg-[#fff7e6]/80 p-2 text-xs leading-relaxed text-[#7c6344]"
+                            >
+                              {PROMO_RESTRICTION_MESSAGE}
+                            </FieldDescription>
+                          )}
+                          {!error && !shouldBlockPromoTimes && !values.date && (
+                            <FieldDescription
+                              id="time-description"
+                              className="mt-1 text-xs text-[#7c6344]/70"
+                            >
                               Podés elegir el horario antes o después de la
                               fecha.
                             </FieldDescription>
@@ -670,27 +839,48 @@ function Reserva() {
                 <form.Field
                   name="people"
                   validators={{
-                    onChange: ({ value }) => validatePeople(value),
-                    onSubmit: ({ value }) => validatePeople(value),
+                    onChange: ({ value }) =>
+                      validatePeople(value, values.date, values.time),
+                    onSubmit: ({ value }) =>
+                      validatePeople(value, values.date, values.time),
                   }}
                 >
                   {(field) => {
-                    const error = getErrorMessage(field.state.meta.errors);
+                    const fieldError = getErrorMessage(field.state.meta.errors);
+                    const hasPeopleValue = field.state.value.trim().length > 0;
+                    const promoPeopleError = hasPeopleValue
+                      ? validatePeople(
+                          field.state.value,
+                          values.date,
+                          values.time,
+                        )
+                      : undefined;
+                    const error = fieldError ?? promoPeopleError;
                     const fieldPeopleNum = Number(field.state.value);
                     const isPresetPeople =
+                      hasPeopleValue &&
                       Number.isInteger(fieldPeopleNum) &&
                       fieldPeopleNum >= 1 &&
                       fieldPeopleNum <= PARTY_SIZE_PRESET_COUNT;
-                    const peopleSelectValue = isPresetPeople
-                      ? String(fieldPeopleNum)
-                      : CUSTOM_PARTY_SIZE_VALUE;
-                    const peopleSelectLabel = isPresetPeople
-                      ? fieldPeopleNum === 1
-                        ? "1 persona"
-                        : `${fieldPeopleNum} personas`
-                      : "Otra cantidad";
                     const isCustomPeople =
-                      peopleSelectValue === CUSTOM_PARTY_SIZE_VALUE;
+                      isCustomPartySize || (hasPeopleValue && !isPresetPeople);
+                    const peopleSelectValue = isCustomPeople
+                      ? CUSTOM_PARTY_SIZE_VALUE
+                      : isPresetPeople
+                        ? String(fieldPeopleNum)
+                        : "";
+                    const peopleSelectLabel = isCustomPeople
+                      ? "Otra cantidad"
+                      : isPresetPeople
+                        ? fieldPeopleNum === 1
+                          ? "1 persona"
+                          : `${fieldPeopleNum} personas`
+                        : "Elegí la cantidad";
+                    const descriptionId = error
+                      ? "people-error"
+                      : shouldRestrictPeopleChoices
+                        ? "people-promo-restriction"
+                        : "people-description";
 
                     return (
                       <Field data-invalid={Boolean(error)}>
@@ -702,18 +892,29 @@ function Reserva() {
                           value={peopleSelectValue}
                           onValueChange={(value) => {
                             if (value === null) return;
-                            field.handleChange(
-                              value === CUSTOM_PARTY_SIZE_VALUE ? "" : value,
-                            );
+
+                            if (value === CUSTOM_PARTY_SIZE_VALUE) {
+                              setIsCustomPartySize(true);
+                              field.handleChange("");
+                              return;
+                            }
+
+                            if (
+                              shouldRestrictPeopleChoices &&
+                              Number(value) < PROMO_MIN_PARTY_SIZE
+                            ) {
+                              return;
+                            }
+
+                            setIsCustomPartySize(false);
+                            field.handleChange(value);
                           }}
                         >
                           <SelectTrigger
                             id={field.name}
                             onBlur={field.handleBlur}
                             aria-invalid={Boolean(error)}
-                            aria-describedby={
-                              error ? "people-error" : undefined
-                            }
+                            aria-describedby={descriptionId}
                             className={cn(fieldClass, error && fieldErrorClass)}
                           >
                             <SelectValue>{peopleSelectLabel}</SelectValue>
@@ -722,11 +923,30 @@ function Reserva() {
                             {Array.from(
                               { length: PARTY_SIZE_PRESET_COUNT },
                               (_, i) => i + 1,
-                            ).map((n) => (
-                              <SelectItem key={n} value={String(n)}>
-                                {n === 1 ? "1 persona" : `${n} personas`}
-                              </SelectItem>
-                            ))}
+                            ).map((n) => {
+                              const isDisabled =
+                                shouldRestrictPeopleChoices &&
+                                n < PROMO_MIN_PARTY_SIZE;
+
+                              return (
+                                <SelectItem
+                                  key={n}
+                                  value={String(n)}
+                                  disabled={isDisabled}
+                                >
+                                  <span className="flex w-full items-center justify-between gap-2">
+                                    <span>
+                                      {n === 1 ? "1 persona" : `${n} personas`}
+                                    </span>
+                                    {isDisabled && (
+                                      <span className="text-xs text-[#7c6344]/70">
+                                        solo 6+
+                                      </span>
+                                    )}
+                                  </span>
+                                </SelectItem>
+                              );
+                            })}
                             <SelectItem value={CUSTOM_PARTY_SIZE_VALUE}>
                               Otra cantidad
                             </SelectItem>
@@ -740,17 +960,21 @@ function Reserva() {
                             type="number"
                             inputMode="numeric"
                             required
-                            min={1}
+                            min={
+                              shouldRestrictPeopleChoices
+                                ? PROMO_MIN_PARTY_SIZE
+                                : 1
+                            }
                             step={1}
                             value={field.state.value}
                             onBlur={field.handleBlur}
                             onChange={(e) => field.handleChange(e.target.value)}
-                            placeholder="Ej: 12"
+                            placeholder={
+                              shouldRestrictPeopleChoices ? "Ej: 6" : "Ej: 12"
+                            }
                             aria-label="Cantidad de personas"
                             aria-invalid={Boolean(error)}
-                            aria-describedby={
-                              error ? "people-error" : undefined
-                            }
+                            aria-describedby={descriptionId}
                             className={cn(
                               fieldClass,
                               "mt-3",
@@ -765,10 +989,22 @@ function Reserva() {
                           errors={toFieldErrors(error)}
                         />
 
-                        <FieldDescription className="mt-1 text-xs text-[#7c6344]/70">
-                          Elegí hasta {PARTY_SIZE_PRESET_COUNT} personas o
-                          ingresá una cantidad personalizada.
-                        </FieldDescription>
+                        {shouldRestrictPeopleChoices ? (
+                          <FieldDescription
+                            id="people-promo-restriction"
+                            className="mt-1 rounded-md border border-[#a13d2a]/15 bg-[#fff7e6]/80 p-2 text-xs leading-relaxed text-[#7c6344]"
+                          >
+                            {PROMO_RESTRICTION_MESSAGE}
+                          </FieldDescription>
+                        ) : (
+                          <FieldDescription
+                            id="people-description"
+                            className="mt-1 text-xs text-[#7c6344]/70"
+                          >
+                            Elegí hasta {PARTY_SIZE_PRESET_COUNT} personas o
+                            ingresá una cantidad personalizada.
+                          </FieldDescription>
+                        )}
                       </Field>
                     );
                   }}
