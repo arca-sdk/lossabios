@@ -8,7 +8,6 @@ import {
   Clock,
   MessageCircle,
   NotebookPen,
-  Phone,
   User,
   Users,
 } from "lucide-react";
@@ -125,7 +124,6 @@ const fieldErrorClass =
 
 type ReservaFormValues = {
   name: string;
-  phone: string;
   date: string;
   time: string;
   people: string;
@@ -134,7 +132,6 @@ type ReservaFormValues = {
 
 const defaultReservaFormValues: ReservaFormValues = {
   name: "",
-  phone: "",
   date: "",
   time: "",
   people: "",
@@ -228,7 +225,6 @@ function hasSmallPartySelected(value: string): boolean {
  * ------------------------------------------------------------------------ */
 function buildMessage(input: {
   name: string;
-  phone: string;
   date: string;
   time: string;
   people: number;
@@ -241,7 +237,6 @@ function buildMessage(input: {
     `¡Hola! Quiero hacer una reserva en ${RESTAURANT_NAME} 🍽️`,
     "",
     `👤 Nombre: ${input.name.trim()}`,
-    `📱 WhatsApp: ${input.phone.trim()}`,
     `📅 Fecha: ${formatDisplayDate(input.date)}`,
     `⏰ Hora: ${input.time}`,
     `👥 Personas: ${peopleLabel}`,
@@ -260,10 +255,6 @@ function buildWhatsappUrl(message: string): string {
 
 function validateName(value: string): string | undefined {
   return value.trim() ? undefined : "Ingresá tu nombre.";
-}
-
-function validatePhone(value: string): string | undefined {
-  return value.trim() ? undefined : "Ingresá tu número de WhatsApp.";
 }
 
 function validateDate(
@@ -383,7 +374,6 @@ function Reserva() {
   const shouldRestrictPeopleChoices = isPromoSlotSelected;
   const canPreview =
     !validateName(values.name) &&
-    !validatePhone(values.phone) &&
     !validateDate(values.date, minDate, maxDate, values.people, values.time) &&
     !validateTime(values.time, values.date, values.people) &&
     !validatePeople(values.people, values.date, values.time);
@@ -391,7 +381,6 @@ function Reserva() {
   const previewMessage = canPreview
     ? buildMessage({
         name: values.name,
-        phone: values.phone,
         date: values.date,
         time: values.time,
         people: peopleNum ?? 0,
@@ -522,52 +511,6 @@ function Reserva() {
                           className="mt-1 text-xs font-medium text-[#a13d2a]"
                           errors={toFieldErrors(error)}
                         />
-                      </Field>
-                    );
-                  }}
-                </form.Field>
-
-                {/* Phone */}
-                <form.Field
-                  name="phone"
-                  validators={{
-                    onChange: ({ value }) => validatePhone(value),
-                    onSubmit: ({ value }) => validatePhone(value),
-                  }}
-                >
-                  {(field) => {
-                    const error = getErrorMessage(field.state.meta.errors);
-
-                    return (
-                      <Field data-invalid={Boolean(error)}>
-                        <FieldLabel htmlFor={field.name} className={labelClass}>
-                          <Phone className="size-4" aria-hidden="true" />
-                          WhatsApp
-                        </FieldLabel>
-                        <Input
-                          id={field.name}
-                          name={field.name}
-                          type="tel"
-                          autoComplete="tel"
-                          inputMode="tel"
-                          required
-                          value={field.state.value}
-                          onBlur={field.handleBlur}
-                          onChange={(e) => field.handleChange(e.target.value)}
-                          placeholder="+54 9 11 1234-5678"
-                          aria-invalid={Boolean(error)}
-                          aria-describedby={error ? "phone-error" : undefined}
-                          className={cn(fieldClass, error && fieldErrorClass)}
-                        />
-                        <FieldError
-                          id="phone-error"
-                          className="mt-1 text-xs font-medium text-[#a13d2a]"
-                          errors={toFieldErrors(error)}
-                        />
-                        <FieldDescription className="mt-1 text-xs text-[#7c6344]/70">
-                          Incluí el código de país para que te podamos
-                          contestar.
-                        </FieldDescription>
                       </Field>
                     );
                   }}
