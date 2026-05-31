@@ -378,7 +378,7 @@ function Reserva() {
     !validateTime(values.time, values.date, values.people) &&
     !validatePeople(values.people, values.date, values.time);
 
-  const previewMessage = canPreview
+  const whatsappMessage = canPreview
     ? buildMessage({
         name: values.name,
         date: values.date,
@@ -387,7 +387,7 @@ function Reserva() {
         notes: values.notes,
       })
     : null;
-  const whatsappUrl = previewMessage ? buildWhatsappUrl(previewMessage) : null;
+  const whatsappUrl = whatsappMessage ? buildWhatsappUrl(whatsappMessage) : null;
 
   return (
     <div
@@ -979,28 +979,6 @@ function Reserva() {
                   )}
                 </form.Field>
               </FieldGroup>
-
-              {/* Preview */}
-              {previewMessage && (
-                <div className="rounded-lg border border-[#7c6344]/15 bg-[#f7f1e2]/60 p-3">
-                  <p
-                    className={cn(
-                      "mb-2 text-xs font-semibold uppercase tracking-wide",
-                      brandAccent,
-                    )}
-                  >
-                    Vista previa del mensaje
-                  </p>
-                  <pre
-                    className={cn(
-                      "whitespace-pre-wrap font-sans text-sm leading-relaxed",
-                      brandText,
-                    )}
-                  >
-                    {previewMessage}
-                  </pre>
-                </div>
-              )}
 
               {/* Reservation hold notice */}
               <section className="rounded-lg border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-3">
