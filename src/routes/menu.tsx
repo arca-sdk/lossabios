@@ -37,7 +37,10 @@ export const Route = createFileRoute("/menu")({
       { title: "Menu - Los Sabios" },
       { name: "description", content: "Menú del restaurante Los Sabios" },
       { property: "og:title", content: "Menu - Los Sabios" },
-      { property: "og:description", content: "Menú del restaurante Los Sabios" },
+      {
+        property: "og:description",
+        content: "Menú del restaurante Los Sabios",
+      },
       { property: "og:image", content: "/LOGOS6.svg" },
       { property: "og:type", content: "website" },
     ],
@@ -109,7 +112,7 @@ const BEVERAGES: Array<BeverageItem> = [
   { name: "Coca Cola", price: "5.000" },
   { name: "Sprite", price: "5.000" },
   { name: "Fanta", price: "5.000" },
-  { name: "Aquarius", price: "5.000", flavors: ["Manzana", "Pera", "Pomelo"]},
+  { name: "Aquarius", price: "5.000", flavors: ["Manzana", "Pera", "Pomelo"] },
   { name: "Agua", price: "5.000" },
   {
     name: "Agua saborizada OKF",
@@ -135,12 +138,33 @@ const BEVERAGES: Array<BeverageItem> = [
   {
     name: "Paolisu",
     price: "6.500",
-    flavors: ["Uva verde", "Uva roja", "Sandía", "Ananá con limón", "Maracuyá", "Durazno", "Lichi"],
+    flavors: [
+      "Uva verde",
+      "Uva roja",
+      "Sandía",
+      "Ananá con limón",
+      "Maracuyá",
+      "Durazno",
+      "Lichi",
+    ],
   },
   {
     name: "Línea Taiwanesa",
     price: "7.000",
-    flavors: ["Jugo de Guayaba", "Jugo de Ananá", "Jugo de Mango", "Te negro con Limón", "Tong Kua", "Jugo de guayaba de Taiwan", "Te verde (Tong-i)", "Te verde con ciruela", "Te de jazmín con miel", "Te verde con maracuyá", "Te de manzana y durazno", "Lii - chee"],
+    flavors: [
+      "Jugo de Guayaba",
+      "Jugo de Ananá",
+      "Jugo de Mango",
+      "Te negro con Limón",
+      "Tong Kua",
+      "Jugo de guayaba de Taiwan",
+      "Te verde (Tong-i)",
+      "Te verde con ciruela",
+      "Te de jazmín con miel",
+      "Te verde con maracuyá",
+      "Te de manzana y durazno",
+      "Lii - chee",
+    ],
   },
   {
     name: "Jugo natural La Tranquilina",
@@ -157,7 +181,11 @@ const BEVERAGES: Array<BeverageItem> = [
       "Pomelo",
       "Limon, Menta y Jengibre",
     ],
-  }
+  },
+  {
+    name: "Bebida de gelatina de hierba con miel",
+    price: "7.000",
+  },
 ];
 
 type DessertItem = { name: string; price: string; outOfStock?: boolean };
@@ -171,7 +199,7 @@ const DESSERTS: Array<DessertItem> = [
   { name: "Mouse de coco", price: "8.500" },
   { name: "Moca cafe", price: "8.500" },
   { name: "Torta de Oreo", price: "8.500" },
-  { name: "Torta de matcha", price: "8.500" }
+  { name: "Torta de matcha", price: "8.500" },
 ];
 
 const PRICING: Record<string, Price> = {
