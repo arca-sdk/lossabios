@@ -107,9 +107,7 @@ const PROMO_RESTRICTED_DATE_ISO = "2026-06-01";
 const PROMO_RESTRICTED_DATE_LABEL = "1 de junio";
 const PROMO_RESTRICTED_START_TIME = "21:00";
 const PROMO_MIN_PARTY_SIZE = 6;
-const PROMO_TIME_AVAILABILITY_MESSAGE = `A partir de las 21 hs solo estamos aceptando reservas de 6 o más personas por la alta demanda de la promoción 2x1`;
-const PROMO_DATE_AVAILABILITY_MESSAGE = `El ${PROMO_RESTRICTED_DATE_LABEL} a partir de las 21 hs solo estamos aceptando reservas de ${PROMO_MIN_PARTY_SIZE} o más personas por la alta demanda de la promoción 2x1`;
-const PROMO_RESTRICTION_MESSAGE = `Por la alta demanda de la promo 2x1, para esta fecha y hora solo estamos tomando grupos de ${PROMO_MIN_PARTY_SIZE} o más personas.`;
+const PROMO_RESTRICTION_MESSAGE = `Por la alta demanda de la promo 2x1, para esta fecha y hora solo estamos tomando grupos de ${PROMO_MIN_PARTY_SIZE} más personas.`;
 
 const brandText = "text-[#5a4830]";
 const brandAccent = "text-[#7c6344]";
@@ -373,12 +371,6 @@ function Reserva() {
   const isPromoSlotSelected = isPromoRestrictedSlot(values.date, values.time);
   const shouldBlockPromoDate = hasSelectedSmallParty && isPromoTimeSelected;
   const shouldBlockPromoTimes = hasSelectedSmallParty && isPromoDateSelected;
-  const shouldShowPromoDateHint = shouldBlockPromoDate && !values.date;
-  const shouldShowPromoDateRestriction =
-    shouldBlockPromoDate && isPromoDateSelected;
-  const shouldShowPromoTimeHint = shouldBlockPromoTimes && !values.time;
-  const shouldShowPromoTimeRestriction =
-    shouldBlockPromoTimes && isPromoTimeSelected;
   const shouldRestrictPeopleChoices = isPromoSlotSelected;
   const canPreview =
     !validateName(values.name) &&
@@ -548,15 +540,11 @@ function Reserva() {
                     }}
                   >
                     {(field) => {
-                      const fieldError = getErrorMessage(field.state.meta.errors);
-                      const promoDateError = shouldShowPromoDateRestriction
-                        ? PROMO_RESTRICTION_MESSAGE
-                        : undefined;
-                      const error = fieldError ?? promoDateError;
+                      const error = getErrorMessage(field.state.meta.errors);
                       const descriptionId = error
                         ? "date-error"
-                        : shouldShowPromoDateHint
-                          ? "date-promo-availability"
+                        : shouldBlockPromoDate
+                          ? "date-promo-restriction"
                           : !field.state.value
                             ? "date-description"
                             : undefined;
@@ -645,16 +633,16 @@ function Reserva() {
                             className="mt-1 text-xs font-medium text-[#a13d2a]"
                             errors={toFieldErrors(error)}
                           />
-                          {!error && shouldShowPromoDateHint && (
+                          {shouldBlockPromoDate && (
                             <FieldDescription
-                              id="date-promo-availability"
-                              className="mt-1 rounded-md border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-2 text-xs leading-relaxed text-[#7c6344]"
+                              id="date-promo-restriction"
+                              className="mt-1 rounded-md border border-[#a13d2a]/15 bg-[#fff7e6]/80 p-2 text-xs leading-relaxed text-[#7c6344]"
                             >
-                              {PROMO_DATE_AVAILABILITY_MESSAGE}
+                              {PROMO_RESTRICTION_MESSAGE}
                             </FieldDescription>
                           )}
                           {!error &&
-                            !shouldShowPromoDateHint &&
+                            !shouldBlockPromoDate &&
                             !field.state.value && (
                               <FieldDescription
                                 id="date-description"
@@ -684,15 +672,11 @@ function Reserva() {
                     }}
                   >
                     {(field) => {
-                      const fieldError = getErrorMessage(field.state.meta.errors);
-                      const promoTimeError = shouldShowPromoTimeRestriction
-                        ? PROMO_RESTRICTION_MESSAGE
-                        : undefined;
-                      const error = fieldError ?? promoTimeError;
+                      const error = getErrorMessage(field.state.meta.errors);
                       const descriptionId = error
                         ? "time-error"
-                        : shouldShowPromoTimeHint
-                          ? "time-promo-availability"
+                        : shouldBlockPromoTimes
+                          ? "time-promo-restriction"
                           : !values.date
                             ? "time-description"
                             : undefined;
@@ -771,15 +755,23 @@ function Reserva() {
                             className="mt-1 text-xs font-medium text-[#a13d2a]"
                             errors={toFieldErrors(error)}
                           />
-                          {shouldShowPromoTimeHint && (
+                          {shouldBlockPromoTimes && (
                             <FieldDescription
-                              id="time-promo-availability"
-                              className="mt-1 rounded-md border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-2 text-xs leading-relaxed text-[#7c6344]"
+                              id="time-promo-restriction"
+                              className="mt-1 rounded-md border border-[#a13d2a]/15 bg-[#fff7e6]/80 p-2 text-xs leading-relaxed text-[#7c6344]"
                             >
-                              {PROMO_TIME_AVAILABILITY_MESSAGE}
+                              {PROMO_RESTRICTION_MESSAGE}
                             </FieldDescription>
                           )}
-
+                          {!error && !shouldBlockPromoTimes && !values.date && (
+                            <FieldDescription
+                              id="time-description"
+                              className="mt-1 text-xs text-[#7c6344]/70"
+                            >
+                              Podés elegir el horario antes o después de la
+                              fecha.
+                            </FieldDescription>
+                          )}
                         </Field>
                       );
                     }}
