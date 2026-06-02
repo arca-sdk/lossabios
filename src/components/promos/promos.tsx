@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 
 import { AperturaPromo } from "./apertura-promo";
-import { TenedorLibrePromo } from "./tenedor-libre-promo";
 
 /**
  * A promo entry shown in the top promo banner queue.
@@ -40,12 +39,5 @@ export const PROMOS: Promo[] = [
     id: "apertura",
     dismissDays: 2,
     render: (onDismiss) => <AperturaPromo onDismiss={onDismiss} />,
-  },
-  {
-    id: "tenedor_libre_2x1",
-    // Longer dismissal: this promo is recurring (every Mon–Thu), so it doesn't
-    // need to nag dismissed users daily.
-    dismissDays: 7,
-    render: (onDismiss) => <TenedorLibrePromo onDismiss={onDismiss} />,
   },
 ];
