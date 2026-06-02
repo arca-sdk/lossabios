@@ -261,6 +261,7 @@ function toFieldErrors(error: string | undefined) {
  * ------------------------------------------------------------------------ */
 function Reserva() {
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
+  const [isCustomPeopleSelected, setIsCustomPeopleSelected] = useState(false);
 
   const minDate = useMemo(todayISO, []);
   const maxDate = useMemo(maxDateISO, []);
@@ -620,20 +621,20 @@ function Reserva() {
                   {(field) => {
                     const error = getErrorMessage(field.state.meta.errors);
                     const fieldPeopleNum = Number(field.state.value);
-                    const isPresetPeople =
+                    const isPresetPeopleValue =
                       Number.isInteger(fieldPeopleNum) &&
                       fieldPeopleNum >= 1 &&
                       fieldPeopleNum <= PARTY_SIZE_PRESET_COUNT;
-                    const peopleSelectValue = isPresetPeople
-                      ? String(fieldPeopleNum)
-                      : CUSTOM_PARTY_SIZE_VALUE;
-                    const peopleSelectLabel = isPresetPeople
-                      ? fieldPeopleNum === 1
-                        ? "1 persona"
-                        : `${fieldPeopleNum} personas`
-                      : "Otra cantidad";
                     const isCustomPeople =
-                      peopleSelectValue === CUSTOM_PARTY_SIZE_VALUE;
+                      isCustomPeopleSelected || !isPresetPeopleValue;
+                    const peopleSelectValue = isCustomPeople
+                      ? CUSTOM_PARTY_SIZE_VALUE
+                      : String(fieldPeopleNum);
+                    const peopleSelectLabel = isCustomPeople
+                      ? "Otra cantidad"
+                      : fieldPeopleNum === 1
+                        ? "1 persona"
+                        : `${fieldPeopleNum} personas`;
 
                     return (
                       <Field data-invalid={Boolean(error)}>
@@ -645,9 +646,11 @@ function Reserva() {
                           value={peopleSelectValue}
                           onValueChange={(value) => {
                             if (value === null) return;
-                            field.handleChange(
-                              value === CUSTOM_PARTY_SIZE_VALUE ? "" : value,
-                            );
+
+                            const isCustomValue =
+                              value === CUSTOM_PARTY_SIZE_VALUE;
+                            setIsCustomPeopleSelected(isCustomValue);
+                            field.handleChange(isCustomValue ? "" : value);
                           }}
                         >
                           <SelectTrigger
