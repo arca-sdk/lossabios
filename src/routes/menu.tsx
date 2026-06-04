@@ -84,9 +84,9 @@ type RamenItem = {
 };
 
 const RAMEN: Array<RamenItem> = [
-  { name: "Soja", small: "23.000", big: "28.000" },
+  { name: "Salsa de soja", small: "23.000", big: "28.000" },
   { name: "Miso", small: "23.000", big: "28.000" },
-  { name: "Hongo", small: "25.000", big: "30.000" },
+  { name: "Verdura", small: "25.000", big: "30.000" },
   { name: "Tomate", small: "25.000", big: "30.000" },
 ];
 
