@@ -4,6 +4,7 @@ import {
   CalendarCheck,
   Clock,
   CupSoda,
+  Flame,
   MapPin,
   MessageCircle,
   Moon,
@@ -88,6 +89,16 @@ const RAMEN: Array<RamenItem> = [
   { name: "Miso", small: "23.000", big: "28.000" },
   { name: "Verdura", small: "25.000", big: "30.000" },
   { name: "Tomate", small: "25.000", big: "30.000" },
+];
+
+type PriceOnlyItem = { name: string; price: string; outOfStock?: boolean };
+
+const PLANCHAS: Array<PriceOnlyItem> = [
+  { name: "Melena de León a la plancha", price: "28.000" },
+  { name: "Fideo a la plancha", price: "25.000" },
+  { name: "Hongo enoki a la plancha", price: "28.000" },
+  { name: "Hongo shitake a la plancha", price: "28.000" },
+  { name: "Tofu a la plancha", price: "25.000" },
 ];
 
 type Flavor = { name: string; outOfStock?: boolean };
@@ -188,18 +199,10 @@ const BEVERAGES: Array<BeverageItem> = [
   },
 ];
 
-type DessertItem = { name: string; price: string; outOfStock?: boolean };
-
-const DESSERTS: Array<DessertItem> = [
+const DESSERTS: Array<PriceOnlyItem> = [
   { name: "Cheesecake japonés común", price: "7.000" },
   { name: "Cheesecake japonés chocolate", price: "8.000" },
   { name: "Roll de Matcha", price: "8.000" },
-  { name: "Red Velvet", price: "8.500" },
-  { name: "Torta de te inglesa", price: "8.500" },
-  { name: "Mouse de coco", price: "8.500" },
-  { name: "Moca cafe", price: "8.500" },
-  { name: "Torta de Oreo", price: "8.500" },
-  { name: "Torta de matcha", price: "8.500" },
 ];
 
 const PRICING: Record<string, Price> = {
@@ -237,6 +240,7 @@ const SECTIONS: Array<{
 }> = [
   { id: "buffet", label: "Buffet", icon: UtensilsCrossed },
   { id: "ramen", label: "Ramen", icon: Soup },
+  { id: "planchas", label: "Planchas", icon: Flame },
   { id: "bebidas", label: "Bebidas", icon: CupSoda },
   { id: "postres", label: "Postres", icon: CakeSlice },
 ];
@@ -536,7 +540,7 @@ function BeverageCard({ item }: { item: BeverageItem }) {
   );
 }
 
-function DessertRow({ item }: { item: DessertItem }) {
+function PriceOnlyRow({ item }: { item: PriceOnlyItem }) {
   const isOut = item.outOfStock === true;
   return (
     <li
@@ -764,6 +768,25 @@ function Menu() {
           </CardContent>
         </Card>
 
+        {/* ----- Planchas ----- */}
+        <Card
+          id="planchas"
+          className="mb-10 scroll-mt-24 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md"
+        >
+          <SectionHeader
+            icon={Flame}
+            title="Planchas"
+            description="Especialidades preparadas a la plancha"
+          />
+          <CardContent>
+            <ul className="grid gap-3 sm:grid-cols-2">
+              {PLANCHAS.map((item) => (
+                <PriceOnlyRow key={item.name} item={item} />
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+
         {/* ----- Beverages ----- */}
         <Card
           id="bebidas"
@@ -796,7 +819,7 @@ function Menu() {
           <CardContent>
             <ul className="grid gap-2 sm:grid-cols-2">
               {DESSERTS.map((item) => (
-                <DessertRow key={item.name} item={item} />
+                <PriceOnlyRow key={item.name} item={item} />
               ))}
             </ul>
           </CardContent>
