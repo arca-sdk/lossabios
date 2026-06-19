@@ -1,7 +1,5 @@
 import type { ReactNode } from "react";
 
-import { AperturaPromo } from "./apertura-promo";
-
 /**
  * A promo entry shown in the top promo banner queue.
  *
@@ -31,13 +29,4 @@ type Promo = {
  *
  * Priority order: most important / time-bound promo first.
  */
-export const PROMOS: Promo[] = [
-  {
-    // NOTE: id intentionally kept as "apertura" so the existing cookie
-    // `lossabios_promo_apertura_dismissed` (set by the previous implementation)
-    // continues to be respected for users who already dismissed it.
-    id: "apertura",
-    dismissDays: 2,
-    render: (onDismiss) => <AperturaPromo onDismiss={onDismiss} />,
-  },
-];
+export const PROMOS: Promo[] = [];
