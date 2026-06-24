@@ -99,8 +99,10 @@ const DINNER_SLOTS = [
   "22:30",
 ];
 
+const MIN_PARTY_SIZE = 4;
 const PARTY_SIZE_PRESET_COUNT = 10;
 const CUSTOM_PARTY_SIZE_VALUE = "custom";
+const MIN_PARTY_SIZE_MESSAGE = `Solo tomamos reservas de ${MIN_PARTY_SIZE} o más personas.`;
 
 const brandText = "text-[#5a4830]";
 const brandAccent = "text-[#7c6344]";
@@ -127,7 +129,7 @@ const defaultReservaFormValues: ReservaFormValues = {
   name: "",
   date: "",
   time: "",
-  people: "2",
+  people: String(MIN_PARTY_SIZE),
   notes: "",
 };
 
@@ -236,9 +238,9 @@ function validateTime(value: string): string | undefined {
 
 function validatePeople(value: string): string | undefined {
   const peopleNum = Number(value);
-  return Number.isInteger(peopleNum) && peopleNum >= 1
+  return Number.isInteger(peopleNum) && peopleNum >= MIN_PARTY_SIZE
     ? undefined
-    : "Ingresá una cantidad válida de personas.";
+    : MIN_PARTY_SIZE_MESSAGE;
 }
 
 function getErrorMessage(errors: unknown[]): string | undefined {
@@ -281,7 +283,8 @@ function Reserva() {
     ? CLOSED_WEEKDAYS.has(selectedDate.getDay())
     : false;
   const peopleNum = Number(values.people);
-  const hasValidPeople = Number.isInteger(peopleNum) && peopleNum >= 1;
+  const hasValidPeople =
+    Number.isInteger(peopleNum) && peopleNum >= MIN_PARTY_SIZE;
   const canPreview =
     !validateName(values.name) &&
     !validateDate(values.date, minDate, maxDate) &&
@@ -623,7 +626,7 @@ function Reserva() {
                     const fieldPeopleNum = Number(field.state.value);
                     const isPresetPeopleValue =
                       Number.isInteger(fieldPeopleNum) &&
-                      fieldPeopleNum >= 1 &&
+                      fieldPeopleNum >= MIN_PARTY_SIZE &&
                       fieldPeopleNum <= PARTY_SIZE_PRESET_COUNT;
                     const isCustomPeople =
                       isCustomPeopleSelected || !isPresetPeopleValue;
@@ -668,11 +671,38 @@ function Reserva() {
                             {Array.from(
                               { length: PARTY_SIZE_PRESET_COUNT },
                               (_, i) => i + 1,
-                            ).map((n) => (
-                              <SelectItem key={n} value={String(n)}>
-                                {n === 1 ? "1 persona" : `${n} personas`}
-                              </SelectItem>
-                            ))}
+                            ).map((n) => {
+                              const isBelowMinimum = n < MIN_PARTY_SIZE;
+
+                              return (
+                                <SelectItem
+                                  key={n}
+                                  value={String(n)}
+                                  disabled={isBelowMinimum}
+                                  title={
+                                    isBelowMinimum
+                                      ? MIN_PARTY_SIZE_MESSAGE
+                                      : undefined
+                                  }
+                                  aria-label={
+                                    isBelowMinimum
+                                      ? `${n === 1 ? "1 persona" : `${n} personas`}. ${MIN_PARTY_SIZE_MESSAGE}`
+                                      : undefined
+                                  }
+                                  className={cn(
+                                    isBelowMinimum &&
+                                      "group data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
+                                  )}
+                                >
+                                  <span>{n === 1 ? "1 persona" : `${n} personas`}</span>
+                                  {isBelowMinimum && (
+                                    <span className="hidden text-xs text-[#a13d2a] group-hover:inline group-focus-visible:inline">
+                                      {MIN_PARTY_SIZE_MESSAGE}
+                                    </span>
+                                  )}
+                                </SelectItem>
+                              );
+                            })}
                             <SelectItem value={CUSTOM_PARTY_SIZE_VALUE}>
                               Otra cantidad
                             </SelectItem>
@@ -686,7 +716,7 @@ function Reserva() {
                             type="number"
                             inputMode="numeric"
                             required
-                            min={1}
+                            min={MIN_PARTY_SIZE}
                             step={1}
                             value={field.state.value}
                             onBlur={field.handleBlur}
@@ -712,8 +742,9 @@ function Reserva() {
                         />
 
                         <FieldDescription className="mt-1 text-xs text-[#7c6344]/70">
-                          Elegí hasta {PARTY_SIZE_PRESET_COUNT} personas o
-                          ingresá una cantidad personalizada.
+                          Tomamos reservas para {MIN_PARTY_SIZE} o más personas.
+                          Elegí hasta {PARTY_SIZE_PRESET_COUNT} personas o ingresá
+                          una cantidad personalizada.
                         </FieldDescription>
                       </Field>
                     );
