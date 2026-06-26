@@ -131,7 +131,7 @@ const BEVERAGES: Array<BeverageItem> = [
     flavors: ["Aloe", "Melón", "Guaraná", "Manzana", "Pera"],
   },
   {
-    name: "Limonada Jarra de 1 litro",
+    name: "Limonada Jarra de 900mL",
     price: "12.000",
     flavors: [
       "Solo Limonada",
