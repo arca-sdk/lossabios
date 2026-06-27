@@ -15,6 +15,7 @@ import { PromoBanner } from '../components/promo-banner'
 import appCss from '../styles.css?url'
 
 import type { QueryClient } from '@tanstack/react-query'
+import { Analytics } from '@vercel/analytics/react'
 
 interface MyRouterContext {
   queryClient: QueryClient
@@ -51,6 +52,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <HeadContent />
       </head>
       <body>
+        <Analytics />
         <ConvexProvider>
           <PromoBanner />
           {children}
