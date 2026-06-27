@@ -140,7 +140,25 @@ const BEVERAGES: Array<BeverageItem> = [
       "Con Menta y Jengibre",
     ],
   },
-
+  {
+    name: "Jugo a base de limonada 900mL",
+    price: "13.000",
+    flavors: [
+      "Solo Limonada",
+      "Con Jengibre",
+      "Con Menta",
+      "Con Menta y Jengibre",
+    ],
+  },
+  {
+    name: "Licuado de 900mL",
+    price: "14.000",
+    flavors: [
+      "Remolacha, limón y manzana verde",
+      "Kiwi, espinaca y apio",
+      "Naranja, zanahoria y ananá",
+    ],
+  },
   { name: "Leche de Coco", price: "5.500" },
   {
     name: "Te caliente",
