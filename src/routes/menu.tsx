@@ -232,7 +232,8 @@ const PRICING: Record<string, Price> = {
   sat: { lunch: flat("32.000"), dinner: flat("32.000") },
   sun: { lunch: flat("32.000"), dinner: flat("32.000") },
 };
-
+const hotpot = `huevo, fideo de poroto mung, brocoli, tofu frito, champinion, seta de shitake, taro, jamon vegetal, hongo negro, zanahoria, acusai, esparrago, espinaca, tomate, mini dumpling, calabaza, tempura, seta de rey, tofu, papa.
+salsa picante, salsa shacha, pasta de sesamo`
 /* --------------------------------------------------------------------------
  * Brand palette helpers
  *
