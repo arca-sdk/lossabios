@@ -51,13 +51,16 @@ export const Route = createFileRoute("/menu")({
 
 type Slot =
   | { kind: "closed" }
-  | { kind: "flat"; amount: string }
+  | { kind: "flat"; amount: string; takeoutAmount?: string }
   | { kind: "weight"; amount: string };
 
 type Price = { lunch: Slot; dinner: Slot };
 
 const closed: Slot = { kind: "closed" };
-const flat = (amount: string): Slot => ({ kind: "flat", amount });
+const flat = (amount: string, takeoutAmount?: string): Slot =>
+  takeoutAmount
+    ? { kind: "flat", amount, takeoutAmount }
+    : { kind: "flat", amount };
 const perKg = (amount: string): Slot => ({ kind: "weight", amount });
 
 const DAYS: Array<{ key: string; short: string; long: string }> = [
@@ -206,13 +209,13 @@ const DESSERTS: Array<PriceOnlyItem> = [
 ];
 
 const PRICING: Record<string, Price> = {
-  mon: { lunch: perKg("22.000"), dinner: flat("28.000") },
+  mon: { lunch: perKg("22.000"), dinner: flat("28.000", "25.000") },
   tue: { lunch: closed, dinner: closed },
-  wed: { lunch: perKg("22.000"), dinner: flat("28.000") },
-  thu: { lunch: perKg("22.000"), dinner: flat("28.000") },
-  fri: { lunch: perKg("22.000"), dinner: flat("32.000") },
-  sat: { lunch: flat("32.000"), dinner: flat("32.000") },
-  sun: { lunch: flat("32.000"), dinner: flat("32.000") },
+  wed: { lunch: perKg("22.000"), dinner: flat("28.000", "25.000") },
+  thu: { lunch: perKg("22.000"), dinner: flat("28.000", "25.000") },
+  fri: { lunch: perKg("22.000"), dinner: flat("32.000", "25.000") },
+  sat: { lunch: flat("32.000", "25.000"), dinner: flat("32.000", "25.000") },
+  sun: { lunch: flat("32.000", "25.000"), dinner: flat("32.000", "25.000") },
 };
 
 /* --------------------------------------------------------------------------
@@ -313,20 +316,45 @@ function PriceTag({
         : "text-xl sm:text-2xl";
 
   const label = showLabel ? (isWeight ? "por kilo" : "tenedor libre") : null;
+  const takeoutAmount = slot.kind === "flat" ? slot.takeoutAmount : undefined;
 
   return (
-    <span className="inline-flex flex-col items-start leading-none">
-      <span className="inline-flex items-baseline gap-1">
-        <span className="text-[0.65em] font-medium text-[#7c6344]/70">$</span>
-        <span
-          className={cn("font-semibold tabular-nums", brandText, priceSize)}
-        >
-          {slot.amount}
+    <span className="inline-flex flex-col items-start gap-2 leading-none">
+      <span className="inline-flex flex-col items-start">
+        <span className="inline-flex items-baseline gap-1">
+          <span className="text-[0.65em] font-medium text-[#7c6344]/70">$</span>
+          <span
+            className={cn("font-semibold tabular-nums", brandText, priceSize)}
+          >
+            {slot.amount}
+          </span>
         </span>
+        {label && (
+          <span className="mt-1 text-[10px] font-medium uppercase tracking-wider text-[#7c6344]/70">
+            {label}
+          </span>
+        )}
       </span>
-      {label && (
-        <span className="mt-1 text-[10px] font-medium uppercase tracking-wider text-[#7c6344]/70">
-          {label}
+      {takeoutAmount && (
+        <span className="inline-flex flex-col items-start">
+          <span className="inline-flex items-baseline gap-1">
+            <span className="text-[0.65em] font-medium text-[#7c6344]/70">
+              $
+            </span>
+            <span
+              className={cn("font-semibold tabular-nums", brandText, priceSize)}
+            >
+              {takeoutAmount}
+              <span className="text-[0.55em] font-medium text-[#7c6344]/70">
+                /kg
+              </span>
+            </span>
+          </span>
+          {showLabel && (
+            <span className="mt-1 text-[10px] font-medium uppercase tracking-wider text-[#7c6344]/70">
+              Para llevar
+            </span>
+          )}
         </span>
       )}
     </span>
@@ -344,6 +372,7 @@ function CompactSlot({
 }) {
   const isClosed = slot.kind === "closed";
   const isWeight = slot.kind === "weight";
+  const takeoutAmount = slot.kind === "flat" ? slot.takeoutAmount : undefined;
   return (
     <div
       className={cn(
@@ -360,21 +389,44 @@ function CompactSlot({
           Cerrado
         </span>
       ) : (
-        <div className="flex items-center gap-0.5">
-          <span className="text-[10px] font-medium leading-none text-[#7c6344]/70">
-            $
-          </span>
-          <span
-            className={cn(
-              "text-base font-semibold tabular-nums leading-none",
-              brandText,
-            )}
-          >
-            {slot.amount}
-          </span>
-          <span className="ml-1 text-[8px] font-medium uppercase leading-[1.1] tracking-wider text-[#7c6344]/60">
-            {isWeight ? "por kilo" : "tenedor libre"}
-          </span>
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-0.5">
+            <span className="text-[10px] font-medium leading-none text-[#7c6344]/70">
+              $
+            </span>
+            <span
+              className={cn(
+                "text-base font-semibold tabular-nums leading-none",
+                brandText,
+              )}
+            >
+              {slot.amount}
+            </span>
+            <span className="ml-1 text-[8px] font-medium uppercase leading-[1.1] tracking-wider text-[#7c6344]/60">
+              {isWeight ? "por kilo" : "tenedor libre"}
+            </span>
+          </div>
+          {takeoutAmount && (
+            <div className="flex items-center gap-0.5">
+              <span className="text-[10px] font-medium leading-none text-[#7c6344]/70">
+                $
+              </span>
+              <span
+                className={cn(
+                  "text-base font-semibold tabular-nums leading-none",
+                  brandText,
+                )}
+              >
+                {takeoutAmount}
+                <span className="text-[8px] font-medium text-[#7c6344]/70">
+                  /kg
+                </span>
+              </span>
+              <span className="ml-1 text-[8px] font-medium uppercase leading-[1.1] tracking-wider text-[#7c6344]/60">
+                Para llevar
+              </span>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -406,7 +458,7 @@ function SectionHeader({
 }: {
   icon: React.ComponentType<{ className?: string }>;
   title: string;
-  description: string;
+  description?: string;
 }) {
   return (
     <CardHeader className="text-center">
@@ -416,9 +468,11 @@ function SectionHeader({
       <CardTitle className={cn("text-3xl font-bold tracking-tight", brandText)}>
         {title}
       </CardTitle>
-      <CardDescription className="text-[#7c6344]/80">
-        {description}
-      </CardDescription>
+      {description && (
+        <CardDescription className="text-[#7c6344]/80">
+          {description}
+        </CardDescription>
+      )}
     </CardHeader>
   );
 }
@@ -627,7 +681,6 @@ function Menu() {
           <SectionHeader
             icon={UtensilsCrossed}
             title="Tenedor libre y comida por peso"
-            description="También está la opción de comida para llevar por $22.000 el kilo (sea almuerzo o cena)"
           />
           <CardContent>
             {/* Desktop / tablet table */}
