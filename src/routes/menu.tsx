@@ -202,12 +202,6 @@ const BEVERAGES: Array<BeverageItem> = [
   },
 ];
 
-const DESSERTS: Array<PriceOnlyItem> = [
-  { name: "Cheesecake japonés común", price: "7.000" },
-  { name: "Cheesecake japonés chocolate", price: "8.000" },
-  { name: "Roll de Matcha", price: "8.000" },
-];
-
 const PRICING: Record<string, Price> = {
   mon: { lunch: perKg("25.000"), dinner: flat("28.000", "25.000") },
   tue: { lunch: closed, dinner: closed },
@@ -245,7 +239,6 @@ const SECTIONS: Array<{
   { id: "ramen", label: "Ramen", icon: Soup },
   { id: "planchas", label: "Planchas", icon: Flame },
   { id: "bebidas", label: "Bebidas", icon: CupSoda },
-  { id: "postres", label: "Postres", icon: CakeSlice },
 ];
 
 function SectionNav() {
@@ -856,25 +849,6 @@ function Menu() {
                 <BeverageCard key={item.name} item={item} />
               ))}
             </div>
-          </CardContent>
-        </Card>
-
-        {/* ----- Desserts ----- */}
-        <Card
-          id="postres"
-          className="mb-10 scroll-mt-24 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md"
-        >
-          <SectionHeader
-            icon={CakeSlice}
-            title="Postres"
-            description="Para cerrar la comida con algo dulce."
-          />
-          <CardContent>
-            <ul className="grid gap-2 sm:grid-cols-2">
-              {DESSERTS.map((item) => (
-                <PriceOnlyRow key={item.name} item={item} />
-              ))}
-            </ul>
           </CardContent>
         </Card>
 
