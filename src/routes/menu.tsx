@@ -31,6 +31,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
+import { Image } from "@unpic/react";
 
 export const Route = createFileRoute("/menu")({
   head: () => ({
@@ -104,10 +105,24 @@ const PLANCHAS: Array<PriceOnlyItem> = [
   { name: "Tofu a la plancha", price: "25.000" },
 ];
 
-type Flavor = { name: string; outOfStock?: boolean };
+/**
+ * `image` is an optional path under /public. When any flavor of a beverage has
+ * one, the whole flavor list renders as image tiles instead of text badges
+ * (see `BeverageCard`). Keep the files small and square — 320x320 WebP is
+ * plenty for a thumbnail — they live in /public/drinks.
+ */
+type Flavor = {
+  name: string;
+  /** Chinese name (brand + product, as printed on the label when available). */
+  zh?: string;
+  image?: string;
+  outOfStock?: boolean;
+};
 
 type BeverageItem = {
   name: string;
+  /** Chinese name shown next to the group title. */
+  zh?: string;
   price: string;
   flavors?: Array<string | Flavor>;
   outOfStock?: boolean;
@@ -123,15 +138,55 @@ function normalizeFlavor(flavor: string | Flavor): Flavor {
 }
 
 const BEVERAGES: Array<BeverageItem> = [
-  { name: "Coca Cola", price: "5.000" },
-  { name: "Sprite", price: "5.000" },
-  { name: "Fanta", price: "5.000" },
-  { name: "Aquarius", price: "5.000", flavors: ["Manzana", "Pera", "Pomelo"] },
-  { name: "Agua", price: "5.000" },
   {
-    name: "Agua saborizada OKF",
-    price: "6.500",
-    flavors: ["Aloe", "Melón", "Guaraná", "Manzana", "Pera"],
+    // Sodas and water share one price and all have product photos, so they
+    // render as an image-tile group (full width) at the top of the list.
+    name: "Gaseosas y agua",
+    zh: "汽水與礦泉水",
+    price: "5.000",
+    flavors: [
+      {
+        name: "Coca-Cola Sabor Original",
+        zh: "可口可樂 原味",
+        image: "/drinks/coca-cola-original.webp",
+      },
+      {
+        name: "Coca-Cola Zero",
+        zh: "可口可樂 零度",
+        image: "/drinks/coca-cola-zero.webp",
+      },
+      {
+        name: "Sprite Lima-Limón",
+        zh: "雪碧 檸檬萊姆",
+        image: "/drinks/sprite-lima-limon.webp",
+      },
+      { name: "Sprite Zero", zh: "雪碧 零度", image: "/drinks/sprite-zero.webp" },
+      {
+        name: "Aquarius Manzana",
+        zh: "Aquarius 蘋果",
+        image: "/drinks/aquarius-manzana.webp",
+      },
+      {
+        name: "Aquarius Pera",
+        zh: "Aquarius 梨",
+        image: "/drinks/aquarius-pera.webp",
+      },
+      {
+        name: "Aquarius Pomelo Cero",
+        zh: "Aquarius 葡萄柚 無糖",
+        image: "/drinks/aquarius-pomelo-cero.webp",
+      },
+      {
+        name: "Agua Villavicencio sin gas",
+        zh: "礦泉水 無氣",
+        image: "/drinks/agua-villavicencio-sin-gas.webp",
+      },
+      {
+        name: "Agua Villavicencio con gas",
+        zh: "氣泡礦泉水",
+        image: "/drinks/agua-villavicencio-con-gas.webp",
+      },
+    ],
   },
   {
     name: "Limonada Jarra de 900mL",
@@ -143,62 +198,159 @@ const BEVERAGES: Array<BeverageItem> = [
       "Con Menta y Jengibre",
     ],
   },
-
-  { name: "Leche de Coco", price: "5.500" },
   {
     name: "Te caliente",
     price: "12.000",
   },
+];
+
+/**
+ * Imported Asian drinks — every one of these is $7.000 and has a product
+ * photo, so they render as image tiles grouped by kind rather than as a
+ * flat list. The `zh` fields carry the brand + product name as printed on
+ * the label, always in traditional Chinese.
+ */
+const ASIAN_BEVERAGE_PRICE = "7.000";
+
+const ASIAN_BEVERAGES: Array<BeverageItem> = [
+  {
+    name: "Tés",
+    zh: "茶飲",
+    price: ASIAN_BEVERAGE_PRICE,
+    flavors: [
+      {
+        name: "Te verde",
+        zh: "康師傅 綠茶",
+        image: "/drinks/te-verde-kang-shifu.webp",
+      },
+      {
+        name: "Te verde con ciruela",
+        zh: "古道 梅子綠茶",
+        image: "/drinks/te-verde-ciruela-kudao.webp",
+      },
+      {
+        name: "Te verde con ciruela verde",
+        zh: "康師傅 青梅綠茶",
+        image: "/drinks/te-verde-ciruela-kang-shifu.webp",
+      },
+      {
+        name: "Te negro con limón",
+        zh: "紅牌 檸檬紅茶",
+        image: "/drinks/te-negro-limon-rico.webp",
+      },
+      {
+        name: "Te negro tropical",
+        zh: "康師傅 冰紅茶 熱帶風味",
+        image: "/drinks/te-negro-tropical-kang-shifu.webp",
+      },
+      {
+        name: "Tong Kua (melón de invierno)",
+        zh: "巧口 冬瓜茶",
+        image: "/drinks/tong-kua-chiao-kuo.webp",
+      },
+      {
+        name: "Tong Kua (melón de invierno)",
+        zh: "紅牌 冬瓜露",
+        image: "/drinks/tong-kua-rico.webp",
+      },
+    ],
+  },
+  {
+    name: "Jugos",
+    zh: "果汁",
+    price: ASIAN_BEVERAGE_PRICE,
+    flavors: [
+      {
+        name: "Mango",
+        zh: "巧口 芒果",
+        image: "/drinks/mango-chiao-kuo.webp",
+      },
+      {
+        name: "Guayaba roja de Taiwan",
+        zh: "黑松 紅芭樂",
+        image: "/drinks/guayaba-hey-song.webp",
+      },
+      {
+        name: "Durazno",
+        zh: "名屋 水蜜桃汁",
+        image: "/drinks/durazno-famous-house.webp",
+      },
+      {
+        name: "Uva",
+        zh: "名屋 葡萄果汁",
+        image: "/drinks/uva-famous-house.webp",
+      },
+      {
+        name: "Lichi",
+        zh: "巧口 荔枝",
+        image: "/drinks/lichi-chiao-kuo.webp",
+      },
+      {
+        name: "Lichi",
+        zh: "名屋 荔枝汁",
+        image: "/drinks/lichi-famous-house.webp",
+      },
+      {
+        name: "Pera con azúcar cande",
+        zh: "康師傅 冰糖雪梨",
+        image: "/drinks/pera-kang-shifu.webp",
+      },
+    ],
+  },
+  {
+    name: "Aloe Vera",
+    zh: "蘆薈飲料",
+    price: ASIAN_BEVERAGE_PRICE,
+    flavors: [
+      {
+        name: "Original",
+        zh: "蘆薈 原味",
+        image: "/drinks/aloe-original-tropical.webp",
+      },
+      {
+        name: "Frutilla",
+        zh: "蘆薈 草莓",
+        image: "/drinks/aloe-frutilla-nawon.webp",
+      },
+      {
+        name: "Mango",
+        zh: "蘆薈 芒果",
+        image: "/drinks/aloe-mango-nawon.webp",
+      },
+      {
+        name: "Maracuyá",
+        zh: "蘆薈 百香果",
+        image: "/drinks/aloe-maracuya-nawon.webp",
+      },
+    ],
+  },
+  {
+    name: "OKF Sparkling",
+    zh: "OKF 氣泡飲料",
+    price: ASIAN_BEVERAGE_PRICE,
+    flavors: [
+      { name: "Frutilla", zh: "草莓", image: "/drinks/okf-frutilla.webp" },
+      { name: "Manzana", zh: "蘋果", image: "/drinks/okf-manzana.webp" },
+      { name: "Melón", zh: "哈密瓜", image: "/drinks/okf-melon.webp" },
+      { name: "Coco", zh: "椰子", image: "/drinks/okf-coco.webp" },
+      { name: "Durazno", zh: "水蜜桃", image: "/drinks/okf-durazno.webp" },
+      { name: "Arándano", zh: "藍莓", image: "/drinks/okf-arandano.webp" },
+      { name: "Uva", zh: "葡萄", image: "/drinks/okf-uva.webp" },
+    ],
+  },
   {
     name: "Paolisu",
-    price: "6.500",
+    zh: "寶力素",
+    price: ASIAN_BEVERAGE_PRICE,
     flavors: [
-      "Uva verde",
-      "Uva roja",
-      "Sandía",
-      "Ananá con limón",
-      "Maracuyá",
-      "Durazno",
-      "Lichi",
+      {
+        name: "Maracuyá",
+        zh: "百香果",
+        image: "/drinks/paolisu-maracuya.webp",
+      },
+      { name: "Uva", zh: "葡萄", image: "/drinks/paolisu-uva.webp" },
+      { name: "Lichi", zh: "荔枝", image: "/drinks/paolisu-lichi.webp" },
     ],
-  },
-  {
-    name: "Línea Taiwanesa",
-    price: "7.000",
-    flavors: [
-      "Jugo de Guayaba",
-      "Jugo de Ananá",
-      "Jugo de Mango",
-      "Te negro con Limón",
-      "Tong Kua",
-      "Jugo de guayaba de Taiwan",
-      "Te verde (Tong-i)",
-      "Te verde con ciruela",
-      "Te de jazmín con miel",
-      "Te verde con maracuyá",
-      "Te de manzana y durazno",
-      "Lii - chee",
-    ],
-  },
-  {
-    name: "Jugo natural La Tranquilina",
-    price: "6.500",
-    flavors: ["Limonada", "Pomelada"],
-  },
-  {
-    name: "Estancia Los Naranjos",
-    price: "5.500",
-    flavors: [
-      "Naranja",
-      "Naranja y Maracuya",
-      "Naranja y frutilla",
-      "Pomelo",
-      "Limon, Menta y Jengibre",
-    ],
-  },
-  {
-    name: "Bebida de gelatina de hierba con miel",
-    price: "7.000",
   },
 ];
 
@@ -532,15 +684,93 @@ function RamenRow({ item }: { item: RamenItem }) {
   );
 }
 
+/**
+ * Image tile for a single flavor. Rendered by `BeverageCard` whenever the
+ * beverage has at least one flavor with an `image`; flavors without one still
+ * get a tile (with a placeholder icon) so the grid stays aligned.
+ *
+ * We use unpic's <Image> with `unstyled` so Tailwind controls the sizing; the
+ * component still emits width/height (no layout shift), lazy loading and
+ * async decoding. Sources are local WebP thumbnails, so there's no CDN
+ * transform — the files are already thumbnail-sized.
+ */
+function FlavorTile({
+  beverageName,
+  flavor,
+}: {
+  beverageName: string;
+  flavor: Flavor;
+}) {
+  const isOut = flavor.outOfStock === true;
+  return (
+    <li
+      aria-disabled={isOut || undefined}
+      title={isOut ? "Hoy no disponible" : undefined}
+      className={cn(
+        "flex flex-col items-center gap-1.5 rounded-lg border border-[#7c6344]/15 bg-white p-2 text-center",
+        isOut ? "opacity-60" : "transition-shadow hover:shadow-md",
+      )}
+    >
+      <div className="relative w-full overflow-hidden rounded-md bg-white">
+        {flavor.image ? (
+          <Image
+            src={flavor.image}
+            alt={`${beverageName}: ${flavor.name}`}
+            width={160}
+            height={160}
+            loading="lazy"
+            decoding="async"
+            unstyled
+            className={cn(
+              "aspect-square w-full object-contain",
+              isOut && "grayscale",
+            )}
+          />
+        ) : (
+          <div className="flex aspect-square w-full items-center justify-center bg-[#f0eada]/70">
+            <CupSoda className={cn("size-8", brandAccent)} aria-hidden="true" />
+          </div>
+        )}
+        {isOut && (
+          <OutOfStockBadge className="absolute top-1 left-1/2 -translate-x-1/2" />
+        )}
+      </div>
+      <span
+        className={cn(
+          "text-xs leading-tight font-medium",
+          brandText,
+          isOut && "line-through decoration-[#7c6344]/50",
+        )}
+      >
+        {flavor.name}
+      </span>
+      {flavor.zh && (
+        <span
+          lang="zh"
+          className={cn(
+            "text-[11px] leading-tight text-[#7c6344]/80",
+            isOut && "line-through decoration-[#7c6344]/50",
+          )}
+        >
+          {flavor.zh}
+        </span>
+      )}
+    </li>
+  );
+}
+
 function BeverageCard({ item }: { item: BeverageItem }) {
   const isOut = item.outOfStock === true;
   const flavors = item.flavors?.map(normalizeFlavor);
+  const hasImages = flavors?.some((flavor) => flavor.image) === true;
   return (
     <div
       aria-disabled={isOut || undefined}
       className={cn(
         "rounded-lg border border-[#7c6344]/15 bg-white/55 p-4",
         isOut ? "opacity-60" : "transition-colors hover:bg-white/75",
+        // Image grids need the full row; everything else stays two-up.
+        hasImages && "sm:col-span-2",
       )}
     >
       <div className="flex items-start justify-between gap-3">
@@ -554,11 +784,32 @@ function BeverageCard({ item }: { item: BeverageItem }) {
           >
             {item.name}
           </h3>
+          {item.zh && (
+            <span lang="zh" className="text-sm text-[#7c6344]/80">
+              {item.zh}
+            </span>
+          )}
           {isOut && <OutOfStockBadge />}
         </div>
         <PriceTag slot={flat(item.price)} size="sm" showLabel={false} />
       </div>
-      {flavors && flavors.length > 0 && (
+      {flavors && flavors.length > 0 && hasImages && (
+        <>
+          <Separator className="my-3 bg-[#7c6344]/10" />
+          <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5">
+            {flavors.map((flavor) => (
+              // Same Spanish name can appear twice (two brands of lychee /
+              // winter melon), so the key needs the Chinese name too.
+              <FlavorTile
+                key={`${flavor.name}|${flavor.zh ?? ""}`}
+                beverageName={item.name}
+                flavor={flavor}
+              />
+            ))}
+          </ul>
+        </>
+      )}
+      {flavors && flavors.length > 0 && !hasImages && (
         <>
           <Separator className="my-2.5 bg-[#7c6344]/10" />
           <ul className="flex flex-wrap gap-1.5">
@@ -848,6 +1099,31 @@ function Menu() {
               {BEVERAGES.map((item) => (
                 <BeverageCard key={item.name} item={item} />
               ))}
+            </div>
+
+            {/* Imported Asian drinks: one flat price, rendered as image tiles. */}
+            <div className="mt-8">
+              <div className="mb-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-1 px-1">
+                <h3
+                  className={cn(
+                    "text-xl font-bold tracking-tight",
+                    brandText,
+                  )}
+                >
+                  Bebidas asiáticas{" "}
+                  <span lang="zh" className="font-normal text-[#7c6344]/80">
+                    亞洲飲品
+                  </span>
+                </h3>
+                <span className="text-xs font-medium uppercase tracking-wider text-[#7c6344]/70">
+                  Todas a ${ASIAN_BEVERAGE_PRICE}
+                </span>
+              </div>
+              <div className="grid gap-3">
+                {ASIAN_BEVERAGES.map((item) => (
+                  <BeverageCard key={item.name} item={item} />
+                ))}
+              </div>
             </div>
           </CardContent>
         </Card>
