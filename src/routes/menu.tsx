@@ -147,20 +147,20 @@ const BEVERAGES: Array<BeverageItem> = [
     flavors: [
       {
         name: "Coca-Cola Sabor Original",
-        zh: "可口可樂 原味",
+        zh: "可口可樂",
         image: "/drinks/coca-cola-original.webp",
       },
       {
         name: "Coca-Cola Zero",
-        zh: "可口可樂 零度",
+        zh: "無糖可口可樂",
         image: "/drinks/coca-cola-zero.webp",
       },
       {
         name: "Sprite Lima-Limón",
-        zh: "雪碧 檸檬萊姆",
+        zh: "雪碧",
         image: "/drinks/sprite-lima-limon.webp",
       },
-      { name: "Sprite Zero", zh: "雪碧 零度", image: "/drinks/sprite-zero.webp" },
+      { name: "Sprite Zero", zh: "無糖雪碧", image: "/drinks/sprite-zero.webp" },
       {
         name: "Aquarius Manzana",
         zh: "Aquarius 蘋果",
@@ -178,7 +178,7 @@ const BEVERAGES: Array<BeverageItem> = [
       },
       {
         name: "Agua Villavicencio sin gas",
-        zh: "礦泉水 無氣",
+        zh: "礦泉水",
         image: "/drinks/agua-villavicencio-sin-gas.webp",
       },
       {
