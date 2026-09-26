@@ -359,7 +359,7 @@ const PRICING: Record<string, Price> = {
   tue: { lunch: closed, dinner: closed },
   wed: { lunch: perKg("25.000"), dinner: flat("28.000", "25.000") },
   thu: { lunch: perKg("25.000"), dinner: flat("28.000", "25.000") },
-  fri: { lunch: flat("32.000", "25.000"), dinner: flat("32.000", "25.000") },
+  fri: { lunch: perKg( "25.000"), dinner: flat("32.000", "25.000") },
   sat: { lunch: flat("32.000", "25.000"), dinner: flat("32.000", "25.000") },
   sun: { lunch: flat("32.000", "25.000"), dinner: flat("32.000", "25.000") },
 };
