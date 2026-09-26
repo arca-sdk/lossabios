@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { EventoPrivadoPromo } from "./evento-privado-promo";
+
 /**
  * A promo entry shown in the top promo banner queue.
  *
@@ -29,4 +31,13 @@ type Promo = {
  *
  * Priority order: most important / time-bound promo first.
  */
-export const PROMOS: Promo[] = [];
+export const PROMOS: Promo[] = [
+  {
+    id: "evento_privado_2026_09_26",
+    dismissDays: 1,
+    // Only relevant for the day itself (Argentina time, UTC-3).
+    startsAt: new Date("2026-09-26T00:00:00-03:00"),
+    endsAt: new Date("2026-09-26T23:59:59-03:00"),
+    render: (onDismiss) => <EventoPrivadoPromo onDismiss={onDismiss} />,
+  },
+];
