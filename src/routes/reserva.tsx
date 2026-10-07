@@ -95,6 +95,25 @@ const DINNER_SLOTS = [
   "21:30",
 ];
 
+// One-off closures when the whole restaurant is booked for a private event.
+// Keyed by `YYYY-MM-DD`; the listed slots can't be booked on that date.
+const PRIVATE_EVENT_CLOSURES = new Map<
+  string,
+  { slots: readonly string[]; message: string }
+>([
+  [
+    // Wedding — full-restaurant booking for lunch.
+    "2026-10-10",
+    {
+      slots: LUNCH_SLOTS,
+      message:
+        "El sábado 10/10 al mediodía el restaurante está cerrado por un evento privado. Podés reservar para la cena.",
+    },
+  ],
+]);
+const PRIVATE_EVENT_SLOT_MESSAGE =
+  "Este horario no está disponible por un evento privado. Elegí otro horario.";
+
 const MIN_PARTY_SIZE = 4;
 const PARTY_SIZE_PRESET_COUNT = 10;
 const CUSTOM_PARTY_SIZE_VALUE = "custom";
@@ -228,8 +247,18 @@ function validateDate(
   return undefined;
 }
 
-function validateTime(value: string): string | undefined {
-  return value ? undefined : "Elegí un horario.";
+function isPrivateEventSlot(date: string, time: string): boolean {
+  return PRIVATE_EVENT_CLOSURES.get(date)?.slots.includes(time) ?? false;
+}
+
+function validateTime(value: string, date: string): string | undefined {
+  if (!value) return "Elegí un horario.";
+
+  if (isPrivateEventSlot(date, value)) {
+    return PRIVATE_EVENT_SLOT_MESSAGE;
+  }
+
+  return undefined;
 }
 
 function validatePeople(value: string): string | undefined {
@@ -278,13 +307,14 @@ function Reserva() {
   const isClosedDay = selectedDate
     ? CLOSED_WEEKDAYS.has(selectedDate.getDay())
     : false;
+  const privateEventClosure = PRIVATE_EVENT_CLOSURES.get(values.date);
   const peopleNum = Number(values.people);
   const hasValidPeople =
     Number.isInteger(peopleNum) && peopleNum >= MIN_PARTY_SIZE;
   const canPreview =
     !validateName(values.name) &&
     !validateDate(values.date, minDate, maxDate) &&
-    !validateTime(values.time) &&
+    !validateTime(values.time, values.date) &&
     hasValidPeople;
 
   const whatsappMessage = canPreview
@@ -525,6 +555,11 @@ function Reserva() {
                               Los martes el restaurante está cerrado.
                             </FieldError>
                           )}
+                          {!error && privateEventClosure && (
+                            <FieldDescription className="mt-1 rounded-md border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-2 text-xs leading-relaxed text-[#7c6344]">
+                              {privateEventClosure.message}
+                            </FieldDescription>
+                          )}
                         </Field>
                       );
                     }}
@@ -533,8 +568,20 @@ function Reserva() {
                   <form.Field
                     name="time"
                     validators={{
-                      onChange: ({ value }) => validateTime(value),
-                      onSubmit: ({ value }) => validateTime(value),
+                      // Also re-run when the date changes, so a lunch slot
+                      // picked before a private-event date gets flagged. The
+                      // empty check is left to submit so picking a date first
+                      // doesn't flag the untouched time field.
+                      onChangeListenTo: ["date"],
+                      onChange: ({ value, fieldApi }) =>
+                        value
+                          ? validateTime(
+                              value,
+                              fieldApi.form.getFieldValue("date"),
+                            )
+                          : undefined,
+                      onSubmit: ({ value, fieldApi }) =>
+                        validateTime(value, fieldApi.form.getFieldValue("date")),
                     }}
                   >
                     {(field) => {
@@ -577,7 +624,14 @@ function Reserva() {
                               <SelectGroup>
                                 <SelectLabel>Almuerzo</SelectLabel>
                                 {LUNCH_SLOTS.map((slot) => (
-                                  <SelectItem key={slot} value={slot}>
+                                  <SelectItem
+                                    key={slot}
+                                    value={slot}
+                                    disabled={isPrivateEventSlot(
+                                      values.date,
+                                      slot,
+                                    )}
+                                  >
                                     {slot}
                                   </SelectItem>
                                 ))}
@@ -585,7 +639,14 @@ function Reserva() {
                               <SelectGroup>
                                 <SelectLabel>Cena</SelectLabel>
                                 {DINNER_SLOTS.map((slot) => (
-                                  <SelectItem key={slot} value={slot}>
+                                  <SelectItem
+                                    key={slot}
+                                    value={slot}
+                                    disabled={isPrivateEventSlot(
+                                      values.date,
+                                      slot,
+                                    )}
+                                  >
                                     {slot}
                                   </SelectItem>
                                 ))}
