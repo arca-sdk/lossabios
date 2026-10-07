@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { isDismissed, markDismissed } from "./promos/cookies";
 import { PROMOS } from "./promos/promos";
 
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+
 /**
  * Picks the first eligible promo from `PROMOS` (in registry order).
  *
@@ -42,6 +44,19 @@ export function PromoBanner() {
   useEffect(() => {
     setActiveId(pickNextPromoId());
   }, []);
+
+  // Re-pick once the active promo expires, so tabs left open don't keep
+  // showing it past its `endsAt`.
+  useEffect(() => {
+    const endsAt = PROMOS.find((p) => p.id === activeId)?.endsAt;
+    if (!endsAt) return;
+    // +1ms because `endsAt` is inclusive.
+    const delay = endsAt.getTime() - Date.now() + 1;
+    // `setTimeout` fires immediately for delays past ~24.8 days.
+    if (delay > MAX_TIMEOUT_MS) return;
+    const timer = setTimeout(() => setActiveId(pickNextPromoId()), delay);
+    return () => clearTimeout(timer);
+  }, [activeId]);
 
   if (activeId === null) return null;
   const promo = PROMOS.find((p) => p.id === activeId);
