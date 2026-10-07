@@ -6,16 +6,25 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 type Props = {
+  /** Full notice, shown from `sm` up. */
+  message: string;
+  /** Condensed notice for narrow screens. Defaults to `message`. */
+  shortMessage?: string;
   onDismiss: () => void;
 };
 
 /**
- * "Evento privado" notice — late opening on 26/09 due to a full private booking.
+ * "Evento privado" notice — schedule changes due to a full private booking
+ * (late opening, closed service, etc.).
  *
  * Not an offer but an operational heads-up, so it reuses the warm brown brand
  * palette with an "Aviso" badge instead of a discount highlight.
  */
-export function EventoPrivadoPromo({ onDismiss }: Props) {
+export function EventoPrivadoPromo({
+  message,
+  shortMessage,
+  onDismiss,
+}: Props) {
   return (
     <Alert
       role="region"
@@ -42,13 +51,8 @@ export function EventoPrivadoPromo({ onDismiss }: Props) {
             Aviso
           </Badge>
           <span className="align-middle">
-            <span className="hidden sm:inline">
-              Hoy 26/09 abriremos a las 21 hs por un evento privado de reserva
-              completa
-            </span>
-            <span className="sm:hidden">
-              Hoy 26/09 abrimos a las 21 hs · evento privado
-            </span>
+            <span className="hidden sm:inline">{message}</span>
+            <span className="sm:hidden">{shortMessage ?? message}</span>
           </span>
         </AlertDescription>
         <Button
