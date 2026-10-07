@@ -150,7 +150,7 @@ function todayISO(): string {
 
 function maxDateISO(): string {
   const d = new Date();
-  d.setDate(d.getDate() + 60);
+  d.setDate(d.getDate() + 90);
   return toLocalISODate(d);
 }
 
