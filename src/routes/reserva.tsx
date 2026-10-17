@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useForm, useStore } from "@tanstack/react-form";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { es } from "react-day-picker/locale";
@@ -95,11 +95,18 @@ const DINNER_SLOTS = [
   "21:30",
 ];
 
-// One-off closures when the whole restaurant is booked for a private event.
-// Keyed by `YYYY-MM-DD`; the listed slots can't be booked on that date.
-const PRIVATE_EVENT_CLOSURES = new Map<
+const PRIVATE_EVENT_SLOT_MESSAGE =
+  "Este horario no está disponible por un evento privado. Elegí otro horario.";
+const NEARLY_FULL_SLOT_MESSAGE =
+  "Este horario está casi completo. Consultanos disponibilidad por WhatsApp o elegí un horario para la cena.";
+
+// One-off closures for specific services (private events, services that are
+// nearly full, etc.). Keyed by `YYYY-MM-DD`; the listed slots can't be
+// booked on that date. `message` is shown under the date picker and
+// `slotMessage` when a closed slot is picked.
+const SLOT_CLOSURES = new Map<
   string,
-  { slots: readonly string[]; message: string }
+  { slots: readonly string[]; message: ReactNode; slotMessage: string }
 >([
   [
     // Wedding — full-restaurant booking for lunch.
@@ -108,11 +115,28 @@ const PRIVATE_EVENT_CLOSURES = new Map<
       slots: LUNCH_SLOTS,
       message:
         "El sábado 10/10 al mediodía el restaurante está cerrado por un evento privado. Podés reservar para la cena.",
+      slotMessage: PRIVATE_EVENT_SLOT_MESSAGE,
+    },
+  ],
+  [
+    // Lunch is nearly full already.
+    "2026-10-18",
+    {
+      slots: LUNCH_SLOTS,
+      message: (
+        <>
+          Para el almuerzo del domingo 18/10 ya tenemos el salón casi completo.{" "}
+          <WhatsappInquiryLink message="¡Hola! Quería consultar si tienen lugar para almorzar el domingo 18/10.">
+            Escribinos por WhatsApp
+          </WhatsappInquiryLink>{" "}
+          y te confirmamos si todavía hay lugar. Para la cena podés reservar acá
+          como siempre.
+        </>
+      ),
+      slotMessage: NEARLY_FULL_SLOT_MESSAGE,
     },
   ],
 ]);
-const PRIVATE_EVENT_SLOT_MESSAGE =
-  "Este horario no está disponible por un evento privado. Elegí otro horario.";
 
 const MIN_PARTY_SIZE = 4;
 const PARTY_SIZE_PRESET_COUNT = 10;
@@ -224,6 +248,26 @@ function buildWhatsappUrl(message: string): string {
   return `https://api.whatsapp.com/send/?phone=${RESTAURANT_WHATSAPP}&text=${encodeURIComponent(message)}&type=phone_number&app_absent=0`;
 }
 
+/** Inline link that opens a WhatsApp chat with `message` already typed. */
+function WhatsappInquiryLink({
+  message,
+  children,
+}: {
+  message: string;
+  children: ReactNode;
+}) {
+  return (
+    <a
+      href={buildWhatsappUrl(message)}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="font-semibold"
+    >
+      {children}
+    </a>
+  );
+}
+
 function validateName(value: string): string | undefined {
   return value.trim() ? undefined : "Ingresá tu nombre.";
 }
@@ -247,15 +291,15 @@ function validateDate(
   return undefined;
 }
 
-function isPrivateEventSlot(date: string, time: string): boolean {
-  return PRIVATE_EVENT_CLOSURES.get(date)?.slots.includes(time) ?? false;
+function isClosedSlot(date: string, time: string): boolean {
+  return SLOT_CLOSURES.get(date)?.slots.includes(time) ?? false;
 }
 
 function validateTime(value: string, date: string): string | undefined {
   if (!value) return "Elegí un horario.";
 
-  if (isPrivateEventSlot(date, value)) {
-    return PRIVATE_EVENT_SLOT_MESSAGE;
+  if (isClosedSlot(date, value)) {
+    return SLOT_CLOSURES.get(date)?.slotMessage;
   }
 
   return undefined;
@@ -307,7 +351,7 @@ function Reserva() {
   const isClosedDay = selectedDate
     ? CLOSED_WEEKDAYS.has(selectedDate.getDay())
     : false;
-  const privateEventClosure = PRIVATE_EVENT_CLOSURES.get(values.date);
+  const slotClosure = SLOT_CLOSURES.get(values.date);
   const peopleNum = Number(values.people);
   const hasValidPeople =
     Number.isInteger(peopleNum) && peopleNum >= MIN_PARTY_SIZE;
@@ -555,9 +599,9 @@ function Reserva() {
                               Los martes el restaurante está cerrado.
                             </FieldError>
                           )}
-                          {!error && privateEventClosure && (
+                          {!error && slotClosure && (
                             <FieldDescription className="mt-1 rounded-md border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-2 text-xs leading-relaxed text-[#7c6344]">
-                              {privateEventClosure.message}
+                              {slotClosure.message}
                             </FieldDescription>
                           )}
                         </Field>
@@ -568,10 +612,10 @@ function Reserva() {
                   <form.Field
                     name="time"
                     validators={{
-                      // Also re-run when the date changes, so a lunch slot
-                      // picked before a private-event date gets flagged. The
-                      // empty check is left to submit so picking a date first
-                      // doesn't flag the untouched time field.
+                      // Also re-run when the date changes, so a slot picked
+                      // before choosing a date with closed slots gets flagged.
+                      // The empty check is left to submit so picking a date
+                      // first doesn't flag the untouched time field.
                       onChangeListenTo: ["date"],
                       onChange: ({ value, fieldApi }) =>
                         value
@@ -627,10 +671,7 @@ function Reserva() {
                                   <SelectItem
                                     key={slot}
                                     value={slot}
-                                    disabled={isPrivateEventSlot(
-                                      values.date,
-                                      slot,
-                                    )}
+                                    disabled={isClosedSlot(values.date, slot)}
                                   >
                                     {slot}
                                   </SelectItem>
@@ -642,10 +683,7 @@ function Reserva() {
                                   <SelectItem
                                     key={slot}
                                     value={slot}
-                                    disabled={isPrivateEventSlot(
-                                      values.date,
-                                      slot,
-                                    )}
+                                    disabled={isClosedSlot(values.date, slot)}
                                   >
                                     {slot}
                                   </SelectItem>
