@@ -1,4 +1,6 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
+import { convexQuery } from "@convex-dev/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useForm, useStore } from "@tanstack/react-form";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { es } from "react-day-picker/locale";
@@ -44,7 +46,24 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { ClosureNotice } from "@/components/closure-notice";
+import {
+  CLOSED_WEEKDAYS,
+  DINNER_SLOTS,
+  LUNCH_SLOTS,
+  buildWhatsappUrl,
+  parseLocalDate,
+  toLocalISODate,
+  todayISO,
+} from "@/lib/booking";
+import {
+  closedSlotMessage,
+  findClosure,
+  isClosedSlot,
+  type BookingClosure,
+} from "@/lib/booking-closures";
 import { cn } from "@/lib/utils";
+import { api } from "../../convex/_generated/api";
 
 export const Route = createFileRoute("/reserva")({
   head: () => ({
@@ -66,77 +85,10 @@ export const Route = createFileRoute("/reserva")({
 /* --------------------------------------------------------------------------
  * Configuration
  *
- * The WhatsApp number, name and schedule mirror the values displayed in
- * `menu.tsx` (`ContactFooter` + `PRICING`). If those change, update them here
- * too — there's currently no shared source of truth.
+ * The name mirrors the one displayed in `menu.tsx`; the WhatsApp number and
+ * schedule live in `@/lib/booking`, shared with the admin.
  * ------------------------------------------------------------------------ */
 const RESTAURANT_NAME = "Los Sabios";
-const RESTAURANT_WHATSAPP = "5491128845383";
-
-// 0 = Sunday, 1 = Monday, ..., 6 = Saturday. Tuesday is closed all day in
-// `PRICING` (`menu.tsx`).
-const CLOSED_WEEKDAYS = new Set<number>([2]);
-
-// Service windows (Wed–Mon): 11:30–15:00 lunch, 19:30–23:00 dinner. We offer
-// 30-minute reservation slots up to a last-seating that gives the kitchen
-// time to plate before service ends.
-const LUNCH_SLOTS = [
-  "11:30",
-  "12:00",
-  "12:30",
-  "13:00",
-  "13:30",
-];
-const DINNER_SLOTS = [
-  "19:30",
-  "20:00",
-  "20:30",
-  "21:00",
-  "21:30",
-];
-
-const PRIVATE_EVENT_SLOT_MESSAGE =
-  "Este horario no está disponible por un evento privado. Elegí otro horario.";
-const NEARLY_FULL_SLOT_MESSAGE =
-  "Este horario está casi completo. Consultanos disponibilidad por WhatsApp o elegí un horario para la cena.";
-
-// One-off closures for specific services (private events, services that are
-// nearly full, etc.). Keyed by `YYYY-MM-DD`; the listed slots can't be
-// booked on that date. `message` is shown under the date picker and
-// `slotMessage` when a closed slot is picked.
-const SLOT_CLOSURES = new Map<
-  string,
-  { slots: readonly string[]; message: ReactNode; slotMessage: string }
->([
-  [
-    // Wedding — full-restaurant booking for lunch.
-    "2026-10-10",
-    {
-      slots: LUNCH_SLOTS,
-      message:
-        "El sábado 10/10 al mediodía el restaurante está cerrado por un evento privado. Podés reservar para la cena.",
-      slotMessage: PRIVATE_EVENT_SLOT_MESSAGE,
-    },
-  ],
-  [
-    // Lunch is nearly full already.
-    "2026-10-18",
-    {
-      slots: LUNCH_SLOTS,
-      message: (
-        <>
-          Para el almuerzo del domingo 18/10 ya tenemos el salón casi completo.{" "}
-          <WhatsappInquiryLink message="¡Hola! Quería consultar si tienen lugar para almorzar el domingo 18/10.">
-            Escribinos por WhatsApp
-          </WhatsappInquiryLink>{" "}
-          y te confirmamos si todavía hay lugar. Para la cena podés reservar acá
-          como siempre.
-        </>
-      ),
-      slotMessage: NEARLY_FULL_SLOT_MESSAGE,
-    },
-  ],
-]);
 
 const MIN_PARTY_SIZE = 4;
 const PARTY_SIZE_PRESET_COUNT = 10;
@@ -173,35 +125,12 @@ const defaultReservaFormValues: ReservaFormValues = {
 };
 
 /* --------------------------------------------------------------------------
- * Date helpers
- *
- * `<input type="date">` exchanges values as `YYYY-MM-DD` strings. We parse
- * them explicitly in **local** time to avoid the well-known pitfall where
- * `new Date("2026-05-23")` is interpreted as UTC and shifts a day in
- * negative-offset timezones.
+ * Date helpers (the shared ones live in `@/lib/booking`)
  * ------------------------------------------------------------------------ */
-function toLocalISODate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function todayISO(): string {
-  return toLocalISODate(new Date());
-}
-
 function maxDateISO(): string {
   const d = new Date();
   d.setDate(d.getDate() + 90);
   return toLocalISODate(d);
-}
-
-function parseLocalDate(iso: string): Date | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
-  if (!match) return null;
-  const [, y, m, d] = match;
-  return new Date(Number(y), Number(m) - 1, Number(d));
 }
 
 function formatDisplayDate(iso: string): string {
@@ -244,30 +173,6 @@ function buildMessage(input: {
   return lines.join("\n") + "\n";
 }
 
-function buildWhatsappUrl(message: string): string {
-  return `https://api.whatsapp.com/send/?phone=${RESTAURANT_WHATSAPP}&text=${encodeURIComponent(message)}&type=phone_number&app_absent=0`;
-}
-
-/** Inline link that opens a WhatsApp chat with `message` already typed. */
-function WhatsappInquiryLink({
-  message,
-  children,
-}: {
-  message: string;
-  children: ReactNode;
-}) {
-  return (
-    <a
-      href={buildWhatsappUrl(message)}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="font-semibold"
-    >
-      {children}
-    </a>
-  );
-}
-
 function validateName(value: string): string | undefined {
   return value.trim() ? undefined : "Ingresá tu nombre.";
 }
@@ -291,15 +196,14 @@ function validateDate(
   return undefined;
 }
 
-function isClosedSlot(date: string, time: string): boolean {
-  return SLOT_CLOSURES.get(date)?.slots.includes(time) ?? false;
-}
-
-function validateTime(value: string, date: string): string | undefined {
+function validateTime(
+  value: string,
+  closure: BookingClosure | undefined,
+): string | undefined {
   if (!value) return "Elegí un horario.";
 
-  if (isClosedSlot(date, value)) {
-    return SLOT_CLOSURES.get(date)?.slotMessage;
+  if (closure && isClosedSlot(closure, value)) {
+    return closedSlotMessage(closure);
   }
 
   return undefined;
@@ -351,14 +255,20 @@ function Reserva() {
   const isClosedDay = selectedDate
     ? CLOSED_WEEKDAYS.has(selectedDate.getDay())
     : false;
-  const slotClosure = SLOT_CLOSURES.get(values.date);
+  // Closures staff set in /admin. While they load (and if Convex can't be
+  // reached) the form books as if there were none: every booking is still
+  // confirmed by hand on WhatsApp.
+  const { data: closures } = useQuery(
+    convexQuery(api.bookingClosures.listUpcoming, { from: minDate }),
+  );
+  const slotClosure = findClosure(closures, values.date);
   const peopleNum = Number(values.people);
   const hasValidPeople =
     Number.isInteger(peopleNum) && peopleNum >= MIN_PARTY_SIZE;
   const canPreview =
     !validateName(values.name) &&
     !validateDate(values.date, minDate, maxDate) &&
-    !validateTime(values.time, values.date) &&
+    !validateTime(values.time, slotClosure) &&
     hasValidPeople;
 
   const whatsappMessage = canPreview
@@ -601,7 +511,7 @@ function Reserva() {
                           )}
                           {!error && slotClosure && (
                             <FieldDescription className="mt-1 rounded-md border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-2 text-xs leading-relaxed text-[#7c6344]">
-                              {slotClosure.message}
+                              <ClosureNotice closure={slotClosure} />
                             </FieldDescription>
                           )}
                         </Field>
@@ -621,11 +531,20 @@ function Reserva() {
                         value
                           ? validateTime(
                               value,
-                              fieldApi.form.getFieldValue("date"),
+                              findClosure(
+                                closures,
+                                fieldApi.form.getFieldValue("date"),
+                              ),
                             )
                           : undefined,
                       onSubmit: ({ value, fieldApi }) =>
-                        validateTime(value, fieldApi.form.getFieldValue("date")),
+                        validateTime(
+                          value,
+                          findClosure(
+                            closures,
+                            fieldApi.form.getFieldValue("date"),
+                          ),
+                        ),
                     }}
                   >
                     {(field) => {
@@ -671,7 +590,7 @@ function Reserva() {
                                   <SelectItem
                                     key={slot}
                                     value={slot}
-                                    disabled={isClosedSlot(values.date, slot)}
+                                    disabled={isClosedSlot(slotClosure, slot)}
                                   >
                                     {slot}
                                   </SelectItem>
@@ -683,7 +602,7 @@ function Reserva() {
                                   <SelectItem
                                     key={slot}
                                     value={slot}
-                                    disabled={isClosedSlot(values.date, slot)}
+                                    disabled={isClosedSlot(slotClosure, slot)}
                                   >
                                     {slot}
                                   </SelectItem>

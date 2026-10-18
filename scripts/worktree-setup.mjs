@@ -1,34 +1,36 @@
 #!/usr/bin/env node
 /**
- * Prepares a git worktree so `pnpm dev` + `npx convex dev` work in it side by
- * side with the main checkout (and with other worktrees), without sharing
- * ports or data:
+ * Prepares a git worktree so `pnpm dev` works in it side by side with the main
+ * checkout (and with other worktrees), without sharing ports or data:
  *
- *   1. Copies `.env.local` from the main checkout.
+ *   1. Copies `.env.local` (Convex URLs, Clerk keys, …) from the main checkout.
  *   2. Copies the local Convex deployment (SQLite database + file storage)
  *      with a consistent SQLite backup, so the data is there from the first
  *      run — then gives the copy its own deployment name, admin key and free
  *      ports so it never collides with the backend running in the main
  *      checkout.
+ *   3. Picks a free Vite port and writes it as `PORT` to `.env.local`;
+ *      `vite.config.ts` and `src/start.ts` honour it, so Clerk trusts the new
+ *      localhost origin.
+ *   4. Boots the copied deployment once to set `CLERK_FRONTEND_API_URL` on it
+ *      (derived from the publishable key), then shuts it down.
  *
- * Vite needs no port of its own: `vite dev` moves to the next free port when
- * 3000 is taken.
- *
- * Adapted from new-arca-sdk's `scripts/worktree-setup.mjs` (single app, no
- * Clerk).
+ * Adapted from new-arca-sdk's `scripts/worktree-setup.mjs` (single app).
  *
  * Usage (from anywhere inside the worktree):
  *
- *   pnpm worktree:setup [--force] [--no-install] [--from <main checkout>]
+ *   pnpm worktree:setup [--force] [--no-install] [--skip-clerk]
+ *                       [--from <main checkout>]
  *
  *   --force      Replace `.env.local` and the Convex state even if the
  *                worktree already has them.
  *   --no-install Do not run `pnpm install`; node_modules must already exist.
+ *   --skip-clerk Do not boot the deployment to set CLERK_FRONTEND_API_URL.
  *   --from <dir> Main checkout to copy from (default: the worktree's
  *                `git rev-parse --git-common-dir` parent).
  */
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
@@ -37,6 +39,7 @@ import path from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
 
 const CONVEX_STATE_DIR = path.join(".convex", "local", "default");
+const CLERK_ENV_VAR = "CLERK_FRONTEND_API_URL";
 /** Where `convex dev` caches the backend binaries it downloads. */
 const CONVEX_BINARIES_DIR = path.join(os.homedir(), ".cache", "convex", "binaries");
 const MAX_SLOTS = 60;
@@ -82,6 +85,7 @@ async function main() {
 
   const targetEnvPath = path.join(worktreeRoot, ".env.local");
   const sourceEnvText = fs.readFileSync(sourceEnvPath, "utf8");
+  const sourceEnv = parseEnv(sourceEnvText);
 
   // 1. Convex state ------------------------------------------------------------
   const sourceState = path.join(mainRoot, CONVEX_STATE_DIR);
@@ -89,19 +93,20 @@ async function main() {
   const sourceConfig = readJson(path.join(sourceState, "config.json"));
 
   // config.json (backend ports, deployment name) and .env.local (the URLs the
-  // app dials) describe one setup. Whatever survives a re-run dictates the
+  // app dials, PORT) describe one setup. Whatever survives a re-run dictates the
   // values for whatever gets (re)generated, so they can never point at
   // different backends.
   const keptConfig = options.force ? null : readJson(path.join(targetState, "config.json"));
   const keptEnv = options.force || !fs.existsSync(targetEnvPath) ? null : parseEnv(fs.readFileSync(targetEnvPath, "utf8"));
   const kept = keptConfig
-    ? { deploymentName: keptConfig.deploymentName, cloud: keptConfig.ports?.cloud, site: keptConfig.ports?.site }
+    ? { deploymentName: keptConfig.deploymentName, cloud: keptConfig.ports?.cloud, site: keptConfig.ports?.site, app: Number(keptEnv?.PORT) }
     : keptEnv
-      ? { deploymentName: keptEnv.CONVEX_DEPLOYMENT?.replace(/^anonymous:/, ""), cloud: urlPort(keptEnv.VITE_CONVEX_URL), site: urlPort(keptEnv.VITE_CONVEX_SITE_URL) }
+      ? { deploymentName: keptEnv.CONVEX_DEPLOYMENT?.replace(/^anonymous:/, ""), cloud: urlPort(keptEnv.VITE_CONVEX_URL), site: urlPort(keptEnv.VITE_CONVEX_SITE_URL), app: Number(keptEnv.PORT) }
       : {};
   const fresh = portsFor(await pickSlot(slug, worktreeRoot));
-  const ports = { cloud: kept.cloud || fresh.cloud, site: kept.site || fresh.site };
+  const ports = { app: kept.app || fresh.app, cloud: kept.cloud || fresh.cloud, site: kept.site || fresh.site };
   let deploymentName = kept.deploymentName || sourceConfig?.deploymentName || "anonymous-lossabios";
+  let wroteState = false;
 
   if (keptConfig) {
     console.log(`▸ Convex state already present (${deploymentName}); keeping it. Use --force to replace.`);
@@ -131,23 +136,61 @@ async function main() {
       deploymentName,
     };
     fs.writeFileSync(path.join(targetState, "config.json"), JSON.stringify(config));
+    wroteState = true;
     console.log(`▸ Convex data copied as deployment ${deploymentName} on ports ${ports.cloud}/${ports.site}`);
   }
 
   // 2. .env.local (after the deployment name is final) -------------------------
+  const portComment = "# Dev server port for this worktree (see scripts/worktree-setup.mjs)";
   if (keptEnv) {
-    console.log("▸ .env.local already present; keeping it. Use --force to replace.");
+    if (keptEnv.PORT) {
+      console.log("▸ .env.local already present; keeping it. Use --force to replace.");
+    } else {
+      // Set up before worktrees had their own Vite port.
+      fs.writeFileSync(targetEnvPath, setEnvVar(fs.readFileSync(targetEnvPath, "utf8"), "PORT", String(ports.app), portComment));
+      console.log(`▸ .env.local already present; added PORT=${ports.app}. Use --force to replace it.`);
+    }
   } else {
     let text = sourceEnvText;
     text = setEnvVar(text, "CONVEX_DEPLOYMENT", `anonymous:${deploymentName}`);
     text = setEnvVar(text, "VITE_CONVEX_URL", `http://127.0.0.1:${ports.cloud}`);
     text = setEnvVar(text, "VITE_CONVEX_SITE_URL", `http://127.0.0.1:${ports.site}`);
+    text = setEnvVar(text, "PORT", String(ports.app), portComment);
     fs.writeFileSync(targetEnvPath, text);
-    console.log("▸ .env.local written");
+    console.log(`▸ .env.local written (PORT=${ports.app})`);
   }
 
-  console.log(`\nReady. Convex http://127.0.0.1:${ports.cloud} (${deploymentName})\n`);
-  console.log("Start with:  npx convex dev   and   pnpm dev");
+  // 3. CLERK_FRONTEND_API_URL on the copied deployment --------------------------
+  let clerkCommand = null;
+  const frontendApiUrl = clerkFrontendApiUrl(sourceEnv.VITE_CLERK_PUBLISHABLE_KEY);
+  if (frontendApiUrl === null) {
+    console.log(`▸ No Clerk publishable key in .env.local; skipping ${CLERK_ENV_VAR}.`);
+  } else if (!wroteState) {
+    console.log(`▸ Convex state unchanged; not touching ${CLERK_ENV_VAR}.`);
+  } else if (options.skipClerk) {
+    clerkCommand = `pnpm convex env set ${CLERK_ENV_VAR} ${frontendApiUrl}`;
+    console.log(`▸ Skipping the Clerk step; run later: ${clerkCommand}`);
+  } else {
+    console.log(`▸ Booting the deployment once to set ${CLERK_ENV_VAR}=${frontendApiUrl} …`);
+    try {
+      await withConvexBackend({ appDir: worktreeRoot, cloudPort: ports.cloud, deploymentName, backendVersion: sourceConfig.backendVersion }, () => {
+        execFileSync("pnpm", ["exec", "convex", "env", "set", CLERK_ENV_VAR, frontendApiUrl], {
+          cwd: worktreeRoot,
+          stdio: ["ignore", "inherit", "inherit"],
+        });
+      });
+      console.log(`  · ${CLERK_ENV_VAR} set.`);
+    } catch (error) {
+      clerkCommand = `pnpm convex env set ${CLERK_ENV_VAR} ${frontendApiUrl}`;
+      console.log(`  ⚠ Could not set ${CLERK_ENV_VAR} automatically: ${error.message}`);
+    }
+  }
+
+  console.log(`\nReady. App http://localhost:${ports.app}   Convex http://127.0.0.1:${ports.cloud} (${deploymentName})\n`);
+  console.log("Start with:  pnpm dev");
+  if (clerkCommand) {
+    console.log(`\nStill needed once \`pnpm dev\` is running (Convex backend up):\n  ${clerkCommand}`);
+  }
 }
 
 /**
@@ -189,13 +232,85 @@ function findBackendBinary(preferredVersion) {
   return null;
 }
 
+/**
+ * Runs `convex dev` in the worktree until its first push has finished,
+ * executes `task`, then shuts the whole process group down (SIGINT is what
+ * the CLI listens to for a clean stop; it takes the backend with it).
+ *
+ * The backend version is pinned to the one the data was copied from: the CLI
+ * would otherwise upgrade the deployment (export, swap binaries, import) on
+ * this boot, and a backend answering on the port does not mean that dance is
+ * over. The user's own `pnpm dev` performs the upgrade, exactly as it would
+ * in the main checkout.
+ */
+async function withConvexBackend({ appDir, cloudPort, deploymentName, backendVersion }, task) {
+  const args = ["exec", "convex", "dev", "--typecheck", "disable", "--tail-logs", "disable"];
+  if (backendVersion) args.push("--local-backend-version", backendVersion);
+  const child = spawn("pnpm", args, {
+    cwd: appDir,
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  });
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += chunk));
+  child.stderr.on("data", (chunk) => (output += chunk));
+  const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
+  let done = false;
+  exited.then(() => (done = true));
+
+  const stop = async () => {
+    if (!done) {
+      try {
+        process.kill(-child.pid, "SIGINT");
+      } catch {
+        child.kill("SIGINT");
+      }
+      await Promise.race([exited, sleep(15_000)]);
+      if (!done) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          /* already gone */
+        }
+      }
+    }
+    await waitFor(() => isPortFree(cloudPort), 15_000);
+  };
+
+  try {
+    const up = await waitFor(async () => {
+      // A failed push leaves the CLI watching for changes forever; bail out.
+      // (The very variable this step sets is missing on a fresh copy, so a
+      // push that fails on it still means the backend is up.)
+      if (/\[ERROR\]/.test(output)) return true;
+      const pushed = /Convex functions ready/.test(output) || output.includes(CLERK_ENV_VAR);
+      if (done || !pushed) return done;
+      try {
+        const response = await fetch(`http://127.0.0.1:${cloudPort}/instance_name`, {
+          signal: AbortSignal.timeout(2_000),
+        });
+        return response.ok && (await response.text()) === deploymentName;
+      } catch {
+        return false;
+      }
+    }, 120_000);
+    if (done || !up || /\[ERROR\]/.test(output)) {
+      throw new Error(`convex dev did not bring up ${deploymentName} on port ${cloudPort}.\n${indent(output)}`);
+    }
+    await task();
+  } finally {
+    await stop();
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Ports
 
 /**
  * Every worktree gets a "slot" derived from its directory name, which maps to
- * a pair of Convex ports well away from the defaults the main checkout uses
- * (3210/3211). If either port of the slot is taken, the next slot is tried.
+ * a Vite port and a pair of Convex ports away from the defaults the main
+ * checkout uses (3000, and 3210/3211). If any port of the slot is taken, the
+ * next slot is tried.
  */
 async function pickSlot(slug, worktreeRoot) {
   const hash = createHash("sha256").update(slug).digest();
@@ -204,25 +319,25 @@ async function pickSlot(slug, worktreeRoot) {
   const ours = currentWorktreePorts(worktreeRoot);
   for (let attempt = 0; attempt < MAX_SLOTS; attempt++) {
     const slot = ((start - 1 + attempt) % MAX_SLOTS) + 1;
-    const { cloud, site } = portsFor(slot);
+    const { app, cloud, site } = portsFor(slot);
     const busy = [];
-    for (const port of [cloud, site]) {
+    for (const port of [app, cloud, site]) {
       if (!(await isPortFree(port))) busy.push(port);
     }
     if (busy.every((port) => ours.includes(port))) return slot;
   }
-  throw new Error("Could not find a free pair of ports for this worktree.");
+  throw new Error("Could not find a free set of ports for this worktree.");
 }
 
 function portsFor(slot) {
-  return { cloud: 3210 + 10 * slot, site: 3210 + 10 * slot + 1 };
+  return { app: 3000 + slot, cloud: 3210 + 10 * slot, site: 3210 + 10 * slot + 1 };
 }
 
 function currentWorktreePorts(worktreeRoot) {
   const envPath = path.join(worktreeRoot, ".env.local");
   if (!fs.existsSync(envPath)) return [];
   const env = parseEnv(fs.readFileSync(envPath, "utf8"));
-  return [urlPort(env.VITE_CONVEX_URL), urlPort(env.VITE_CONVEX_SITE_URL)].filter(Boolean);
+  return [Number(env.PORT), urlPort(env.VITE_CONVEX_URL), urlPort(env.VITE_CONVEX_SITE_URL)].filter(Boolean);
 }
 
 /** Port of a URL such as `http://127.0.0.1:3470`, or null when unusable. */
@@ -258,14 +373,15 @@ function isPortFree(port) {
 // Helpers
 
 function parseArgs(argv) {
-  const options = { force: false, install: true, from: null };
+  const options = { force: false, install: true, skipClerk: false, from: null };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--force") options.force = true;
     else if (arg === "--no-install") options.install = false;
+    else if (arg === "--skip-clerk") options.skipClerk = true;
     else if (arg === "--from") options.from = path.resolve(argv[++i] ?? "");
     else if (arg === "--help" || arg === "-h") {
-      console.log("Usage: pnpm worktree:setup [--force] [--no-install] [--from <main checkout>]");
+      console.log("Usage: pnpm worktree:setup [--force] [--no-install] [--skip-clerk] [--from <main checkout>]");
       process.exit(0);
     } else throw new Error(`Unknown argument ${arg}`);
   }
@@ -279,6 +395,17 @@ function worktreeSlug(worktreeRoot) {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(-20);
+}
+
+/**
+ * Clerk publishable keys are `pk_<env>_<base64(frontend-api-host + "$")>`,
+ * which is exactly the domain Convex's auth.config.ts needs.
+ */
+function clerkFrontendApiUrl(publishableKey) {
+  const match = publishableKey?.match(/^pk_(?:test|live)_(.+)$/);
+  if (!match) return null;
+  const host = Buffer.from(match[1], "base64").toString("utf8").replace(/\$$/, "");
+  return /^[a-z0-9.-]+$/i.test(host) ? `https://${host}` : null;
 }
 
 /** Consistent copy of a SQLite database that another process may be writing. */
@@ -305,12 +432,12 @@ function parseEnv(text) {
 }
 
 /** Replaces `NAME=…` in place, or appends it, keeping everything else intact. */
-function setEnvVar(text, name, value) {
+function setEnvVar(text, name, value, comment = null) {
   const line = `${name}=${value}`;
   const pattern = new RegExp(`^${name}\\s*=.*$`, "m");
   if (pattern.test(text)) return text.replace(pattern, line);
-  const separator = text.length === 0 || text.endsWith("\n") ? "" : "\n";
-  return `${text}${separator}${line}\n`;
+  const separator = text.length === 0 || text.endsWith("\n") ? "\n" : "\n\n";
+  return `${text}${separator}${comment ? `${comment}\n` : ""}${line}\n`;
 }
 
 function readJson(file) {
@@ -341,4 +468,25 @@ function git(args) {
     delete env[key];
   }
   return execFileSync("git", args, { encoding: "utf8", env }).trim();
+}
+
+async function waitFor(predicate, timeoutMs, intervalMs = 500) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return true;
+    await sleep(intervalMs);
+  }
+  return false;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function indent(text) {
+  return text
+    .trim()
+    .split("\n")
+    .map((line) => `    ${line}`)
+    .join("\n");
 }

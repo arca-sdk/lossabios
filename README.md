@@ -39,10 +39,61 @@ If you prefer not to use Tailwind CSS:
 4. Uninstall the packages: `pnpm add @tailwindcss/vite tailwindcss --dev`
 
 
-## Setting up Convex
+## Setting up Convex and Clerk
 
-- Set the `VITE_CONVEX_URL` and `CONVEX_DEPLOYMENT` environment variables in your `.env.local`. (Or run `pnpm dlx convex init` to set them automatically.)
-- Run `pnpm dlx convex dev` to start the Convex server.
+Data lives in Convex; the staff sign in to `/admin` with Clerk. The pattern
+(organization = owner of every row, roles, route guards) follows
+new-arca-sdk's `apps/pos`.
+
+1. `pnpm dev` runs `convex dev` and `vite dev` together. The first run creates
+   the local Convex deployment and writes `VITE_CONVEX_URL` to `.env.local`.
+2. Fill the rest of `.env.local` from `.env.example`: the Clerk keys of the
+   development instance (Clerk dashboard → API keys).
+3. On the Convex deployment, set:
+   - `npx convex env set CLERK_FRONTEND_API_URL https://<your-app>.clerk.accounts.dev`
+   - `npx convex env set RESTAURANT_ORG_ID org_...` — the Los Sabios
+     organization, whose closures the public booking page shows. Visitors
+     aren't signed in, so it can't come from a token.
+4. In the Clerk dashboard:
+   - Enable the **Convex** integration (no JWT template needed: the session
+     token carries the active organization as `o.id` / `o.rol`).
+   - Enable **Organizations** (membership optional: the app sends a session
+     without an active organization to `/admin/business`) and turn off
+     organization creation by users.
+   - Set sign-up to **Restricted** (invite-only).
+   - Set the paths: sign-in `/admin/sign-in`, sign-up `/admin/sign-up`.
+   - Create the "Los Sabios" organization and invite the owner as `admin`.
+
+### Who can do what
+
+- The organization's `admin` (owner) invites and removes staff in **Equipo**
+  (`/admin/members`, Clerk's `<OrganizationProfile>`); they join as `member`.
+- Every member manages **Cierres** (`/admin`): closing online booking for a
+  lunch, a dinner or a whole day. The booking page derives the customer-facing
+  text from the date, service and reason (`src/lib/booking-closures.ts`).
+- Permissions are enforced in the Convex functions (`requireOrgId` /
+  `requireAdminOrgId` in `convex/auth.ts`); what the UI hides is only UX.
+
+### Worktrees
+
+`pnpm worktree:setup` (run inside a git worktree) copies `.env.local` and the
+local Convex deployment from the main checkout, and gives the worktree its own
+Vite `PORT` and Convex ports, so several worktrees can run `pnpm dev` at once.
+Clerk only trusts the exact localhost origin, which is why the port is fixed
+per worktree (`strictPort`) instead of drifting to a free one.
+
+### Deploy (Vercel)
+
+- Build command:
+  `npx convex deploy --cmd 'pnpm build' --cmd-url-env-var-name VITE_CONVEX_URL`,
+  with the production `CONVEX_DEPLOY_KEY` in the Vercel project. It deploys
+  the Convex functions and hands the deployment's URL to the build.
+- Vercel env vars: `VITE_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` of the
+  Clerk production instance. `vite build` refuses to run without them.
+- On the production Convex deployment: `CLERK_FRONTEND_API_URL` and
+  `RESTAURANT_ORG_ID` (the production instance's organization id).
+- `/menu` and `/reserva` are prerendered to static HTML; `/admin` is rendered
+  per request.
 
 
 ## T3Env
