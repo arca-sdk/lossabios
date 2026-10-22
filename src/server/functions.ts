@@ -32,5 +32,13 @@ async function canUseAdmin(token: string | null): Promise<boolean> {
   // One client per request: `setAuth` binds it to this caller.
   const convex = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
   convex.setAuth(token);
-  return await convex.query(api.access.canUseAdmin, {});
+  try {
+    return await convex.query(api.access.canUseAdmin, {});
+  } catch (error) {
+    // Convex unreachable, or rejecting the token (a wrong
+    // CLERK_FRONTEND_API_URL): deny, but keep the "no access" page and its
+    // sign-out reachable instead of failing every admin route.
+    console.error("Could not ask Convex for admin access:", error);
+    return false;
+  }
 }
