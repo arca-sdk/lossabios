@@ -162,7 +162,9 @@ async function main() {
 
   // 3. CLERK_FRONTEND_API_URL on the copied deployment --------------------------
   let clerkCommand = null;
-  const frontendApiUrl = clerkFrontendApiUrl(sourceEnv.VITE_CLERK_PUBLISHABLE_KEY);
+  // The keys the app will actually run with: a kept .env.local may use
+  // another Clerk instance than the source checkout.
+  const frontendApiUrl = clerkFrontendApiUrl((keptEnv ?? sourceEnv).VITE_CLERK_PUBLISHABLE_KEY);
   if (frontendApiUrl === null) {
     console.log(`▸ No Clerk publishable key in .env.local; skipping ${CLERK_ENV_VAR}.`);
   } else if (!wroteState) {

@@ -11,6 +11,14 @@ const MAX_UPCOMING = 200;
 const MAX_NOTE_LENGTH = 200;
 const ISO_DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
+/** `YYYY-MM-DD` naming a day that exists (no 2026-02-30). */
+function isCalendarDate(date: string) {
+  if (!ISO_DATE.test(date)) return false;
+  const [year, month, day] = date.split("-").map(Number);
+  const utc = new Date(Date.UTC(year, month - 1, day));
+  return utc.getUTCMonth() === month - 1 && utc.getUTCDate() === day;
+}
+
 /**
  * The organization whose closures the public booking page shows. Visitors
  * aren't signed in, so there is no token to take it from; it is set on each
@@ -72,7 +80,7 @@ export const save = mutation({
   handler: async (ctx, args) => {
     const { orgId, userId } = await requireOrg(ctx);
 
-    if (!ISO_DATE.test(args.date)) {
+    if (!isCalendarDate(args.date)) {
       throw new Error("Fecha inválida.");
     }
     const services = [...new Set(args.services)];

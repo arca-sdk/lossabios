@@ -190,7 +190,10 @@ function ClosuresPage() {
               onSelect={(next) => {
                 if (next) selectDate(toLocalISODate(next));
               }}
+              // Picked before the closures load, a date would open with the
+              // defaults and saving would overwrite its closure.
               disabled={(day) =>
+                closures === undefined ||
                 (firstBookableDay !== null && day < firstBookableDay) ||
                 CLOSED_WEEKDAYS.has(day.getDay())
               }
