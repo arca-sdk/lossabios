@@ -87,7 +87,9 @@ per worktree (`strictPort`) instead of drifting to a free one.
 - Build command:
   `npx convex deploy --cmd 'pnpm build' --cmd-url-env-var-name VITE_CONVEX_URL`,
   with the production `CONVEX_DEPLOY_KEY` in the Vercel project. It deploys
-  the Convex functions and hands the deployment's URL to the build.
+  the Convex functions and hands the deployment's URL to the build. A
+  `VITE_CONVEX_URL` left on `127.0.0.1` (the local dev backend) fails the
+  build: visitors' browsers would ask permission to reach their own machine.
 - Vercel env vars: `VITE_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` of the
   Clerk production instance. `vite build` refuses to run without them.
 - On the production Convex deployment: `CLERK_FRONTEND_API_URL` and

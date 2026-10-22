@@ -72,6 +72,14 @@ function assertBuildEnv(mode: string) {
       `Missing ${missing.join(", ")}: set ${missing.length > 1 ? "them" : "it"} in .env.local or in the Vercel project (see README.md).`,
     );
   }
+  // A deployed site pointed at a local backend never loads its data, and
+  // Chrome asks every visitor for permission to reach their own machine.
+  const convexUrl = process.env.VITE_CONVEX_URL || fileEnv.VITE_CONVEX_URL;
+  if (process.env.VERCEL && /^\w+:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(convexUrl)) {
+    throw new Error(
+      `VITE_CONVEX_URL is ${convexUrl}, a local Convex backend. Build with \`npx convex deploy --cmd 'pnpm build' --cmd-url-env-var-name VITE_CONVEX_URL\` so it gets the cloud deployment's URL (see README.md).`,
+    );
+  }
 }
 
 /**
