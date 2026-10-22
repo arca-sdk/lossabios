@@ -15,6 +15,7 @@ import { Route as MenuRouteImport } from './routes/menu'
 import { Route as ReservaRouteImport } from './routes/reserva'
 import { Route as AdminAuthedRouteImport } from './routes/admin._authed'
 import { Route as AdminBusinessRouteImport } from './routes/admin.business'
+import { Route as AdminNoAccessRouteImport } from './routes/admin.no-access'
 import { Route as AdminAuthedAdminRouteImport } from './routes/admin._authed._admin'
 import { Route as AdminSignInSplatRouteImport } from './routes/admin.sign-in.$'
 import { Route as AdminSignUpSplatRouteImport } from './routes/admin.sign-up.$'
@@ -50,6 +51,11 @@ const AdminBusinessRoute = AdminBusinessRouteImport.update({
   path: '/business',
   getParentRoute: () => AdminRoute,
 } as any)
+const AdminNoAccessRoute = AdminNoAccessRouteImport.update({
+  id: '/no-access',
+  path: '/no-access',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AdminAuthedAdminRoute = AdminAuthedAdminRouteImport.update({
   id: '/_admin',
   getParentRoute: () => AdminAuthedRoute,
@@ -82,6 +88,7 @@ export interface FileRoutesByFullPath {
   '/menu': typeof MenuRoute
   '/reserva': typeof ReservaRoute
   '/admin/business': typeof AdminBusinessRoute
+  '/admin/no-access': typeof AdminNoAccessRoute
   '/admin/sign-in/$': typeof AdminSignInSplatRoute
   '/admin/sign-up/$': typeof AdminSignUpSplatRoute
   '/admin/': typeof AdminAuthedAdminIndexRoute
@@ -93,6 +100,7 @@ export interface FileRoutesByTo {
   '/menu': typeof MenuRoute
   '/reserva': typeof ReservaRoute
   '/admin/business': typeof AdminBusinessRoute
+  '/admin/no-access': typeof AdminNoAccessRoute
   '/admin/sign-in/$': typeof AdminSignInSplatRoute
   '/admin/sign-up/$': typeof AdminSignUpSplatRoute
   '/admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
@@ -105,6 +113,7 @@ export interface FileRoutesById {
   '/reserva': typeof ReservaRoute
   '/admin/_authed': typeof AdminAuthedRouteWithChildren
   '/admin/business': typeof AdminBusinessRoute
+  '/admin/no-access': typeof AdminNoAccessRoute
   '/admin/_authed/_admin': typeof AdminAuthedAdminRouteWithChildren
   '/admin/sign-in/$': typeof AdminSignInSplatRoute
   '/admin/sign-up/$': typeof AdminSignUpSplatRoute
@@ -119,6 +128,7 @@ export interface FileRouteTypes {
     | '/menu'
     | '/reserva'
     | '/admin/business'
+    | '/admin/no-access'
     | '/admin/sign-in/$'
     | '/admin/sign-up/$'
     | '/admin/'
@@ -130,6 +140,7 @@ export interface FileRouteTypes {
     | '/menu'
     | '/reserva'
     | '/admin/business'
+    | '/admin/no-access'
     | '/admin/sign-in/$'
     | '/admin/sign-up/$'
     | '/admin/members/$'
@@ -141,6 +152,7 @@ export interface FileRouteTypes {
     | '/reserva'
     | '/admin/_authed'
     | '/admin/business'
+    | '/admin/no-access'
     | '/admin/_authed/_admin'
     | '/admin/sign-in/$'
     | '/admin/sign-up/$'
@@ -197,6 +209,13 @@ declare module '@tanstack/react-router' {
       path: '/business'
       fullPath: '/admin/business'
       preLoaderRoute: typeof AdminBusinessRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/no-access': {
+      id: '/admin/no-access'
+      path: '/no-access'
+      fullPath: '/admin/no-access'
+      preLoaderRoute: typeof AdminNoAccessRouteImport
       parentRoute: typeof AdminRoute
     }
     '/admin/_authed/_admin': {
@@ -265,6 +284,7 @@ const AdminAuthedRouteWithChildren = AdminAuthedRoute._addFileChildren(
 interface AdminRouteChildren {
   AdminAuthedRoute: typeof AdminAuthedRouteWithChildren
   AdminBusinessRoute: typeof AdminBusinessRoute
+  AdminNoAccessRoute: typeof AdminNoAccessRoute
   AdminSignInSplatRoute: typeof AdminSignInSplatRoute
   AdminSignUpSplatRoute: typeof AdminSignUpSplatRoute
 }
@@ -272,6 +292,7 @@ interface AdminRouteChildren {
 const AdminRouteChildren: AdminRouteChildren = {
   AdminAuthedRoute: AdminAuthedRouteWithChildren,
   AdminBusinessRoute: AdminBusinessRoute,
+  AdminNoAccessRoute: AdminNoAccessRoute,
   AdminSignInSplatRoute: AdminSignInSplatRoute,
   AdminSignUpSplatRoute: AdminSignUpSplatRoute,
 }

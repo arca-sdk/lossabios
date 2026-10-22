@@ -75,7 +75,9 @@ new-arca-sdk's `apps/pos`.
 - Permissions are enforced in the Convex functions (`requireOrgId` /
   `requireAdminOrgId` in `convex/auth.ts`); what the UI hides is only UX.
   They refuse any organization other than `RESTAURANT_ORG_ID`, so an
-  account outside Los Sabios gets no data even if Clerk lets it sign in.
+  account outside Los Sabios gets no data even if Clerk lets it sign in. The
+  admin's route guard asks Convex the same (`convex/access.ts`) before
+  rendering, so that account only ever sees a "Sin acceso" page.
 
 ### Worktrees
 
