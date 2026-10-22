@@ -53,7 +53,8 @@ new-arca-sdk's `apps/pos`.
    - `npx convex env set CLERK_FRONTEND_API_URL https://<your-app>.clerk.accounts.dev`
    - `npx convex env set RESTAURANT_ORG_ID org_...` — the Los Sabios
      organization, whose closures the public booking page shows. Visitors
-     aren't signed in, so it can't come from a token.
+     aren't signed in, so it can't come from a token. It is also the only
+     organization the Convex functions accept from staff.
 4. In the Clerk dashboard:
    - Enable the **Convex** integration (no JWT template needed: the session
      token carries the active organization as `o.id` / `o.rol`).
@@ -73,6 +74,8 @@ new-arca-sdk's `apps/pos`.
   text from the date, service and reason (`src/lib/booking-closures.ts`).
 - Permissions are enforced in the Convex functions (`requireOrgId` /
   `requireAdminOrgId` in `convex/auth.ts`); what the UI hides is only UX.
+  They refuse any organization other than `RESTAURANT_ORG_ID`, so an
+  account outside Los Sabios gets no data even if Clerk lets it sign in.
 
 ### Worktrees
 

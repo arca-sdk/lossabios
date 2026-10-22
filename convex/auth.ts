@@ -1,5 +1,21 @@
 import type { QueryCtx } from "./_generated/server";
 
+/** Convex exposes deployment env vars on `process.env`, without Node's types. */
+declare const process: { env: Record<string, string | undefined> };
+
+/**
+ * The restaurant's Clerk organization: whose closures the public booking page
+ * shows, and the only organization the admin accepts. Visitors aren't signed
+ * in, so there is no token to take it from; it is set on each deployment
+ * instead (the Clerk development and production instances give the
+ * restaurant different ids):
+ *
+ *   npx convex env set RESTAURANT_ORG_ID org_...
+ */
+export function restaurantOrgId(): string | undefined {
+  return process.env.RESTAURANT_ORG_ID || undefined;
+}
+
 /** The caller, as the verified JWT describes them. */
 export interface OrgSession {
   /** Clerk organization id of the restaurant; the ownership key of every row. */
@@ -32,7 +48,9 @@ function activeOrg(
 }
 
 /**
- * The caller's restaurant, taken from the verified JWT.
+ * The caller's restaurant, taken from the verified JWT. The site serves a
+ * single restaurant, so a session in any other organization is refused (as
+ * is every session on a deployment without `RESTAURANT_ORG_ID`).
  *
  * Ownership is always derived here and never accepted as a function argument:
  * an `orgId` parameter would let any authenticated client read or overwrite
@@ -46,6 +64,9 @@ export async function requireOrg(ctx: QueryCtx): Promise<OrgSession> {
   const org = activeOrg(identity);
   if (!org) {
     throw new Error("Sin restaurante activo. Elegí tu restaurante para continuar.");
+  }
+  if (org.orgId !== restaurantOrgId()) {
+    throw new Error("Esta cuenta no tiene acceso al restaurante.");
   }
   return { ...org, userId: identity.subject };
 }

@@ -77,11 +77,10 @@ function ClosuresPage() {
   // Wait for Convex to have the Clerk token: asked before, `list` would
   // fail as signed out.
   const { isAuthenticated } = useConvexAuth();
-  const { data, isError } = useQuery({
+  const { data: closures, isError } = useQuery({
     ...convexQuery(api.bookingClosures.list, { from: today }),
     enabled: isAuthenticated,
   });
-  const closures = data?.closures;
 
   const [date, setDate] = useState<string>();
   const [serviceChoice, setServiceChoice] = useState<ServiceChoice>("lunch");
@@ -148,17 +147,6 @@ function ClosuresPage() {
         </p>
       </div>
 
-      {data && !data.shownOnSite ? (
-        <Alert variant="destructive">
-          <AlertTitle>
-            Estos cierres no se ven en la página de reservas
-          </AlertTitle>
-          <AlertDescription>
-            Estás en una organización distinta de la que usa la página
-            (RESTAURANT_ORG_ID en Convex).
-          </AlertDescription>
-        </Alert>
-      ) : null}
       {isError ? (
         <Alert variant="destructive">
           <AlertTitle>No se pudieron cargar los cierres</AlertTitle>

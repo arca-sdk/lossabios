@@ -1,10 +1,7 @@
 import { v } from "convex/values";
-import { requireOrg, requireOrgId } from "./auth";
+import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
 import { mutation, query } from "./_generated/server";
 import { closureReasonValidator, serviceValidator } from "./schema";
-
-/** Convex exposes deployment env vars on `process.env`, without Node's types. */
-declare const process: { env: Record<string, string | undefined> };
 
 /** More rows than the booking window (90 days) can ever hold. */
 const MAX_UPCOMING = 200;
@@ -17,18 +14,6 @@ function isCalendarDate(date: string) {
   const [year, month, day] = date.split("-").map(Number);
   const utc = new Date(Date.UTC(year, month - 1, day));
   return utc.getUTCMonth() === month - 1 && utc.getUTCDate() === day;
-}
-
-/**
- * The organization whose closures the public booking page shows. Visitors
- * aren't signed in, so there is no token to take it from; it is set on each
- * deployment instead (the Clerk development and production instances give
- * the restaurant different ids):
- *
- *   npx convex env set RESTAURANT_ORG_ID org_...
- */
-function restaurantOrgId(): string | undefined {
-  return process.env.RESTAURANT_ORG_ID || undefined;
 }
 
 /**
@@ -49,20 +34,15 @@ export const listUpcoming = query({
   },
 });
 
-/**
- * The staff's view of the same closures, note included, plus whether they
- * are the ones the booking page shows: a session in an organization other
- * than `RESTAURANT_ORG_ID` edits closures nobody sees.
- */
+/** The staff's view of the same closures, note included. */
 export const list = query({
   args: { from: v.string() },
   handler: async (ctx, { from }) => {
     const orgId = await requireOrgId(ctx);
-    const closures = await ctx.db
+    return await ctx.db
       .query("bookingClosures")
       .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", from))
       .take(MAX_UPCOMING);
-    return { closures, shownOnSite: orgId === restaurantOrgId() };
   },
 });
 
