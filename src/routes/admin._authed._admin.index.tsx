@@ -75,12 +75,15 @@ function ClosuresPage() {
   const firstBookableDay = useMemo(() => parseLocalDate(today), [today]);
 
   // Wait for Convex to have the Clerk token: asked before, `list` would
-  // fail as signed out.
+  // fail as signed out. "skip", not React Query's `enabled`: the Convex
+  // adapter subscribes to every query it sees, enabled or not.
   const { isAuthenticated } = useConvexAuth();
-  const { data: closures, isError } = useQuery({
-    ...convexQuery(api.bookingClosures.list, { from: today }),
-    enabled: isAuthenticated,
-  });
+  const { data: closures, isError } = useQuery(
+    convexQuery(
+      api.bookingClosures.list,
+      isAuthenticated ? { from: today } : "skip",
+    ),
+  );
 
   const [date, setDate] = useState<string>();
   const [serviceChoice, setServiceChoice] = useState<ServiceChoice>("lunch");
