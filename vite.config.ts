@@ -12,9 +12,8 @@ import { nitro } from "nitro/vite";
 const DEFAULT_PORT = 3000;
 
 /**
- * Variables the deployed site can't run without. A build missing one still
- * "succeeds" (TanStack Start logs a failed prerender without failing the
- * build) and ships pages that error on every request, so it stops here.
+ * Variables the deployed site can't run without. Checked up front, so a build
+ * missing one fails naming it rather than halfway through the prerender.
  */
 const REQUIRED_BUILD_ENV = [
   "VITE_CONVEX_URL",
@@ -40,6 +39,10 @@ const config = defineConfig(({ command, mode, isPreview }) => {
         prerender: {
           enabled: true,
           filter: ({ path }) => !path.startsWith("/admin"),
+          // Prerender the routes themselves, not every link found in them: a
+          // link to a page that doesn't exist (the template's /pricing) fails
+          // the build.
+          crawlLinks: false,
         },
       }),
       nitro(),
