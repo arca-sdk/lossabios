@@ -20,6 +20,7 @@ import { Route as AdminAuthedAdminRouteImport } from './routes/admin._authed._ad
 import { Route as AdminSignInSplatRouteImport } from './routes/admin.sign-in.$'
 import { Route as AdminSignUpSplatRouteImport } from './routes/admin.sign-up.$'
 import { Route as AdminAuthedAdminIndexRouteImport } from './routes/admin._authed._admin.index'
+import { Route as AdminAuthedAdminReservasRouteImport } from './routes/admin._authed._admin.reservas'
 import { Route as AdminAuthedAdminMembersSplatRouteImport } from './routes/admin._authed._admin.members.$'
 
 const IndexRoute = IndexRouteImport.update({
@@ -75,6 +76,12 @@ const AdminAuthedAdminIndexRoute = AdminAuthedAdminIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AdminAuthedAdminRoute,
 } as any)
+const AdminAuthedAdminReservasRoute =
+  AdminAuthedAdminReservasRouteImport.update({
+    id: '/reservas',
+    path: '/reservas',
+    getParentRoute: () => AdminAuthedAdminRoute,
+  } as any)
 const AdminAuthedAdminMembersSplatRoute =
   AdminAuthedAdminMembersSplatRouteImport.update({
     id: '/members/$',
@@ -91,6 +98,7 @@ export interface FileRoutesByFullPath {
   '/admin/no-access': typeof AdminNoAccessRoute
   '/admin/sign-in/$': typeof AdminSignInSplatRoute
   '/admin/sign-up/$': typeof AdminSignUpSplatRoute
+  '/admin/reservas': typeof AdminAuthedAdminReservasRoute
   '/admin/': typeof AdminAuthedAdminIndexRoute
   '/admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
 }
@@ -103,6 +111,7 @@ export interface FileRoutesByTo {
   '/admin/no-access': typeof AdminNoAccessRoute
   '/admin/sign-in/$': typeof AdminSignInSplatRoute
   '/admin/sign-up/$': typeof AdminSignUpSplatRoute
+  '/admin/reservas': typeof AdminAuthedAdminReservasRoute
   '/admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
 }
 export interface FileRoutesById {
@@ -117,6 +126,7 @@ export interface FileRoutesById {
   '/admin/_authed/_admin': typeof AdminAuthedAdminRouteWithChildren
   '/admin/sign-in/$': typeof AdminSignInSplatRoute
   '/admin/sign-up/$': typeof AdminSignUpSplatRoute
+  '/admin/_authed/_admin/reservas': typeof AdminAuthedAdminReservasRoute
   '/admin/_authed/_admin/': typeof AdminAuthedAdminIndexRoute
   '/admin/_authed/_admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
 }
@@ -131,6 +141,7 @@ export interface FileRouteTypes {
     | '/admin/no-access'
     | '/admin/sign-in/$'
     | '/admin/sign-up/$'
+    | '/admin/reservas'
     | '/admin/'
     | '/admin/members/$'
   fileRoutesByTo: FileRoutesByTo
@@ -143,6 +154,7 @@ export interface FileRouteTypes {
     | '/admin/no-access'
     | '/admin/sign-in/$'
     | '/admin/sign-up/$'
+    | '/admin/reservas'
     | '/admin/members/$'
   id:
     | '__root__'
@@ -156,6 +168,7 @@ export interface FileRouteTypes {
     | '/admin/_authed/_admin'
     | '/admin/sign-in/$'
     | '/admin/sign-up/$'
+    | '/admin/_authed/_admin/reservas'
     | '/admin/_authed/_admin/'
     | '/admin/_authed/_admin/members/$'
   fileRoutesById: FileRoutesById
@@ -246,6 +259,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminAuthedAdminIndexRouteImport
       parentRoute: typeof AdminAuthedAdminRoute
     }
+    '/admin/_authed/_admin/reservas': {
+      id: '/admin/_authed/_admin/reservas'
+      path: '/reservas'
+      fullPath: '/admin/reservas'
+      preLoaderRoute: typeof AdminAuthedAdminReservasRouteImport
+      parentRoute: typeof AdminAuthedAdminRoute
+    }
     '/admin/_authed/_admin/members/$': {
       id: '/admin/_authed/_admin/members/$'
       path: '/members/$'
@@ -257,11 +277,13 @@ declare module '@tanstack/react-router' {
 }
 
 interface AdminAuthedAdminRouteChildren {
+  AdminAuthedAdminReservasRoute: typeof AdminAuthedAdminReservasRoute
   AdminAuthedAdminIndexRoute: typeof AdminAuthedAdminIndexRoute
   AdminAuthedAdminMembersSplatRoute: typeof AdminAuthedAdminMembersSplatRoute
 }
 
 const AdminAuthedAdminRouteChildren: AdminAuthedAdminRouteChildren = {
+  AdminAuthedAdminReservasRoute: AdminAuthedAdminReservasRoute,
   AdminAuthedAdminIndexRoute: AdminAuthedAdminIndexRoute,
   AdminAuthedAdminMembersSplatRoute: AdminAuthedAdminMembersSplatRoute,
 }

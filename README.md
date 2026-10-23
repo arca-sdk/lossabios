@@ -20,16 +20,20 @@ YCloud ──► POST <CONVEX_SITE_URL>/webhooks/ycloud (http.ts: verify signatu
 | `convex/lib/reservationRules.ts` | Dates, party size and validation, shared by the form and the backend. The schedule comes from `src/lib/booking.ts` and closures from /admin (`bookingClosures`). |
 | `convex/lib/phone.ts` | Turns "011 15 2884-5383" and friends into `+5491128845383`. |
 | `convex/lib/confirmationTemplate.ts` | Text of the `confirmacion_reserva` WhatsApp template. |
-| `convex/reservations.ts` | `create` mutation and live `confirmation` query. |
+| `convex/reservations.ts` | `create` mutation, live `confirmation` query, and the admin's `listForDay` / `setStatus`. |
+| `src/routes/admin._authed._admin.reservas.tsx` | /admin/reservas: the day's bookings, failed confirmations, cancel. |
 | `convex/whatsapp.ts` | Sends the template, retries, applies status updates. |
 | `convex/http.ts` | YCloud webhook endpoint. |
 | `convex/ycloudSetup.ts` | One-shot setup: checks the number, submits the template, registers the webhook. |
 
-Bookings show up in the Convex dashboard (Data → `reservations`). Every
-confirmation also appears in the WhatsApp Business app, in the chat with the
-customer, and their replies arrive there as usual. There is no reservation
-code: to change or cancel, customers reply in that chat, and their number
-identifies the booking. (Meta's template review rejected a version with a
+Staff see each day's bookings in **/admin/reservas**, with the WhatsApp status
+of each confirmation. Every confirmation also appears in the WhatsApp Business
+app, in the chat with the customer, and their replies arrive there as usual.
+There is no reservation code: to change or cancel, customers reply in that
+chat, their number identifies the booking, and staff cancel it in the admin.
+Submitting the same phone, date and time again is saved as a repeat of the
+first booking (and re-sends the confirmation); the admin shows it under the
+original. (Meta's template review rejected a version with a
 code, most likely because it looked like a one-time password.)
 
 ## Local development
@@ -144,7 +148,9 @@ new-arca-sdk's `apps/pos`.
   (`/admin/members`, Clerk's `<OrganizationProfile>`); they join as `member`.
 - Every member manages **Cierres** (`/admin`): closing online booking for a
   lunch, a dinner or a whole day. The booking page derives the customer-facing
-  text from the date, service and reason (`src/lib/booking-closures.ts`).
+  text from the date, service and reason (`src/lib/booking-closures.ts`), and
+  `reservations.create` refuses closed slots.
+- Every member sees and cancels bookings in **Reservas** (`/admin/reservas`).
 - Permissions are enforced in the Convex functions (`requireOrgId` /
   `requireAdminOrgId` in `convex/auth.ts`); what the UI hides is only UX.
   They refuse any organization other than `RESTAURANT_ORG_ID`, so an

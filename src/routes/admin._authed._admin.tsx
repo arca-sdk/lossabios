@@ -9,7 +9,10 @@ export const Route = createFileRoute("/admin/_authed/_admin")({
   component: AdminShell,
 });
 
-const navLinks = [{ to: "/admin", label: "Cierres" }] as const;
+const navLinks = [
+  { to: "/admin", label: "Cierres" },
+  { to: "/admin/reservas", label: "Reservas" },
+] as const;
 
 /** Where the owner invites the staff; only admins see it. */
 const teamLink = { to: "/admin/members/$", label: "Equipo" } as const;

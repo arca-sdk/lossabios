@@ -35,6 +35,9 @@ export const whatsappStatus = v.union(
   v.literal("not_configured"),
 );
 
+/** Staff cancel a booking in /admin when the customer asks on WhatsApp. */
+export const reservationStatusValidator = v.union(v.literal("confirmed"), v.literal("cancelled"));
+
 export default defineSchema({
   /**
    * Services of a specific day that can't be booked online. One row per
@@ -54,6 +57,8 @@ export default defineSchema({
 
   /** Bookings made on /reserva, confirmed on the spot (`reservations.ts`). */
   reservations: defineTable({
+    /** The restaurant's Clerk organization (`RESTAURANT_ORG_ID`). */
+    orgId: v.string(),
     name: v.string(),
     /** WhatsApp number in E.164, e.g. "+5491128845383". */
     phone: v.string(),
@@ -63,7 +68,10 @@ export default defineSchema({
     time: v.string(),
     people: v.number(),
     notes: v.optional(v.string()),
-    status: v.union(v.literal("confirmed"), v.literal("cancelled")),
+    status: reservationStatusValidator,
+    /** Clerk user id of the staff member who cancelled it, from /admin. */
+    cancelledBy: v.optional(v.string()),
+    cancelledAt: v.optional(v.number()),
     /**
      * Set when the same phone, date and time was already booked: the same
      * table submitted again, not a second one. Never exposed to the browser.
@@ -81,6 +89,6 @@ export default defineSchema({
   })
     .index("by_phone", ["phone"])
     .index("by_phone_and_slot", ["phone", "date", "time"])
-    .index("by_date_and_time", ["date", "time"])
+    .index("by_org_and_date_and_time", ["orgId", "date", "time"])
     .index("by_whatsapp_message", ["whatsapp.messageId"]),
 });

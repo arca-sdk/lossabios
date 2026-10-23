@@ -1,7 +1,8 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { restaurantOrgId } from "./auth";
+import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
+import { reservationStatusValidator } from "./schema";
 import {
   restaurantNow,
   validateDate,
@@ -11,6 +12,7 @@ import {
   validateTime,
 } from "./lib/reservationRules";
 import { formatWhatsappNumber, normalizeWhatsappNumber } from "./lib/phone";
+import { groupRepeats } from "./lib/repeats";
 
 /**
  * Abuse limits. Every booking sends a paid WhatsApp message from the
@@ -20,10 +22,12 @@ import { formatWhatsappNumber, normalizeWhatsappNumber } from "./lib/phone";
 const MAX_BOOKINGS_PER_PHONE_PER_DAY = 3;
 const MAX_BOOKINGS_PER_HOUR = 40;
 const HOUR_MS = 60 * 60 * 1000;
+/** Far more bookings than one day can hold. */
+const MAX_BOOKINGS_PER_DAY_LIST = 300;
 
 /** Shape of `ConvexError.data` thrown by `create`; the form shows `message`. */
 export type CreateReservationError = {
-  kind: "invalid" | "rate_limited";
+  kind: "invalid" | "rate_limited" | "unavailable";
   message: string;
   field?: "name" | "phone" | "date" | "time" | "people" | "notes";
 };
@@ -56,15 +60,25 @@ export const create = mutation({
     const name = args.name.replace(/\s+/g, " ").trim();
     const notes = (args.notes ?? "").trim();
 
+    // Every booking belongs to the restaurant's organization, like every
+    // other row. Without it the admin couldn't list the booking, so refuse
+    // rather than save one nobody sees.
+    const orgId = restaurantOrgId();
+    if (!orgId) {
+      console.error("RESTAURANT_ORG_ID is not set; refusing the booking.");
+      reject({
+        kind: "unavailable",
+        message:
+          "No podemos tomar reservas online en este momento. Escribinos por WhatsApp y te ayudamos.",
+      });
+    }
+
     // The staff's closures from /admin; the page hides closed slots, but a
     // stale page or a direct call must not book one.
-    const orgId = restaurantOrgId();
-    const closure = orgId
-      ? await ctx.db
-          .query("bookingClosures")
-          .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).eq("date", args.date))
-          .unique()
-      : null;
+    const closure = await ctx.db
+      .query("bookingClosures")
+      .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).eq("date", args.date))
+      .unique();
 
     const checks: Array<[CreateReservationError["field"], string | undefined]> = [
       ["name", validateName(name)],
@@ -118,6 +132,7 @@ export const create = mutation({
       .first();
 
     const reservationId = await ctx.db.insert("reservations", {
+      orgId,
       name,
       phone,
       date: args.date,
@@ -147,5 +162,66 @@ export const confirmation = query({
     const reservation = await ctx.db.get(reservationId);
     if (!reservation) return null;
     return { whatsappStatus: reservation.whatsapp.status };
+  },
+});
+
+/**
+ * The staff's view of one day (`YYYY-MM-DD`), by time. Repeat submissions are
+ * grouped under the booking they repeat, so each table appears once.
+ */
+export const listForDay = query({
+  args: { date: v.string() },
+  handler: async (ctx, { date }) => {
+    const orgId = await requireOrgId(ctx);
+    const rows = await ctx.db
+      .query("reservations")
+      .withIndex("by_org_and_date_and_time", (q) => q.eq("orgId", orgId).eq("date", date))
+      .take(MAX_BOOKINGS_PER_DAY_LIST);
+    return groupRepeats(
+      rows.map((row) => ({
+        _id: row._id,
+        _creationTime: row._creationTime,
+        duplicateOf: row.duplicateOf,
+        name: row.name,
+        phone: row.phone,
+        time: row.time,
+        people: row.people,
+        notes: row.notes,
+        status: row.status,
+        whatsappStatus: row.whatsapp.status,
+        whatsappError: row.whatsapp.error,
+      })),
+    );
+  },
+});
+
+/**
+ * Cancels a booking (or restores one cancelled by mistake), with its repeat
+ * submissions: they are the same table. The customer isn't notified; the
+ * staff answer in the WhatsApp chat where they asked.
+ */
+export const setStatus = mutation({
+  args: { id: v.id("reservations"), status: reservationStatusValidator },
+  handler: async (ctx, { id, status }) => {
+    const { orgId, userId } = await requireOrg(ctx);
+    const reservation = await ctx.db.get(id);
+    // Someone else's row reads as missing, not as forbidden.
+    if (!reservation || reservation.orgId !== orgId) {
+      throw new Error("Esa reserva ya no existe.");
+    }
+    const repeats = await ctx.db
+      .query("reservations")
+      .withIndex("by_phone_and_slot", (q) =>
+        q.eq("phone", reservation.phone).eq("date", reservation.date).eq("time", reservation.time),
+      )
+      .filter((q) => q.eq(q.field("duplicateOf"), id))
+      .collect();
+    const change =
+      status === "cancelled"
+        ? { status, cancelledBy: userId, cancelledAt: Date.now() }
+        : { status, cancelledBy: undefined, cancelledAt: undefined };
+    for (const row of [reservation, ...repeats]) {
+      await ctx.db.patch(row._id, change);
+    }
   },
 });
