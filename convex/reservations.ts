@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { mutation, query, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
 import { reservationStatusValidator } from "./schema";
 import {
@@ -319,32 +319,65 @@ export const listUpcoming = query({
 });
 
 /**
+ * The booking `id` of `orgId` and the repeat submissions grouped under it,
+ * which are the same table. Someone else's row reads as missing, not as
+ * forbidden.
+ */
+async function bookingWithRepeats(
+  ctx: QueryCtx,
+  id: Id<"reservations">,
+  orgId: string,
+): Promise<Doc<"reservations">[]> {
+  const reservation = await ctx.db.get(id);
+  if (!reservation || reservation.orgId !== orgId) {
+    throw new Error("Esa reserva ya no existe.");
+  }
+  const repeats = await ctx.db
+    .query("reservations")
+    .withIndex("by_phone_and_slot", (q) =>
+      q.eq("phone", reservation.phone).eq("date", reservation.date).eq("time", reservation.time),
+    )
+    .filter((q) => q.eq(q.field("duplicateOf"), id))
+    .collect();
+  return [reservation, ...repeats];
+}
+
+/**
  * Cancels a booking (or restores one cancelled by mistake), with its repeat
- * submissions: they are the same table. The customer isn't notified; the
- * staff answer in the WhatsApp chat where they asked.
+ * submissions. The customer isn't notified; the staff answer in the WhatsApp
+ * chat where they asked.
  */
 export const setStatus = mutation({
   args: { id: v.id("reservations"), status: reservationStatusValidator },
   handler: async (ctx, { id, status }) => {
     const { orgId, userId } = await requireOrg(ctx);
-    const reservation = await ctx.db.get(id);
-    // Someone else's row reads as missing, not as forbidden.
-    if (!reservation || reservation.orgId !== orgId) {
-      throw new Error("Esa reserva ya no existe.");
-    }
-    const repeats = await ctx.db
-      .query("reservations")
-      .withIndex("by_phone_and_slot", (q) =>
-        q.eq("phone", reservation.phone).eq("date", reservation.date).eq("time", reservation.time),
-      )
-      .filter((q) => q.eq(q.field("duplicateOf"), id))
-      .collect();
+    const rows = await bookingWithRepeats(ctx, id, orgId);
     const change =
       status === "cancelled"
         ? { status, cancelledBy: userId, cancelledAt: Date.now() }
         : { status, cancelledBy: undefined, cancelledAt: undefined };
-    for (const row of [reservation, ...repeats]) {
+    for (const row of rows) {
       await ctx.db.patch(row._id, change);
+    }
+  },
+});
+
+/**
+ * Deletes a cancelled booking and its repeat submissions for good, so it no
+ * longer shows in /admin (a test, or one added by mistake). Only cancelled
+ * ones: cancelling first, which can be undone, keeps a slip from deleting a
+ * live booking. A confirmation still being sent finds nothing and stops.
+ */
+export const remove = mutation({
+  args: { id: v.id("reservations") },
+  handler: async (ctx, { id }) => {
+    const { orgId } = await requireOrg(ctx);
+    const rows = await bookingWithRepeats(ctx, id, orgId);
+    if (rows[0].status !== "cancelled") {
+      throw new Error("Cancelá la reserva antes de eliminarla.");
+    }
+    for (const row of rows) {
+      await ctx.db.delete(row._id);
     }
   },
 });

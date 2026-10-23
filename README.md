@@ -20,8 +20,8 @@ YCloud ──► POST <CONVEX_SITE_URL>/webhooks/ycloud (http.ts: verify signatu
 | `convex/lib/reservationRules.ts` | Dates, party size and validation, shared by the form and the backend. The schedule comes from `src/lib/booking.ts` and closures from /admin (`bookingClosures`). |
 | `convex/lib/phone.ts` | Turns "011 15 2884-5383" and friends into `+5491128845383`. |
 | `convex/lib/confirmationTemplate.ts` | Text of the WhatsApp templates: `confirmacion_reserva`, and `confirmacion_reserva_notas` for bookings with notes. |
-| `convex/reservations.ts` | `create` mutation, live `confirmation` query, and the admin's `listUpcoming` / `listForDay` / `add` / `setStatus`. |
-| `src/routes/admin._authed._admin.index.tsx` | /admin, the admin's home: every booking ahead (or one day's, `?dia=`), failed confirmations, add, cancel. |
+| `convex/reservations.ts` | `create` mutation, live `confirmation` query, and the admin's `listUpcoming` / `listForDay` / `add` / `setStatus` / `remove`. |
+| `src/routes/admin._authed._admin.index.tsx` | /admin, the admin's home: every booking ahead (or one day's, `?dia=`), failed confirmations, add, cancel, delete. |
 | `convex/whatsapp.ts` | Sends the right template, retries, applies status updates. |
 | `convex/http.ts` | YCloud webhook endpoint. |
 | `convex/ycloudSetup.ts` | One-shot setup: checks the number, submits the templates, registers the webhook. |
@@ -38,6 +38,8 @@ included. Every confirmation also appears in the WhatsApp Business
 app, in the chat with the customer, and their replies arrive there as usual.
 There is no reservation code: to change or cancel, customers reply in that
 chat, their number identifies the booking, and staff cancel it in the admin.
+A cancelled booking can be restored, or deleted for good (`reservations.remove`
+only deletes cancelled ones, so a slip can't delete a live booking).
 Submitting the same phone, date and time again is saved as a repeat of the
 first booking (and re-sends the confirmation); the admin shows one booking
 with the latest details and lists the earlier submissions under it. (Meta's template review rejected a version with a
@@ -165,8 +167,8 @@ new-arca-sdk's `apps/pos`.
 
 - The organization's `admin` (owner) invites and removes staff in **Equipo**
   (`/admin/members`, Clerk's `<OrganizationProfile>`); they join as `member`.
-- Every member sees, adds and cancels bookings in **Reservas** (`/admin`, the
-  page the admin opens on).
+- Every member sees, adds, cancels and deletes bookings in **Reservas**
+  (`/admin`, the page the admin opens on).
 - Every member manages **Cierres** (`/admin/cierres`): closing online booking
   for a lunch, a dinner or a whole day. The booking page derives the
   customer-facing text from the date, service and reason

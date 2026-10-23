@@ -171,7 +171,8 @@ function BookingsPage() {
           <p className="mt-1 text-sm text-muted-foreground">
             Las reservas hechas en la página y las que agrega el equipo. Cuando
             un cliente pida cancelar por WhatsApp, cancelala acá para que no
-            cuente en el día.
+            cuente en el día. Una reserva cancelada se puede restaurar, o
+            eliminar si no hace falta guardarla.
           </p>
         </div>
         {!adding ? (
@@ -245,18 +246,31 @@ function BookingsPage() {
 }
 
 /**
- * Cancels and restores bookings, and tells each row whether its own change is
- * the one saving or failing.
+ * Cancels, restores and deletes bookings, and tells each row whether its own
+ * change is the one saving or failing.
  */
-function useBookingStatus() {
+function useBookingActions() {
   const changeStatus = useConvexMutation(api.reservations.setStatus);
   const setStatus = useMutation({ mutationFn: changeStatus });
-  return (booking: Booking) => ({
-    pending: setStatus.isPending && setStatus.variables?.id === booking._id,
-    failed: setStatus.isError && setStatus.variables?.id === booking._id,
-    onSetStatus: (status: "confirmed" | "cancelled") =>
-      setStatus.mutate({ id: booking._id, status }),
-  });
+  const removeBooking = useConvexMutation(api.reservations.remove);
+  const remove = useMutation({ mutationFn: removeBooking });
+  return (booking: Booking) => {
+    const statusOfThis = setStatus.variables?.id === booking._id;
+    const removalOfThis = remove.variables?.id === booking._id;
+    return {
+      pending: setStatus.isPending && statusOfThis,
+      removing: remove.isPending && removalOfThis,
+      error:
+        setStatus.isError && statusOfThis
+          ? "No se pudo guardar. Revisá la conexión y probá de nuevo."
+          : remove.isError && removalOfThis
+            ? "No se pudo eliminar. Revisá la conexión y probá de nuevo."
+            : undefined,
+      onSetStatus: (status: "confirmed" | "cancelled") =>
+        setStatus.mutate({ id: booking._id, status }),
+      onRemove: () => remove.mutate({ id: booking._id }),
+    };
+  };
 }
 
 /** Every booking from today on: a summary of each day, then its bookings. */
@@ -270,7 +284,7 @@ function UpcomingView({ today }: { today: string }) {
       isAuthenticated ? { from: today } : "skip",
     ),
   );
-  const statusProps = useBookingStatus();
+  const actionProps = useBookingActions();
   const days = groupByDate(data?.bookings ?? []);
 
   return (
@@ -384,7 +398,7 @@ function UpcomingView({ today }: { today: string }) {
                           <BookingRow
                             key={booking._id}
                             booking={booking}
-                            {...statusProps(booking)}
+                            {...actionProps(booking)}
                           />
                         ))}
                       </ul>
@@ -428,7 +442,7 @@ function DayView({ date, today }: { date: string; today: string }) {
     ),
   );
   const bookings = data?.bookings;
-  const statusProps = useBookingStatus();
+  const actionProps = useBookingActions();
 
   return (
     <>
@@ -504,7 +518,7 @@ function DayView({ date, today }: { date: string; today: string }) {
                     <BookingRow
                       key={booking._id}
                       booking={booking}
-                      {...statusProps(booking)}
+                      {...actionProps(booking)}
                     />
                   ))}
                 </ul>
@@ -572,15 +586,20 @@ function ListAlerts({
 function BookingRow({
   booking,
   pending,
-  failed,
+  removing,
+  error,
   onSetStatus,
+  onRemove,
 }: {
   booking: Booking;
   pending: boolean;
-  failed: boolean;
+  removing: boolean;
+  error: string | undefined;
   onSetStatus: (status: "confirmed" | "cancelled") => void;
+  onRemove: () => void;
 }) {
   const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
   const cancelled = booking.status === "cancelled";
   const delivery = DELIVERY_BADGES[deliveryOf(booking)];
   const undelivered = !cancelled && isUndelivered(booking);
@@ -665,16 +684,53 @@ function BookingRow({
             Escribirle por WhatsApp
           </a>
         ) : null}
-        {cancelled ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={pending}
-            onClick={() => onSetStatus("confirmed")}
-          >
-            {pending ? "Restaurando…" : "Restaurar"}
-          </Button>
+        {cancelled && confirmingRemove ? (
+          <>
+            <span className="text-sm">
+              ¿Eliminarla? No se puede deshacer.
+            </span>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={removing}
+              onClick={() => {
+                onRemove();
+                setConfirmingRemove(false);
+              }}
+            >
+              Sí, eliminar
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setConfirmingRemove(false)}
+            >
+              No
+            </Button>
+          </>
+        ) : cancelled ? (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pending || removing}
+              onClick={() => onSetStatus("confirmed")}
+            >
+              {pending ? "Restaurando…" : "Restaurar"}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={pending || removing}
+              onClick={() => setConfirmingRemove(true)}
+            >
+              {removing ? "Eliminando…" : "Eliminar"}
+            </Button>
+          </>
         ) : confirmingCancel ? (
           <>
             <span className="text-sm">¿Cancelar esta reserva?</span>
@@ -710,9 +766,9 @@ function BookingRow({
             {pending ? "Cancelando…" : "Cancelar reserva"}
           </Button>
         )}
-        {failed ? (
+        {error ? (
           <p role="alert" className="text-sm text-destructive">
-            No se pudo guardar. Revisá la conexión y probá de nuevo.
+            {error}
           </p>
         ) : null}
       </div>
