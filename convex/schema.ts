@@ -24,6 +24,7 @@ export const closureReasonValidator = v.union(
  * - queued: saved, the send action hasn't run yet (or is retrying).
  * - accepted/sent/delivered/read/failed: YCloud's message status.
  * - not_configured: no YCLOUD_API_KEY on this deployment, nothing was sent.
+ * - skipped: added in /admin without a confirmation, nothing was sent.
  */
 export const whatsappStatus = v.union(
   v.literal("queued"),
@@ -33,6 +34,7 @@ export const whatsappStatus = v.union(
   v.literal("read"),
   v.literal("failed"),
   v.literal("not_configured"),
+  v.literal("skipped"),
 );
 
 /** Staff cancel a booking in /admin when the customer asks on WhatsApp. */
@@ -55,7 +57,10 @@ export default defineSchema({
     createdBy: v.string(),
   }).index("by_org_and_date", ["orgId", "date"]),
 
-  /** Bookings made on /reserva, confirmed on the spot (`reservations.ts`). */
+  /**
+   * Bookings made on /reserva, confirmed on the spot, and those the staff add
+   * in /admin (`reservations.ts`).
+   */
   reservations: defineTable({
     /** The restaurant's Clerk organization (`RESTAURANT_ORG_ID`). */
     orgId: v.string(),
@@ -69,6 +74,11 @@ export default defineSchema({
     people: v.number(),
     notes: v.optional(v.string()),
     status: reservationStatusValidator,
+    /**
+     * Clerk user id of the staff member who added it in /admin. Unset for
+     * bookings made on /reserva.
+     */
+    addedBy: v.optional(v.string()),
     /** Clerk user id of the staff member who cancelled it, from /admin. */
     cancelledBy: v.optional(v.string()),
     cancelledAt: v.optional(v.number()),

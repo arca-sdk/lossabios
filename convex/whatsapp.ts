@@ -12,7 +12,8 @@ const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
 
 /**
  * Sends the confirmation template for a new booking. Scheduled by
- * `reservations.create`; retries itself on network errors, HTTP 429 and 5xx.
+ * `reservations.create` and `reservations.add`; retries itself on network
+ * errors, HTTP 429 and 5xx.
  * Other errors (template not approved yet, invalid number, no balance…) are
  * stored on the reservation and the confirmation screen tells the customer.
  */

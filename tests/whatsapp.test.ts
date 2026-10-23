@@ -148,6 +148,15 @@ describe("confirmationMessage", () => {
     expect(confirmationMessage({ ...booking, notes: " \n\t " })).toEqual(expected);
   });
 
+  it("leaves out the notes of a booking the staff added", () => {
+    expect(
+      confirmationMessage({ ...booking, notes: "Cliente habitual, mesa 4", addedBy: "user_1" }),
+    ).toEqual({
+      withNotes: false,
+      parameters: ["María", "sábado 24/10/2026", "21:00", "6 personas"],
+    });
+  });
+
   it("fills the parameters without newlines", () => {
     expect(confirmationMessage({ ...booking, name: "  María \n González " }).parameters).toEqual([
       "María González",

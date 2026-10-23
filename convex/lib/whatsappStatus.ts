@@ -7,10 +7,18 @@
  * a later delivered/read replaces it.
  */
 export type WhatsappStatus =
-  "queued" | "accepted" | "sent" | "delivered" | "read" | "failed" | "not_configured";
+  | "queued"
+  | "accepted"
+  | "sent"
+  | "delivered"
+  | "read"
+  | "failed"
+  | "not_configured"
+  | "skipped";
 
 const PROGRESS: Record<WhatsappStatus, number> = {
   not_configured: 0,
+  skipped: 0,
   queued: 0,
   accepted: 1,
   failed: 1,

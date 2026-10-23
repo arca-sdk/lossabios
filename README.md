@@ -20,8 +20,8 @@ YCloud ──► POST <CONVEX_SITE_URL>/webhooks/ycloud (http.ts: verify signatu
 | `convex/lib/reservationRules.ts` | Dates, party size and validation, shared by the form and the backend. The schedule comes from `src/lib/booking.ts` and closures from /admin (`bookingClosures`). |
 | `convex/lib/phone.ts` | Turns "011 15 2884-5383" and friends into `+5491128845383`. |
 | `convex/lib/confirmationTemplate.ts` | Text of the WhatsApp templates: `confirmacion_reserva`, and `confirmacion_reserva_notas` for bookings with notes. |
-| `convex/reservations.ts` | `create` mutation, live `confirmation` query, and the admin's `listUpcoming` / `listForDay` / `setStatus`. |
-| `src/routes/admin._authed._admin.index.tsx` | /admin, the admin's home: every booking ahead (or one day's, `?dia=`), failed confirmations, cancel. |
+| `convex/reservations.ts` | `create` mutation, live `confirmation` query, and the admin's `listUpcoming` / `listForDay` / `add` / `setStatus`. |
+| `src/routes/admin._authed._admin.index.tsx` | /admin, the admin's home: every booking ahead (or one day's, `?dia=`), failed confirmations, add, cancel. |
 | `convex/whatsapp.ts` | Sends the right template, retries, applies status updates. |
 | `convex/http.ts` | YCloud webhook endpoint. |
 | `convex/ycloudSetup.ts` | One-shot setup: checks the number, submits the templates, registers the webhook. |
@@ -42,6 +42,15 @@ Submitting the same phone, date and time again is saved as a repeat of the
 first booking (and re-sends the confirmation); the admin shows one booking
 with the latest details and lists the earlier submissions under it. (Meta's template review rejected a version with a
 code, most likely because it looked like a one-time password.)
+
+Bookings taken over the phone or WhatsApp are added with **Agregar reserva**
+(`reservations.add`). The staff already talked to the customer, so the online
+limits don't apply: they can book a service closed in **Cierres**, fewer than
+4 people (up to 100) and up to a year ahead. Past slots and Tuesdays are still
+refused, and so is a second booking for the same number, day and time. The
+WhatsApp confirmation is optional (ticked by default). It never repeats the
+notes, which are for the staff. The admin marks these bookings as added by
+the staff.
 
 ## Local development
 
@@ -156,8 +165,8 @@ new-arca-sdk's `apps/pos`.
 
 - The organization's `admin` (owner) invites and removes staff in **Equipo**
   (`/admin/members`, Clerk's `<OrganizationProfile>`); they join as `member`.
-- Every member sees and cancels bookings in **Reservas** (`/admin`, the page
-  the admin opens on).
+- Every member sees, adds and cancels bookings in **Reservas** (`/admin`, the
+  page the admin opens on).
 - Every member manages **Cierres** (`/admin/cierres`): closing online booking
   for a lunch, a dinner or a whole day. The booking page derives the
   customer-facing text from the date, service and reason

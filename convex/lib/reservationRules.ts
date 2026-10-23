@@ -187,3 +187,38 @@ export function validateNotes(value: string): string | undefined {
     ? `Las notas pueden tener hasta ${NOTES_MAX_LENGTH} caracteres.`
     : undefined;
 }
+
+/* --------------------------------------------------------------------------
+ * Bookings the staff add in /admin
+ *
+ * Taken over the phone or WhatsApp, after talking to the customer, so the
+ * limits of the online form don't apply: the staff can book a service closed
+ * online, a smaller or bigger party, and further ahead. Past slots and the
+ * days the restaurant is closed are still refused.
+ * ------------------------------------------------------------------------ */
+
+/** How far ahead the staff can book, in days. */
+export const STAFF_BOOKING_WINDOW_DAYS = 365;
+/** Keeps typos (400 instead of 40) out of the totals. */
+export const STAFF_MAX_PARTY_SIZE = 100;
+
+export function validateStaffDate(value: string, clock: RestaurantClock): string | undefined {
+  if (!value) return "Elegí una fecha.";
+  const weekday = weekdayOf(value);
+  if (weekday === null || value < clock.date) return "Elegí una fecha de hoy en adelante.";
+  if (value > addDays(clock.date, STAFF_BOOKING_WINDOW_DAYS)) {
+    return "Elegí una fecha dentro del próximo año.";
+  }
+  if (CLOSED_WEEKDAYS.has(weekday)) {
+    return "Los martes el restaurante está cerrado. Elegí otra fecha.";
+  }
+  return undefined;
+}
+
+export function validateStaffPeople(value: number): string | undefined {
+  if (!Number.isInteger(value) || value < 1) return "Ingresá cuántas personas vienen.";
+  if (value > STAFF_MAX_PARTY_SIZE) {
+    return `Una reserva puede ser de hasta ${STAFF_MAX_PARTY_SIZE} personas.`;
+  }
+  return undefined;
+}

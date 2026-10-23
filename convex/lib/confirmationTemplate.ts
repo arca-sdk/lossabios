@@ -78,7 +78,9 @@ function templateComponents(body: string, example: string[]) {
 /**
  * Which template a booking gets, and its values for {{1}}…, in order.
  * WhatsApp rejects parameters that contain newlines, tabs or long runs of
- * spaces, so the name and notes are flattened onto one line.
+ * spaces, so the name and notes are flattened onto one line. Notes the staff
+ * typed in /admin (`addedBy`) are for them, so those bookings never get the
+ * notes template.
  */
 export function confirmationMessage(reservation: {
   name: string;
@@ -86,6 +88,7 @@ export function confirmationMessage(reservation: {
   time: string;
   people: number;
   notes?: string;
+  addedBy?: string;
 }): { withNotes: boolean; parameters: string[] } {
   const parameters = [
     reservation.name.replace(/\s+/g, " ").trim(),
@@ -93,7 +96,7 @@ export function confirmationMessage(reservation: {
     reservation.time,
     formatPeople(reservation.people),
   ];
-  const notes = flattenNotes(reservation.notes ?? "");
+  const notes = reservation.addedBy ? "" : flattenNotes(reservation.notes ?? "");
   return notes
     ? { withNotes: true, parameters: [...parameters, notes] }
     : { withNotes: false, parameters };

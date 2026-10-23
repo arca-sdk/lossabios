@@ -4,8 +4,12 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 
+import {
+  AddBookingForm,
+  type AddedBooking,
+} from "@/components/add-booking-form";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -71,6 +75,7 @@ const DELIVERY_ORDER: WhatsappStatus[] = [
   "sent",
   "accepted",
   "queued",
+  "skipped",
   "failed",
   "not_configured",
 ];
@@ -86,6 +91,8 @@ const DELIVERY_BADGES: Record<
   queued: { label: "Enviando", variant: "outline" },
   failed: { label: "No le llegó", variant: "destructive" },
   not_configured: { label: "Sin enviar", variant: "destructive" },
+  // Added in /admin with the box unticked: nothing was meant to be sent.
+  skipped: { label: "No enviada", variant: "outline" },
 };
 
 const submittedAt = new Intl.DateTimeFormat("es-AR", {
@@ -153,16 +160,58 @@ function useRestaurantToday(): string {
 function BookingsPage() {
   const { dia } = Route.useSearch();
   const today = useRestaurantToday();
+  const [adding, setAdding] = useState(false);
+  const [added, setAdded] = useState<AddedBooking>();
 
   return (
     <>
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Reservas</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Las reservas hechas en la página. Cuando un cliente pida cancelar por
-          WhatsApp, cancelala acá para que no cuente en el día.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-2xl font-semibold tracking-tight">Reservas</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Las reservas hechas en la página y las que agrega el equipo. Cuando
+            un cliente pida cancelar por WhatsApp, cancelala acá para que no
+            cuente en el día.
+          </p>
+        </div>
+        {!adding ? (
+          <Button
+            type="button"
+            onClick={() => {
+              setAdded(undefined);
+              setAdding(true);
+            }}
+          >
+            <Plus />
+            Agregar reserva
+          </Button>
+        ) : null}
       </div>
+
+      {adding ? (
+        <AddBookingForm
+          // The day on screen, unless it's already past.
+          defaultDate={dia && dia >= today ? dia : today}
+          onAdded={(booking) => {
+            setAdded(booking);
+            setAdding(false);
+          }}
+          onClose={() => setAdding(false)}
+        />
+      ) : null}
+
+      {added ? (
+        <Alert>
+          <AlertTitle>Reserva agregada</AlertTitle>
+          <AlertDescription>
+            {added.name}, {formatLongDate(added.date)} a las {added.time} hs,{" "}
+            {formatPeople(added.people)}.{" "}
+            {added.sendConfirmation
+              ? "Le mandamos la confirmación por WhatsApp."
+              : "No le mandamos nada por WhatsApp."}
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
       <nav
         aria-label="Vista"
@@ -573,6 +622,9 @@ function BookingRow({
         ) : null}
         <div className="flex flex-wrap gap-1.5">
           {cancelled ? <Badge variant="outline">Cancelada</Badge> : null}
+          {booking.addedByStaff ? (
+            <Badge variant="outline">La agregó el equipo</Badge>
+          ) : null}
           <Badge
             variant={delivery.variant}
             title={undelivered ? booking.whatsappError : undefined}

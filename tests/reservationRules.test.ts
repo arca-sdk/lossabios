@@ -3,6 +3,8 @@ import {
   ALL_SLOTS,
   MAX_PARTY_SIZE,
   MIN_PARTY_SIZE,
+  STAFF_BOOKING_WINDOW_DAYS,
+  STAFF_MAX_PARTY_SIZE,
   addDays,
   formatLongDate,
   formatShortDate,
@@ -11,6 +13,8 @@ import {
   validateDate,
   validateName,
   validatePeople,
+  validateStaffDate,
+  validateStaffPeople,
   validateTime,
   weekdayOf,
 } from "../convex/lib/reservationRules";
@@ -115,5 +119,43 @@ describe("validateName", () => {
     expect(validateName("  ")).toBeTruthy();
     expect(validateName("María")).toBeUndefined();
     expect(validateName("x".repeat(61))).toBeTruthy();
+  });
+});
+
+describe("validateStaffDate", () => {
+  it("accepts today up to a year ahead, beyond the online window", () => {
+    expect(validateStaffDate("2026-10-22", clock)).toBeUndefined();
+    expect(validateStaffDate(addDays("2026-10-22", 91), clock)).toBeUndefined();
+    // 2027-10-22 is a Friday.
+    expect(validateStaffDate(addDays("2026-10-22", STAFF_BOOKING_WINDOW_DAYS), clock)).toBeUndefined();
+  });
+
+  it("rejects past dates, dates past the year and invalid dates", () => {
+    expect(validateStaffDate("2026-10-21", clock)).toMatch(/hoy en adelante/);
+    expect(validateStaffDate(addDays("2026-10-22", STAFF_BOOKING_WINDOW_DAYS + 1), clock)).toMatch(
+      /próximo año/,
+    );
+    expect(validateStaffDate("2026-02-30", clock)).toBeTruthy();
+    expect(validateStaffDate("", clock)).toBe("Elegí una fecha.");
+  });
+
+  it("rejects Tuesdays, when the restaurant is closed", () => {
+    expect(validateStaffDate("2026-10-27", clock)).toMatch(/martes/);
+  });
+});
+
+describe("validateStaffPeople", () => {
+  it("accepts parties the online form refuses", () => {
+    expect(validateStaffPeople(1)).toBeUndefined();
+    expect(validateStaffPeople(MIN_PARTY_SIZE - 1)).toBeUndefined();
+    expect(validateStaffPeople(MAX_PARTY_SIZE + 1)).toBeUndefined();
+    expect(validateStaffPeople(STAFF_MAX_PARTY_SIZE)).toBeUndefined();
+  });
+
+  it("rejects empty, fractional and huge parties", () => {
+    expect(validateStaffPeople(0)).toBeTruthy();
+    expect(validateStaffPeople(2.5)).toBeTruthy();
+    expect(validateStaffPeople(Number.NaN)).toBeTruthy();
+    expect(validateStaffPeople(STAFF_MAX_PARTY_SIZE + 1)).toMatch(/hasta/);
   });
 });

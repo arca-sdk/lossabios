@@ -10,6 +10,8 @@ import {
   validateName,
   validateNotes,
   validatePeople,
+  validateStaffDate,
+  validateStaffPeople,
   validateTime,
 } from "./lib/reservationRules";
 import { formatWhatsappNumber, normalizeWhatsappNumber } from "./lib/phone";
@@ -29,7 +31,10 @@ const MAX_BOOKINGS_PER_DAY_LIST = 300;
 /** Far more bookings than the 90-day booking window holds without spam. */
 const MAX_UPCOMING_BOOKINGS_LIST = 1000;
 
-/** Shape of `ConvexError.data` thrown by `create`; the form shows `message`. */
+/**
+ * Shape of `ConvexError.data` thrown by `create` and `add`; the forms show
+ * `message`, under `field` when there is one.
+ */
 export type CreateReservationError = {
   kind: "invalid" | "rate_limited" | "unavailable";
   message: string;
@@ -156,6 +161,88 @@ export const create = mutation({
 });
 
 /**
+ * A booking the staff take over the phone or WhatsApp and add in /admin. They
+ * already talked to the customer, so the online limits don't apply: no
+ * closures, no minimum party size, a longer window and no rate limits (see
+ * `validateStaffDate`). The WhatsApp confirmation is optional and never
+ * repeats the notes, which are for the staff.
+ */
+export const add = mutation({
+  args: {
+    name: v.string(),
+    phone: v.string(),
+    date: v.string(),
+    time: v.string(),
+    people: v.number(),
+    notes: v.optional(v.string()),
+    sendConfirmation: v.boolean(),
+  },
+  handler: async (ctx, args) => {
+    const { orgId, userId } = await requireOrg(ctx);
+    const clock = restaurantNow();
+    const name = args.name.replace(/\s+/g, " ").trim();
+    const notes = (args.notes ?? "").trim();
+
+    const checks: Array<[CreateReservationError["field"], string | undefined]> = [
+      ["name", validateName(name)],
+      ["date", validateStaffDate(args.date, clock)],
+      // No closure: the staff can book a service closed online.
+      ["time", validateTime(args.time, args.date, clock, undefined)],
+      ["people", validateStaffPeople(args.people)],
+      ["notes", validateNotes(notes)],
+    ];
+    for (const [field, message] of checks) {
+      if (message) reject({ kind: "invalid", field, message });
+    }
+    const phoneResult = normalizeWhatsappNumber(args.phone);
+    if (!phoneResult.ok) {
+      reject({ kind: "invalid", field: "phone", message: phoneResult.error });
+    }
+    const phone = phoneResult.e164;
+
+    // Most likely the same booking added twice. A repeat from /reserva is
+    // grouped under it instead (see `create`).
+    const existing = await ctx.db
+      .query("reservations")
+      .withIndex("by_phone_and_slot", (q) =>
+        q.eq("phone", phone).eq("date", args.date).eq("time", args.time),
+      )
+      .filter((q) => q.and(q.eq(q.field("orgId"), orgId), q.eq(q.field("status"), "confirmed")))
+      .first();
+    if (existing) {
+      reject({
+        kind: "invalid",
+        field: "phone",
+        message: "Este número ya tiene una reserva para ese día y horario.",
+      });
+    }
+
+    const reservationId = await ctx.db.insert("reservations", {
+      orgId,
+      name,
+      phone,
+      date: args.date,
+      time: args.time,
+      people: args.people,
+      notes: notes || undefined,
+      status: "confirmed",
+      addedBy: userId,
+      whatsapp: {
+        status: args.sendConfirmation ? "queued" : "skipped",
+        attempts: 0,
+        updatedAt: Date.now(),
+      },
+    });
+    if (args.sendConfirmation) {
+      await ctx.scheduler.runAfter(0, internal.whatsapp.sendConfirmation, {
+        reservationId,
+      });
+    }
+    return { reservationId };
+  },
+});
+
+/**
  * Live delivery status of this submission's WhatsApp, for the confirmation
  * screen. Returns nothing else: the screen already has what was typed, and
  * the stored booking is only ever sent to the customer's WhatsApp.
@@ -186,6 +273,7 @@ function adminBookings(rows: Doc<"reservations">[]) {
       people: row.people,
       notes: row.notes,
       status: row.status,
+      addedByStaff: row.addedBy !== undefined,
       whatsappStatus: row.whatsapp.status,
       whatsappError: row.whatsapp.error,
     })),
