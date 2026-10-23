@@ -68,16 +68,20 @@ type WhatsappStatus = Booking["whatsappStatus"];
 
 const SERVICES: Service[] = ["lunch", "dinner"];
 
-/** Best first: a booking counts as delivered if any of its sends arrived. */
+/**
+ * Best first: a booking counts as delivered if any of its sends arrived.
+ * "skipped" goes last: when a staff booking without a confirmation gets a
+ * repeat from /reserva, that repeat's send is the one to show.
+ */
 const DELIVERY_ORDER: WhatsappStatus[] = [
   "read",
   "delivered",
   "sent",
   "accepted",
   "queued",
-  "skipped",
   "failed",
   "not_configured",
+  "skipped",
 ];
 
 const DELIVERY_BADGES: Record<
@@ -265,7 +269,7 @@ function UpcomingView({ today }: { today: string }) {
         bookings={data?.bookings}
         truncated={
           data?.missingFrom
-            ? `Hay más reservas de las que la página puede mostrar juntas, así que faltan las del ${formatLongDate(data.missingFrom)} en adelante. En la vista por día se ven todas las de cada día. Avisale a quien mantiene la página.`
+            ? `Hay más reservas de las que la página puede mostrar juntas: faltan las del ${formatLongDate(data.missingFrom)} en adelante, y los totales y avisos de esta página cuentan solo los días que se ven. Para los demás, usá la vista por día. Avisale a quien mantiene la página.`
             : undefined
         }
       />
