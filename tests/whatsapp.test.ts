@@ -233,11 +233,18 @@ describe("sendTemplateMessage", () => {
     });
   });
 
-  it("retries an error whose body broke off", async () => {
+  it("decides on the status alone when an error's body broke off", async () => {
     stubBrokenBody(503);
     expect(await sendTemplateMessage(config, message)).toMatchObject({
-      kind: "network",
+      kind: "error",
+      status: 503,
       retryable: true,
+    });
+    stubBrokenBody(422);
+    expect(await sendTemplateMessage(config, message)).toMatchObject({
+      kind: "error",
+      status: 422,
+      retryable: false,
     });
   });
 
@@ -259,7 +266,7 @@ describe("sendTemplateMessage", () => {
       );
       const result = sendTemplateMessage(config, message);
       await vi.advanceTimersByTimeAsync(15_000);
-      expect(await result).toMatchObject({ kind: "network", retryable: true });
+      expect(await result).toMatchObject({ kind: "error", status: 503, retryable: true });
     } finally {
       vi.useRealTimers();
     }

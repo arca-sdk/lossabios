@@ -98,7 +98,9 @@ export const recordSendResult = internalMutation({
     // again.
     const status =
       args.status === "not_configured"
-        ? args.status
+        ? current.status === "queued"
+          ? args.status
+          : current.status
         : mergeWhatsappStatus(current.status, args.status);
     await ctx.db.patch(args.reservationId, {
       whatsapp: {

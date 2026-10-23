@@ -45,12 +45,6 @@ export async function ycloudRequest(
   path: string,
   body?: unknown,
 ): Promise<YCloudResponse> {
-  const networkError = (what: string, error: unknown): YCloudResponse => ({
-    kind: "network",
-    message: `YCloud ${method} ${path} ${what}: ${error instanceof Error ? error.message : String(error)}`,
-    retryable: true,
-  });
-
   // The timeout covers the body too: the connection can stall or break after
   // the headers.
   const controller = new AbortController();
@@ -70,7 +64,11 @@ export async function ycloudRequest(
         signal: controller.signal,
       });
     } catch (error) {
-      return networkError("did not answer", error);
+      return {
+        kind: "network",
+        message: `YCloud ${method} ${path} did not answer: ${errorMessage(error)}`,
+        retryable: true,
+      };
     }
     try {
       text = await response.text();
@@ -78,7 +76,8 @@ export async function ycloudRequest(
       // A 2xx already means YCloud took the request; retrying would send the
       // message twice. Its webhooks still find the booking by externalId.
       if (response.ok) return { kind: "ok", status: response.status, body: null };
-      return networkError("broke off mid-response", error);
+      // An error status is known without its body; it alone decides the retry.
+      text = `(the response body broke off: ${errorMessage(error)})`;
     }
   } finally {
     clearTimeout(timer);
@@ -104,6 +103,10 @@ export async function ycloudRequest(
     message: `YCloud ${method} ${path} → HTTP ${response.status}: ${detail}`,
     retryable: response.status === 429 || response.status >= 500,
   };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**
