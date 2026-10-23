@@ -35,13 +35,13 @@ const config = defineConfig(({ command, mode, isPreview }) => {
       tailwindcss(),
       tanstackStart({
         // The public pages are prerendered to static HTML; the admin is
-        // rendered per request, behind Clerk.
+        // rendered per request, behind Clerk. `/` only redirects to /menu
+        // (see src/routes/index.tsx), so it has no page to prerender.
         prerender: {
           enabled: true,
-          filter: ({ path }) => !path.startsWith("/admin"),
+          filter: ({ path }) => path !== "/" && !path.startsWith("/admin"),
           // Prerender the routes themselves, not every link found in them: a
-          // link to a page that doesn't exist (the template's /pricing) fails
-          // the build.
+          // link to a page that doesn't exist fails the build.
           crawlLinks: false,
         },
       }),

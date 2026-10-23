@@ -1,19 +1,12 @@
-import { Link, createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
-export const Route = createFileRoute('/')({ component: Home })
-
-function Home() {
-  return (
-    <div className="p-8">
-      <h1 className="text-4xl font-bold">Bienvenido a TanStack Start</h1>
-      <p className="mt-4 text-lg">
-        Edita <code>src/routes/index.tsx</code> para empezar.
-      </p>
-      <p className="mt-4">
-        <Link to="/pricing" className="text-primary underline">
-          Ver precios →
-        </Link>
-      </p>
-    </div>
-  )
-}
+/**
+ * The menu is the home page. `vercel.json` already redirects a request for
+ * `/`, but a navigation inside the app (a link, or Clerk falling back to `/`)
+ * never reaches Vercel, so the router redirects it here as well.
+ */
+export const Route = createFileRoute("/")({
+  beforeLoad: () => {
+    throw redirect({ to: "/menu", replace: true });
+  },
+});
