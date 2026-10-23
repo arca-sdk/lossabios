@@ -8,7 +8,9 @@
  * @module
  */
 
-import type * as todos from "../todos.js";
+import type * as access from "../access.js";
+import type * as auth from "../auth.js";
+import type * as bookingClosures from "../bookingClosures.js";
 
 import type {
   ApiFromModules,
@@ -17,7 +19,9 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
-  todos: typeof todos;
+  access: typeof access;
+  auth: typeof auth;
+  bookingClosures: typeof bookingClosures;
 }>;
 
 /**

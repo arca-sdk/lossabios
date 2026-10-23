@@ -10,12 +10,26 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AdminRouteImport } from './routes/admin'
 import { Route as MenuRouteImport } from './routes/menu'
 import { Route as ReservaRouteImport } from './routes/reserva'
+import { Route as AdminAuthedRouteImport } from './routes/admin._authed'
+import { Route as AdminBusinessRouteImport } from './routes/admin.business'
+import { Route as AdminNoAccessRouteImport } from './routes/admin.no-access'
+import { Route as AdminAuthedAdminRouteImport } from './routes/admin._authed._admin'
+import { Route as AdminSignInSplatRouteImport } from './routes/admin.sign-in.$'
+import { Route as AdminSignUpSplatRouteImport } from './routes/admin.sign-up.$'
+import { Route as AdminAuthedAdminIndexRouteImport } from './routes/admin._authed._admin.index'
+import { Route as AdminAuthedAdminMembersSplatRouteImport } from './routes/admin._authed._admin.members.$'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminRoute = AdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MenuRoute = MenuRouteImport.update({
@@ -28,33 +42,127 @@ const ReservaRoute = ReservaRouteImport.update({
   path: '/reserva',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminAuthedRoute = AdminAuthedRouteImport.update({
+  id: '/_authed',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminBusinessRoute = AdminBusinessRouteImport.update({
+  id: '/business',
+  path: '/business',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminNoAccessRoute = AdminNoAccessRouteImport.update({
+  id: '/no-access',
+  path: '/no-access',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminAuthedAdminRoute = AdminAuthedAdminRouteImport.update({
+  id: '/_admin',
+  getParentRoute: () => AdminAuthedRoute,
+} as any)
+const AdminSignInSplatRoute = AdminSignInSplatRouteImport.update({
+  id: '/sign-in/$',
+  path: '/sign-in/$',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminSignUpSplatRoute = AdminSignUpSplatRouteImport.update({
+  id: '/sign-up/$',
+  path: '/sign-up/$',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminAuthedAdminIndexRoute = AdminAuthedAdminIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AdminAuthedAdminRoute,
+} as any)
+const AdminAuthedAdminMembersSplatRoute =
+  AdminAuthedAdminMembersSplatRouteImport.update({
+    id: '/members/$',
+    path: '/members/$',
+    getParentRoute: () => AdminAuthedAdminRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/admin': typeof AdminRouteWithChildren
   '/menu': typeof MenuRoute
   '/reserva': typeof ReservaRoute
+  '/admin/business': typeof AdminBusinessRoute
+  '/admin/no-access': typeof AdminNoAccessRoute
+  '/admin/sign-in/$': typeof AdminSignInSplatRoute
+  '/admin/sign-up/$': typeof AdminSignUpSplatRoute
+  '/admin/': typeof AdminAuthedAdminIndexRoute
+  '/admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/admin': typeof AdminAuthedAdminIndexRoute
   '/menu': typeof MenuRoute
   '/reserva': typeof ReservaRoute
+  '/admin/business': typeof AdminBusinessRoute
+  '/admin/no-access': typeof AdminNoAccessRoute
+  '/admin/sign-in/$': typeof AdminSignInSplatRoute
+  '/admin/sign-up/$': typeof AdminSignUpSplatRoute
+  '/admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/admin': typeof AdminRouteWithChildren
   '/menu': typeof MenuRoute
   '/reserva': typeof ReservaRoute
+  '/admin/_authed': typeof AdminAuthedRouteWithChildren
+  '/admin/business': typeof AdminBusinessRoute
+  '/admin/no-access': typeof AdminNoAccessRoute
+  '/admin/_authed/_admin': typeof AdminAuthedAdminRouteWithChildren
+  '/admin/sign-in/$': typeof AdminSignInSplatRoute
+  '/admin/sign-up/$': typeof AdminSignUpSplatRoute
+  '/admin/_authed/_admin/': typeof AdminAuthedAdminIndexRoute
+  '/admin/_authed/_admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/menu' | '/reserva'
+  fullPaths:
+    | '/'
+    | '/admin'
+    | '/menu'
+    | '/reserva'
+    | '/admin/business'
+    | '/admin/no-access'
+    | '/admin/sign-in/$'
+    | '/admin/sign-up/$'
+    | '/admin/'
+    | '/admin/members/$'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/menu' | '/reserva'
-  id: '__root__' | '/' | '/menu' | '/reserva'
+  to:
+    | '/'
+    | '/admin'
+    | '/menu'
+    | '/reserva'
+    | '/admin/business'
+    | '/admin/no-access'
+    | '/admin/sign-in/$'
+    | '/admin/sign-up/$'
+    | '/admin/members/$'
+  id:
+    | '__root__'
+    | '/'
+    | '/admin'
+    | '/menu'
+    | '/reserva'
+    | '/admin/_authed'
+    | '/admin/business'
+    | '/admin/no-access'
+    | '/admin/_authed/_admin'
+    | '/admin/sign-in/$'
+    | '/admin/sign-up/$'
+    | '/admin/_authed/_admin/'
+    | '/admin/_authed/_admin/members/$'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AdminRoute: typeof AdminRouteWithChildren
   MenuRoute: typeof MenuRoute
   ReservaRoute: typeof ReservaRoute
 }
@@ -66,6 +174,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin': {
+      id: '/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AdminRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/menu': {
@@ -82,11 +197,111 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ReservaRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/_authed': {
+      id: '/admin/_authed'
+      path: ''
+      fullPath: '/admin'
+      preLoaderRoute: typeof AdminAuthedRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/business': {
+      id: '/admin/business'
+      path: '/business'
+      fullPath: '/admin/business'
+      preLoaderRoute: typeof AdminBusinessRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/no-access': {
+      id: '/admin/no-access'
+      path: '/no-access'
+      fullPath: '/admin/no-access'
+      preLoaderRoute: typeof AdminNoAccessRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/_authed/_admin': {
+      id: '/admin/_authed/_admin'
+      path: ''
+      fullPath: '/admin'
+      preLoaderRoute: typeof AdminAuthedAdminRouteImport
+      parentRoute: typeof AdminAuthedRoute
+    }
+    '/admin/sign-in/$': {
+      id: '/admin/sign-in/$'
+      path: '/sign-in/$'
+      fullPath: '/admin/sign-in/$'
+      preLoaderRoute: typeof AdminSignInSplatRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/sign-up/$': {
+      id: '/admin/sign-up/$'
+      path: '/sign-up/$'
+      fullPath: '/admin/sign-up/$'
+      preLoaderRoute: typeof AdminSignUpSplatRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/_authed/_admin/': {
+      id: '/admin/_authed/_admin/'
+      path: '/'
+      fullPath: '/admin/'
+      preLoaderRoute: typeof AdminAuthedAdminIndexRouteImport
+      parentRoute: typeof AdminAuthedAdminRoute
+    }
+    '/admin/_authed/_admin/members/$': {
+      id: '/admin/_authed/_admin/members/$'
+      path: '/members/$'
+      fullPath: '/admin/members/$'
+      preLoaderRoute: typeof AdminAuthedAdminMembersSplatRouteImport
+      parentRoute: typeof AdminAuthedAdminRoute
+    }
   }
 }
 
+interface AdminAuthedAdminRouteChildren {
+  AdminAuthedAdminIndexRoute: typeof AdminAuthedAdminIndexRoute
+  AdminAuthedAdminMembersSplatRoute: typeof AdminAuthedAdminMembersSplatRoute
+}
+
+const AdminAuthedAdminRouteChildren: AdminAuthedAdminRouteChildren = {
+  AdminAuthedAdminIndexRoute: AdminAuthedAdminIndexRoute,
+  AdminAuthedAdminMembersSplatRoute: AdminAuthedAdminMembersSplatRoute,
+}
+
+const AdminAuthedAdminRouteWithChildren =
+  AdminAuthedAdminRoute._addFileChildren(AdminAuthedAdminRouteChildren)
+
+interface AdminAuthedRouteChildren {
+  AdminAuthedAdminRoute: typeof AdminAuthedAdminRouteWithChildren
+}
+
+const AdminAuthedRouteChildren: AdminAuthedRouteChildren = {
+  AdminAuthedAdminRoute: AdminAuthedAdminRouteWithChildren,
+}
+
+const AdminAuthedRouteWithChildren = AdminAuthedRoute._addFileChildren(
+  AdminAuthedRouteChildren,
+)
+
+interface AdminRouteChildren {
+  AdminAuthedRoute: typeof AdminAuthedRouteWithChildren
+  AdminBusinessRoute: typeof AdminBusinessRoute
+  AdminNoAccessRoute: typeof AdminNoAccessRoute
+  AdminSignInSplatRoute: typeof AdminSignInSplatRoute
+  AdminSignUpSplatRoute: typeof AdminSignUpSplatRoute
+}
+
+const AdminRouteChildren: AdminRouteChildren = {
+  AdminAuthedRoute: AdminAuthedRouteWithChildren,
+  AdminBusinessRoute: AdminBusinessRoute,
+  AdminNoAccessRoute: AdminNoAccessRoute,
+  AdminSignInSplatRoute: AdminSignInSplatRoute,
+  AdminSignUpSplatRoute: AdminSignUpSplatRoute,
+}
+
+const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AdminRoute: AdminRouteWithChildren,
   MenuRoute: MenuRoute,
   ReservaRoute: ReservaRoute,
 }
@@ -95,10 +310,11 @@ export const routeTree = rootRouteImport
   ._addFileTypes<FileRouteTypes>()
 
 import type { getRouter } from './router.tsx'
-import type { createStart } from '@tanstack/react-start'
+import type { startInstance } from './start.ts'
 declare module '@tanstack/react-start' {
   interface Register {
     ssr: true
     router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
   }
 }
