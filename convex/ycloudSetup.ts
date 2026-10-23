@@ -4,6 +4,8 @@ import {
   CONFIRMATION_TEMPLATE_BODY,
   CONFIRMATION_TEMPLATE_COMPONENTS,
   CONFIRMATION_TEMPLATE_HEADER,
+  CONFIRMATION_WITH_NOTES_TEMPLATE_BODY,
+  CONFIRMATION_WITH_NOTES_TEMPLATE_COMPONENTS,
 } from "./lib/confirmationTemplate";
 import { readYCloudConfig, ycloudRequest, type YCloudConfig } from "./lib/ycloud";
 
@@ -20,9 +22,9 @@ const WEBHOOK_EVENTS = ["whatsapp.message.updated"];
  *   npx convex run ycloudSetup:run --prod     # production
  *
  * 1. Finds the restaurant number (WHATSAPP_FROM) in the YCloud account.
- * 2. Submits the confirmation template to Meta, or reports its review status.
- *    A rejected template whose text differs from the code is edited, which
- *    resubmits it for review.
+ * 2. Submits each confirmation template (without and with notes) to Meta, or
+ *    reports its review status. A rejected template whose text differs from
+ *    the code is edited, which resubmits it for review.
  * 3. Registers this deployment's webhook URL and returns the command that
  *    stores its signing secret.
  *
@@ -61,59 +63,75 @@ export const run = internalAction({
       messagingLimit: sender.messagingLimit,
     };
 
-    // 2. Template ------------------------------------------------------------
-    const query = new URLSearchParams({
-      "filter.wabaId": sender.wabaId,
-      "filter.name": config.templateName,
-      "filter.language": config.templateLanguage,
-      limit: "10",
-    });
-    const templates = await call(config, "GET", `/whatsapp/templates?${query}`);
-    let template = (templates.items ?? []).find(
-      (t: any) => t.name === config.templateName && t.language === config.templateLanguage,
-    );
-    if (!template) {
-      template = await call(config, "POST", "/whatsapp/templates", {
-        wabaId: sender.wabaId,
+    // 2. Templates -----------------------------------------------------------
+    const templates = [
+      {
         name: config.templateName,
-        language: config.templateLanguage,
-        category: "UTILITY",
+        body: CONFIRMATION_TEMPLATE_BODY,
         components: CONFIRMATION_TEMPLATE_COMPONENTS,
+      },
+      {
+        name: config.notesTemplateName,
+        body: CONFIRMATION_WITH_NOTES_TEMPLATE_BODY,
+        components: CONFIRMATION_WITH_NOTES_TEMPLATE_COMPONENTS,
+      },
+    ];
+    const templateReports: unknown[] = [];
+    for (const wanted of templates) {
+      const query = new URLSearchParams({
+        "filter.wabaId": sender.wabaId,
+        "filter.name": wanted.name,
+        "filter.language": config.templateLanguage,
+        limit: "10",
       });
-      report.templateCreated = true;
-    } else if (!matchesCode(template)) {
-      if (template.status === "REJECTED") {
-        // Editing replaces the whole template and sends it back to review.
-        const path = `/whatsapp/templates/${encodeURIComponent(sender.wabaId)}/${encodeURIComponent(config.templateName)}/${encodeURIComponent(config.templateLanguage)}`;
-        template = await call(config, "PATCH", path, {
-          components: CONFIRMATION_TEMPLATE_COMPONENTS,
+      const found = await call(config, "GET", `/whatsapp/templates?${query}`);
+      let template = (found.items ?? []).find(
+        (t: any) => t.name === wanted.name && t.language === config.templateLanguage,
+      );
+      let action: "created" | "resubmitted" | undefined;
+      if (!template) {
+        template = await call(config, "POST", "/whatsapp/templates", {
+          wabaId: sender.wabaId,
+          name: wanted.name,
+          language: config.templateLanguage,
+          category: "UTILITY",
+          components: wanted.components,
         });
-        report.templateResubmitted = true;
-      } else {
+        action = "created";
+      } else if (!matchesCode(template, wanted.body)) {
+        if (template.status === "REJECTED") {
+          // Editing replaces the whole template and sends it back to review.
+          const path = `/whatsapp/templates/${encodeURIComponent(sender.wabaId)}/${encodeURIComponent(wanted.name)}/${encodeURIComponent(config.templateLanguage)}`;
+          template = await call(config, "PATCH", path, { components: wanted.components });
+          action = "resubmitted";
+        } else {
+          nextSteps.push(
+            `The ${template.status} template ${wanted.name}'s text differs from convex/lib/confirmationTemplate.ts. Sends only need the same variables (${variablesOf(wanted.body)}); submit the new text under a new name to change it.`,
+          );
+        }
+      }
+      templateReports.push({
+        name: template.name,
+        language: template.language,
+        category: template.category,
+        status: template.status,
+        reason: template.reason,
+        ...(action ? { action } : {}),
+      });
+      if (template.status !== "APPROVED") {
         nextSteps.push(
-          `The ${template.status} template's text differs from convex/lib/confirmationTemplate.ts. Sends only need the same variables ({{1}}-{{4}}); submit the new text under a new name to change it.`,
+          template.status === "REJECTED"
+            ? `Meta rejected the template ${wanted.name} (${template.reason ?? "no reason given"}). Change the text in convex/lib/confirmationTemplate.ts and re-run this command, or submit a new name and point the deployment at it (YCLOUD_TEMPLATE_NAME or YCLOUD_NOTES_TEMPLATE_NAME).`
+            : `The template ${wanted.name} is ${template.status}. Its messages fail until Meta approves it; re-run this command to check.`,
+        );
+      }
+      if (template.category && template.category !== "UTILITY") {
+        nextSteps.push(
+          `Meta filed the template ${wanted.name} as ${template.category}, not UTILITY, so each of its messages costs the ${template.category.toLowerCase()} rate.`,
         );
       }
     }
-    report.template = {
-      name: template.name,
-      language: template.language,
-      category: template.category,
-      status: template.status,
-      reason: template.reason,
-    };
-    if (template.status !== "APPROVED") {
-      nextSteps.push(
-        template.status === "REJECTED"
-          ? `Meta rejected the template (${template.reason ?? "no reason given"}). Change the text in convex/lib/confirmationTemplate.ts and re-run this command, or submit a new name and set YCLOUD_TEMPLATE_NAME.`
-          : `Template status is ${template.status}. Messages fail until Meta approves it; re-run this command to check.`,
-      );
-    }
-    if (template.category && template.category !== "UTILITY") {
-      nextSteps.push(
-        `Meta filed the template as ${template.category}, not UTILITY, so each confirmation costs the ${template.category.toLowerCase()} rate.`,
-      );
-    }
+    report.templates = templateReports;
 
     // 3. Webhook -------------------------------------------------------------
     const siteUrl = (webhookBaseUrl ?? process.env.CONVEX_SITE_URL ?? "").replace(/\/+$/, "");
@@ -167,12 +185,16 @@ async function call(
   return result.body ?? {};
 }
 
+/** "{{1}}-{{4}}" for a body with four variables. */
+function variablesOf(body: string): string {
+  const count = body.match(/\{\{\d+\}\}/g)?.length ?? 0;
+  return `{{1}}-{{${count}}}`;
+}
+
 /** True when YCloud's copy of the template has the same header and body. */
-function matchesCode(template: any): boolean {
+function matchesCode(template: any, body: string): boolean {
   const components: any[] = template.components ?? [];
   const text = (type: string) =>
     components.find((c) => String(c.type).toUpperCase() === type)?.text ?? null;
-  return (
-    text("HEADER") === CONFIRMATION_TEMPLATE_HEADER && text("BODY") === CONFIRMATION_TEMPLATE_BODY
-  );
+  return text("HEADER") === CONFIRMATION_TEMPLATE_HEADER && text("BODY") === body;
 }

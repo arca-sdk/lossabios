@@ -3,7 +3,11 @@
  * default runtime: only `fetch` and timers.
  */
 import { RESTAURANT_WHATSAPP } from "../../src/lib/booking";
-import { CONFIRMATION_TEMPLATE_LANGUAGE, CONFIRMATION_TEMPLATE_NAME } from "./confirmationTemplate";
+import {
+  CONFIRMATION_TEMPLATE_LANGUAGE,
+  CONFIRMATION_TEMPLATE_NAME,
+  CONFIRMATION_WITH_NOTES_TEMPLATE_NAME,
+} from "./confirmationTemplate";
 
 /** Convex exposes deployment env vars on `process.env`, without Node's types. */
 declare const process: { env: Record<string, string | undefined> };
@@ -14,6 +18,8 @@ export type YCloudConfig = {
   /** Sender: the restaurant's WhatsApp number connected to YCloud, E.164. */
   from: string;
   templateName: string;
+  /** Template for bookings with notes; it has a fifth variable. */
+  notesTemplateName: string;
   templateLanguage: string;
 };
 
@@ -28,6 +34,8 @@ export function readYCloudConfig(
     baseUrl: (env.YCLOUD_API_BASE_URL?.trim() || "https://api.ycloud.com/v2").replace(/\/+$/, ""),
     from: env.WHATSAPP_FROM?.trim() || `+${RESTAURANT_WHATSAPP}`,
     templateName: env.YCLOUD_TEMPLATE_NAME?.trim() || CONFIRMATION_TEMPLATE_NAME,
+    notesTemplateName:
+      env.YCLOUD_NOTES_TEMPLATE_NAME?.trim() || CONFIRMATION_WITH_NOTES_TEMPLATE_NAME,
     templateLanguage: env.YCLOUD_TEMPLATE_LANGUAGE?.trim() || CONFIRMATION_TEMPLATE_LANGUAGE,
   };
 }
@@ -128,7 +136,7 @@ function errorMessage(error: unknown): string {
  */
 export async function sendTemplateMessage(
   config: YCloudConfig,
-  message: { to: string; externalId: string; parameters: string[] },
+  message: { to: string; externalId: string; templateName: string; parameters: string[] },
 ): Promise<Exclude<YCloudResponse, { kind: "unreadable" }>> {
   const result = await ycloudRequest(config, "POST", "/whatsapp/messages/sendDirectly", {
     from: config.from,
@@ -136,7 +144,7 @@ export async function sendTemplateMessage(
     type: "template",
     externalId: message.externalId,
     template: {
-      name: config.templateName,
+      name: message.templateName,
       language: { code: config.templateLanguage },
       components: [
         {

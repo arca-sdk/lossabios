@@ -3,8 +3,12 @@ import {
   CONFIRMATION_TEMPLATE_BODY,
   CONFIRMATION_TEMPLATE_COMPONENTS,
   CONFIRMATION_TEMPLATE_EXAMPLE,
-  confirmationParameters,
+  CONFIRMATION_WITH_NOTES_TEMPLATE_BODY,
+  CONFIRMATION_WITH_NOTES_TEMPLATE_COMPONENTS,
+  CONFIRMATION_WITH_NOTES_TEMPLATE_EXAMPLE,
+  confirmationMessage,
 } from "../convex/lib/confirmationTemplate";
+import { MAX_PARTY_SIZE, NAME_MAX_LENGTH, NOTES_MAX_LENGTH } from "../convex/lib/reservationRules";
 import { mergeWhatsappStatus } from "../convex/lib/whatsappStatus";
 import { signYCloudPayload, verifyYCloudSignature } from "../convex/lib/ycloudSignature";
 import { readYCloudConfig, sendTemplateMessage, ycloudRequest } from "../convex/lib/ycloud";
@@ -66,40 +70,129 @@ describe("YCloud webhook signature", () => {
   });
 });
 
-describe("confirmation template", () => {
-  it("has four variables in order and matching samples", () => {
-    const variables = CONFIRMATION_TEMPLATE_BODY.match(/\{\{\d+\}\}/g);
-    expect(variables).toEqual(["{{1}}", "{{2}}", "{{3}}", "{{4}}"]);
-    expect(CONFIRMATION_TEMPLATE_EXAMPLE).toHaveLength(4);
-    // Meta rejects templates that start or end with a variable.
-    expect(CONFIRMATION_TEMPLATE_BODY.trim()).not.toMatch(/^\{\{|\}\}$/);
-    expect(CONFIRMATION_TEMPLATE_BODY.length).toBeLessThanOrEqual(1024);
+/** The message as the customer reads it. */
+function fill(body: string, parameters: string[]): string {
+  return body.replace(/\{\{(\d+)\}\}/g, (_, n) => parameters[Number(n) - 1]);
+}
+
+describe("confirmation templates", () => {
+  const templates = [
+    {
+      body: CONFIRMATION_TEMPLATE_BODY,
+      example: CONFIRMATION_TEMPLATE_EXAMPLE,
+      components: CONFIRMATION_TEMPLATE_COMPONENTS,
+      variables: ["{{1}}", "{{2}}", "{{3}}", "{{4}}"],
+    },
+    {
+      body: CONFIRMATION_WITH_NOTES_TEMPLATE_BODY,
+      example: CONFIRMATION_WITH_NOTES_TEMPLATE_EXAMPLE,
+      components: CONFIRMATION_WITH_NOTES_TEMPLATE_COMPONENTS,
+      variables: ["{{1}}", "{{2}}", "{{3}}", "{{4}}", "{{5}}"],
+    },
+  ];
+
+  it("have their variables in order and matching samples", () => {
+    for (const { body, example, variables } of templates) {
+      expect(body.match(/\{\{\d+\}\}/g)).toEqual(variables);
+      expect(example).toHaveLength(variables.length);
+      // Meta rejects templates that start or end with a variable.
+      expect(body.trim()).not.toMatch(/^\{\{|\}\}$/);
+      expect(body.length).toBeLessThanOrEqual(1024);
+    }
   });
 
-  it("avoids what makes Meta read it as a one-time password", () => {
-    expect(CONFIRMATION_TEMPLATE_BODY).not.toMatch(/c[oó]digo|🔑/i);
+  it("keep the text Meta approved for bookings without notes", () => {
+    // Changing it needs a new template name (see confirmationTemplate.ts).
+    expect(CONFIRMATION_TEMPLATE_BODY).toBe(
+      [
+        "Hola {{1}}, gracias por reservar en Los Sabios. Tu reserva está confirmada.",
+        "",
+        "Fecha: {{2}}",
+        "Hora: {{3}} hs",
+        "Personas: {{4}}",
+        "",
+        "Te guardamos la mesa hasta 15 minutos después del horario reservado. Si necesitás cambiar o cancelar la reserva, respondé a este mensaje.",
+      ].join("\n"),
+    );
   });
 
-  it("submits a static header and the body with samples", () => {
-    expect(CONFIRMATION_TEMPLATE_COMPONENTS).toEqual([
-      { type: "HEADER", format: "TEXT", text: "Reserva confirmada" },
-      {
-        type: "BODY",
-        text: CONFIRMATION_TEMPLATE_BODY,
-        example: { body_text: [CONFIRMATION_TEMPLATE_EXAMPLE] },
-      },
-    ]);
+  it("repeat the notes under the booking details", () => {
+    expect(CONFIRMATION_WITH_NOTES_TEMPLATE_BODY).toBe(
+      CONFIRMATION_TEMPLATE_BODY.replace("Personas: {{4}}", "Personas: {{4}}\nNotas: {{5}}"),
+    );
+  });
+
+  it("avoid what makes Meta read them as a one-time password", () => {
+    for (const { body } of templates) expect(body).not.toMatch(/c[oó]digo|🔑/i);
+  });
+
+  it("submit a static header and the body with samples", () => {
+    for (const { body, example, components } of templates) {
+      expect(components).toEqual([
+        { type: "HEADER", format: "TEXT", text: "Reserva confirmada" },
+        { type: "BODY", text: body, example: { body_text: [example] } },
+      ]);
+    }
+  });
+});
+
+describe("confirmationMessage", () => {
+  const booking = { name: "María", date: "2026-10-24", time: "21:00", people: 6 };
+
+  it("uses the template without notes when there are none", () => {
+    const expected = {
+      withNotes: false,
+      parameters: ["María", "sábado 24/10/2026", "21:00", "6 personas"],
+    };
+    expect(confirmationMessage(booking)).toEqual(expected);
+    expect(confirmationMessage({ ...booking, notes: " \n\t " })).toEqual(expected);
   });
 
   it("fills the parameters without newlines", () => {
+    expect(confirmationMessage({ ...booking, name: "  María \n González " }).parameters).toEqual([
+      "María González",
+      "sábado 24/10/2026",
+      "21:00",
+      "6 personas",
+    ]);
+  });
+
+  it("adds the notes on one line", () => {
     expect(
-      confirmationParameters({
-        name: "  María \n González ",
-        date: "2026-10-24",
-        time: "21:00",
-        people: 6,
+      confirmationMessage({
+        ...booking,
+        notes: "Es un cumpleaños\r\n\r\nUna silla   para bebé,\tgracias ",
       }),
-    ).toEqual(["María González", "sábado 24/10/2026", "21:00", "6 personas"]);
+    ).toEqual({
+      withNotes: true,
+      parameters: [
+        "María",
+        "sábado 24/10/2026",
+        "21:00",
+        "6 personas",
+        "Es un cumpleaños · Una silla para bebé, gracias",
+      ],
+    });
+  });
+
+  it("keeps notes of many short lines within the notes limit", () => {
+    const notes = Array.from({ length: NOTES_MAX_LENGTH / 2 }, () => "x").join("\n");
+    expect(notes.length).toBeLessThanOrEqual(NOTES_MAX_LENGTH);
+    const sent = confirmationMessage({ ...booking, notes }).parameters[4];
+    expect(sent).toBe(notes.replace(/\n/g, " "));
+  });
+
+  it("fits WhatsApp's 1024-character body with the longest values", () => {
+    const { parameters } = confirmationMessage({
+      name: "N".repeat(NAME_MAX_LENGTH),
+      date: "2026-10-21", // miércoles
+      time: "21:00",
+      people: MAX_PARTY_SIZE,
+      notes: "Ñ".repeat(NOTES_MAX_LENGTH),
+    });
+    expect(parameters[1]).toBe("miércoles 21/10/2026");
+    const text = fill(CONFIRMATION_WITH_NOTES_TEMPLATE_BODY, parameters);
+    expect(text.length).toBeLessThanOrEqual(1024);
   });
 });
 
@@ -108,13 +201,27 @@ describe("readYCloudConfig", () => {
     expect(readYCloudConfig({})).toBeNull();
   });
 
-  it("defaults to the restaurant number and the confirmation template", () => {
+  it("defaults to the restaurant number and the confirmation templates", () => {
     expect(readYCloudConfig({ YCLOUD_API_KEY: "k" })).toEqual({
       apiKey: "k",
       baseUrl: "https://api.ycloud.com/v2",
       from: "+5491128845383",
       templateName: "confirmacion_reserva",
+      notesTemplateName: "confirmacion_reserva_notas",
       templateLanguage: "es_AR",
+    });
+  });
+
+  it("lets the deployment point at newer templates", () => {
+    expect(
+      readYCloudConfig({
+        YCLOUD_API_KEY: "k",
+        YCLOUD_TEMPLATE_NAME: " confirmacion_reserva_v2 ",
+        YCLOUD_NOTES_TEMPLATE_NAME: "confirmacion_reserva_notas_v2",
+      }),
+    ).toMatchObject({
+      templateName: "confirmacion_reserva_v2",
+      notesTemplateName: "confirmacion_reserva_notas_v2",
     });
   });
 });
@@ -124,7 +231,8 @@ describe("sendTemplateMessage", () => {
   const message = {
     to: "+5491155551234",
     externalId: "reservation_1",
-    parameters: ["Ana", "sábado 24/10/2026", "20:00", "4 personas"],
+    templateName: "confirmacion_reserva_notas",
+    parameters: ["Ana", "sábado 24/10/2026", "20:00", "4 personas", "Sin TACC"],
   };
 
   afterEach(() => vi.unstubAllGlobals());
@@ -156,7 +264,7 @@ describe("sendTemplateMessage", () => {
       type: "template",
       externalId: "reservation_1",
       template: {
-        name: "confirmacion_reserva",
+        name: "confirmacion_reserva_notas",
         language: { code: "es_AR" },
         components: [
           {

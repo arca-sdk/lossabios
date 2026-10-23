@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { whatsappStatus } from "./schema";
-import { confirmationParameters } from "./lib/confirmationTemplate";
+import { confirmationMessage } from "./lib/confirmationTemplate";
 import { describeMessageError, readYCloudConfig, sendTemplateMessage } from "./lib/ycloud";
 import { mergeWhatsappStatus, parseYCloudStatus, type WhatsappStatus } from "./lib/whatsappStatus";
 
@@ -38,10 +38,12 @@ export const sendConfirmation = internalAction({
     }
 
     const attempts = reservation.whatsapp.attempts + 1;
+    const message = confirmationMessage(reservation);
     const result = await sendTemplateMessage(config, {
       to: reservation.phone,
       externalId: reservationId,
-      parameters: confirmationParameters(reservation),
+      templateName: message.withNotes ? config.notesTemplateName : config.templateName,
+      parameters: message.parameters,
     });
 
     if (result.kind === "ok") {

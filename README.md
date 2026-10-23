@@ -19,12 +19,17 @@ YCloud ──► POST <CONVEX_SITE_URL>/webhooks/ycloud (http.ts: verify signatu
 | --- | --- |
 | `convex/lib/reservationRules.ts` | Dates, party size and validation, shared by the form and the backend. The schedule comes from `src/lib/booking.ts` and closures from /admin (`bookingClosures`). |
 | `convex/lib/phone.ts` | Turns "011 15 2884-5383" and friends into `+5491128845383`. |
-| `convex/lib/confirmationTemplate.ts` | Text of the `confirmacion_reserva` WhatsApp template. |
+| `convex/lib/confirmationTemplate.ts` | Text of the WhatsApp templates: `confirmacion_reserva`, and `confirmacion_reserva_notas` for bookings with notes. |
 | `convex/reservations.ts` | `create` mutation, live `confirmation` query, and the admin's `listForDay` / `setStatus`. |
 | `src/routes/admin._authed._admin.reservas.tsx` | /admin/reservas: the day's bookings, failed confirmations, cancel. |
-| `convex/whatsapp.ts` | Sends the template, retries, applies status updates. |
+| `convex/whatsapp.ts` | Sends the right template, retries, applies status updates. |
 | `convex/http.ts` | YCloud webhook endpoint. |
-| `convex/ycloudSetup.ts` | One-shot setup: checks the number, submits the template, registers the webhook. |
+| `convex/ycloudSetup.ts` | One-shot setup: checks the number, submits the templates, registers the webhook. |
+
+When the customer leaves notes, the confirmation repeats them (`Notas: …`), so
+they know the notes were saved with the booking. WhatsApp doesn't accept empty
+template variables, so bookings without notes get the template without that
+line.
 
 Staff see each day's bookings in **/admin/reservas**, with the WhatsApp status
 of each confirmation. Every confirmation also appears in the WhatsApp Business
@@ -51,16 +56,18 @@ the unit tests in `src/` and `tests/`.
 2. **YCloud API key** → Convex dashboard, Production → Settings → Environment
    variables: `YCLOUD_API_KEY` = key from YCloud → Developers → API Keys.
 3. **Run the setup** (dashboard → Functions → `ycloudSetup:run` → Run, with `{}`).
-   It confirms `+5491128845383` is connected, submits the template to Meta
-   (or resubmits it if Meta rejected an older text) and registers
+   It confirms `+5491128845383` is connected, submits both templates to Meta
+   (or resubmits one if Meta rejected an older text) and registers
    `https://<deployment>.convex.site/webhooks/ycloud`. Its `nextSteps` output
    tells you what is left. Locally, run `npx convex run ycloudSetup:run`; it
    skips the webhook because YCloud can't reach your computer.
 4. **Webhook secret**: add `YCLOUD_WEBHOOK_SECRET` with the signing secret
    from YCloud → Developers → Webhooks (the setup never prints it).
-5. **Wait for Meta** to approve the template (minutes to a day). Re-run
-   `ycloudSetup:run` until `template.status` is `APPROVED`, then make a test
-   booking with your own number.
+5. **Wait for Meta** to approve the templates (minutes to a day). Re-run
+   `ycloudSetup:run` until every entry in `templates` is `APPROVED`, then make
+   a test booking with your own number, once without notes and once with
+   notes. Until `confirmacion_reserva_notas` is approved, bookings with notes
+   get no WhatsApp confirmation (the admin lists them as not delivered).
 6. Keep the YCloud wallet topped up: each confirmation is a Meta utility
    message (about US$0.026 in Argentina).
 
@@ -70,6 +77,7 @@ the unit tests in `src/` and `tests/`.
 | `YCLOUD_WEBHOOK_SECRET` | yes, for delivery status | none (webhooks answer 503) |
 | `WHATSAPP_FROM` | no | `+5491128845383` |
 | `YCLOUD_TEMPLATE_NAME` | no | `confirmacion_reserva` |
+| `YCLOUD_NOTES_TEMPLATE_NAME` | no | `confirmacion_reserva_notas` |
 | `YCLOUD_TEMPLATE_LANGUAGE` | no | `es_AR` |
 
 Abuse limits (in `convex/reservations.ts`): 3 bookings per phone number per

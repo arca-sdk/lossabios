@@ -1,17 +1,26 @@
 /**
- * The WhatsApp template used for booking confirmations. Meta has to approve
- * it before it can be sent. `npx convex run ycloudSetup:run` submits it
- * exactly as written here, and resubmits it if Meta rejected an older text.
+ * The WhatsApp templates used for booking confirmations: one for bookings
+ * without notes and one that repeats the customer's notes, so they see the
+ * notes were saved too. WhatsApp rejects empty parameters, which is why
+ * bookings without notes can't use the second one. Meta has to approve each
+ * template before it can be sent. `npx convex run ycloudSetup:run` submits
+ * them exactly as written here, and resubmits one if Meta rejected an older
+ * text.
  *
  * Meta's review is wary of anything that looks like a one-time password, so
  * the message carries no code: customers who need to change or cancel just
  * reply in the chat, and the restaurant sees who they are by their number.
  *
  * To change an approved text later, submit it under a new name and point
- * YCLOUD_TEMPLATE_NAME at it once Meta approves it, so live sends never use a
- * template that is still under review.
+ * YCLOUD_TEMPLATE_NAME (or YCLOUD_NOTES_TEMPLATE_NAME) at it once Meta
+ * approves it, so live sends never use a template that is still under review.
  */
-import { RESTAURANT_NAME, formatLongDate, formatPeople } from "./reservationRules";
+import {
+  NOTES_MAX_LENGTH,
+  RESTAURANT_NAME,
+  formatLongDate,
+  formatPeople,
+} from "./reservationRules";
 
 /**
  * `reserva_confirmada` was the first submission. Meta approved it with an
@@ -19,49 +28,88 @@ import { RESTAURANT_NAME, formatLongDate, formatPeople } from "./reservationRule
  * used with these four parameters.
  */
 export const CONFIRMATION_TEMPLATE_NAME = "confirmacion_reserva";
-/** Spanish (Argentina). */
+/** Sent instead when the customer left notes. */
+export const CONFIRMATION_WITH_NOTES_TEMPLATE_NAME = "confirmacion_reserva_notas";
+/** Spanish (Argentina), for both templates. */
 export const CONFIRMATION_TEMPLATE_LANGUAGE = "es_AR";
 
 /** Static header: no variables, so sends don't pass a header parameter. */
 export const CONFIRMATION_TEMPLATE_HEADER = "Reserva confirmada";
 
-export const CONFIRMATION_TEMPLATE_BODY = [
-  `Hola {{1}}, gracias por reservar en ${RESTAURANT_NAME}. Tu reserva está confirmada.`,
+const GREETING = `Hola {{1}}, gracias por reservar en ${RESTAURANT_NAME}. Tu reserva está confirmada.`;
+const DETAILS = ["Fecha: {{2}}", "Hora: {{3}} hs", "Personas: {{4}}"];
+const CLOSING =
+  "Te guardamos la mesa hasta 15 minutos después del horario reservado. Si necesitás cambiar o cancelar la reserva, respondé a este mensaje.";
+
+export const CONFIRMATION_TEMPLATE_BODY = [GREETING, "", ...DETAILS, "", CLOSING].join("\n");
+export const CONFIRMATION_WITH_NOTES_TEMPLATE_BODY = [
+  GREETING,
   "",
-  "Fecha: {{2}}",
-  "Hora: {{3}} hs",
-  "Personas: {{4}}",
+  ...DETAILS,
+  "Notas: {{5}}",
   "",
-  "Te guardamos la mesa hasta 15 minutos después del horario reservado. Si necesitás cambiar o cancelar la reserva, respondé a este mensaje.",
+  CLOSING,
 ].join("\n");
 
 /** Sample values Meta reviewers see next to the template. */
 export const CONFIRMATION_TEMPLATE_EXAMPLE = ["María", "sábado 24/10/2026", "21:00", "4 personas"];
-
-/** Components as YCloud's template API expects them. */
-export const CONFIRMATION_TEMPLATE_COMPONENTS = [
-  { type: "HEADER", format: "TEXT", text: CONFIRMATION_TEMPLATE_HEADER },
-  {
-    type: "BODY",
-    text: CONFIRMATION_TEMPLATE_BODY,
-    example: { body_text: [CONFIRMATION_TEMPLATE_EXAMPLE] },
-  },
+export const CONFIRMATION_WITH_NOTES_TEMPLATE_EXAMPLE = [
+  ...CONFIRMATION_TEMPLATE_EXAMPLE,
+  "Es un cumpleaños, si se puede una mesa cerca de la ventana",
 ];
 
+/** Components as YCloud's template API expects them. */
+export const CONFIRMATION_TEMPLATE_COMPONENTS = templateComponents(
+  CONFIRMATION_TEMPLATE_BODY,
+  CONFIRMATION_TEMPLATE_EXAMPLE,
+);
+export const CONFIRMATION_WITH_NOTES_TEMPLATE_COMPONENTS = templateComponents(
+  CONFIRMATION_WITH_NOTES_TEMPLATE_BODY,
+  CONFIRMATION_WITH_NOTES_TEMPLATE_EXAMPLE,
+);
+
+function templateComponents(body: string, example: string[]) {
+  return [
+    { type: "HEADER", format: "TEXT", text: CONFIRMATION_TEMPLATE_HEADER },
+    { type: "BODY", text: body, example: { body_text: [example] } },
+  ];
+}
+
 /**
- * Values for {{1}}…{{4}}, in order. WhatsApp rejects parameters that contain
- * newlines, tabs or long runs of spaces, so the name is flattened.
+ * Which template a booking gets, and its values for {{1}}…, in order.
+ * WhatsApp rejects parameters that contain newlines, tabs or long runs of
+ * spaces, so the name and notes are flattened onto one line.
  */
-export function confirmationParameters(reservation: {
+export function confirmationMessage(reservation: {
   name: string;
   date: string;
   time: string;
   people: number;
-}): string[] {
-  return [
+  notes?: string;
+}): { withNotes: boolean; parameters: string[] } {
+  const parameters = [
     reservation.name.replace(/\s+/g, " ").trim(),
     formatLongDate(reservation.date),
     reservation.time,
     formatPeople(reservation.people),
   ];
+  const notes = flattenNotes(reservation.notes ?? "");
+  return notes
+    ? { withNotes: true, parameters: [...parameters, notes] }
+    : { withNotes: false, parameters };
+}
+
+/**
+ * Joins the note's lines with " · ". If the separators would push it past
+ * NOTES_MAX_LENGTH (many short lines), they become plain spaces, which never
+ * make it longer than what the customer typed. That keeps the whole message
+ * within WhatsApp's 1024-character body.
+ */
+function flattenNotes(notes: string): string {
+  const lines = notes
+    .split(/[\r\n]+/)
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const joined = lines.join(" · ");
+  return joined.length <= NOTES_MAX_LENGTH ? joined : lines.join(" ");
 }
