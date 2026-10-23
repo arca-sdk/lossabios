@@ -280,7 +280,7 @@ function UpcomingView({ today }: { today: string }) {
         bookings={data?.bookings}
         truncated={
           data?.missingFrom
-            ? `Hay más reservas de las que la página puede mostrar juntas, así que faltan las del ${formatLongDate(data.missingFrom)} en adelante. En la vista por día se ven todas las de cada día. Avisale a quien mantiene la página.`
+            ? `Hay más reservas de las que la página puede mostrar juntas: faltan las del ${formatLongDate(data.missingFrom)} en adelante, y los totales y avisos de esta página cuentan solo los días que se ven. Para los demás, usá la vista por día. Avisale a quien mantiene la página.`
             : undefined
         }
       />
