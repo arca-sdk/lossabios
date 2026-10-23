@@ -85,6 +85,17 @@ export function AddBookingForm({
   const error = addErrorOf(add.error);
   const errorFor = (field: FieldName) =>
     error?.field === field ? [{ message: error.message }] : undefined;
+  const errorId = (field: FieldName) => `add-${field}-error`;
+  /** Points a field at its error, so screen readers read it on focus. */
+  const describedBy = (field: FieldName) =>
+    errorFor(field) ? errorId(field) : undefined;
+  /** Applies an edit, clearing the last error: it was about the old values. */
+  const edited =
+    <T,>(set: (value: T) => void) =>
+    (value: T) => {
+      if (add.isError) add.reset();
+      set(value);
+    };
 
   const clock = restaurantNow();
 
@@ -134,9 +145,10 @@ export function AddBookingForm({
                 maxLength={NAME_MAX_LENGTH}
                 value={name}
                 aria-invalid={Boolean(errorFor("name"))}
-                onChange={(event) => setName(event.target.value)}
+                aria-describedby={describedBy("name")}
+                onChange={(event) => edited(setName)(event.target.value)}
               />
-              <FieldError errors={errorFor("name")} />
+              <FieldError id={errorId("name")} errors={errorFor("name")} />
             </Field>
             <Field data-invalid={Boolean(errorFor("phone"))}>
               <FieldLabel htmlFor="add-phone">WhatsApp</FieldLabel>
@@ -148,9 +160,10 @@ export function AddBookingForm({
                 placeholder="11 2884-5383"
                 value={phone}
                 aria-invalid={Boolean(errorFor("phone"))}
-                onChange={(event) => setPhone(event.target.value)}
+                aria-describedby={describedBy("phone")}
+                onChange={(event) => edited(setPhone)(event.target.value)}
               />
-              <FieldError errors={errorFor("phone")} />
+              <FieldError id={errorId("phone")} errors={errorFor("phone")} />
             </Field>
           </div>
 
@@ -164,21 +177,23 @@ export function AddBookingForm({
                 min={clock.date}
                 value={date}
                 aria-invalid={Boolean(errorFor("date"))}
-                onChange={(event) => setDate(event.target.value)}
+                aria-describedby={describedBy("date")}
+                onChange={(event) => edited(setDate)(event.target.value)}
               />
-              <FieldError errors={errorFor("date")} />
+              <FieldError id={errorId("date")} errors={errorFor("date")} />
             </Field>
             <Field data-invalid={Boolean(errorFor("time"))}>
               <FieldLabel htmlFor="add-time">Hora</FieldLabel>
               <Select
                 value={time}
                 onValueChange={(value) => {
-                  if (value !== null) setTime(value);
+                  if (value !== null) edited(setTime)(value);
                 }}
               >
                 <SelectTrigger
                   id="add-time"
                   aria-invalid={Boolean(errorFor("time"))}
+                  aria-describedby={describedBy("time")}
                   className="w-full"
                 >
                   <SelectValue>{time || "Elegí un horario"}</SelectValue>
@@ -200,7 +215,7 @@ export function AddBookingForm({
                   ))}
                 </SelectContent>
               </Select>
-              <FieldError errors={errorFor("time")} />
+              <FieldError id={errorId("time")} errors={errorFor("time")} />
             </Field>
             <Field data-invalid={Boolean(errorFor("people"))}>
               <FieldLabel htmlFor="add-people">Personas</FieldLabel>
@@ -213,9 +228,10 @@ export function AddBookingForm({
                 max={STAFF_MAX_PARTY_SIZE}
                 value={people}
                 aria-invalid={Boolean(errorFor("people"))}
-                onChange={(event) => setPeople(event.target.value)}
+                aria-describedby={describedBy("people")}
+                onChange={(event) => edited(setPeople)(event.target.value)}
               />
-              <FieldError errors={errorFor("people")} />
+              <FieldError id={errorId("people")} errors={errorFor("people")} />
             </Field>
           </div>
 
@@ -227,12 +243,15 @@ export function AddBookingForm({
               placeholder="Ej.: cumpleaños, llegan con un cochecito"
               value={notes}
               aria-invalid={Boolean(errorFor("notes"))}
-              onChange={(event) => setNotes(event.target.value)}
+              aria-describedby={["add-notes-description", describedBy("notes")]
+                .filter(Boolean)
+                .join(" ")}
+              onChange={(event) => edited(setNotes)(event.target.value)}
             />
-            <FieldDescription className="text-xs">
+            <FieldDescription id="add-notes-description" className="text-xs">
               Solo las ve el equipo; no van en el WhatsApp.
             </FieldDescription>
-            <FieldError errors={errorFor("notes")} />
+            <FieldError id={errorId("notes")} errors={errorFor("notes")} />
           </Field>
 
           <Field orientation="horizontal">
