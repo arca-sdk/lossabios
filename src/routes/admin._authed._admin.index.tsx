@@ -68,16 +68,20 @@ type WhatsappStatus = Booking["whatsappStatus"];
 
 const SERVICES: Service[] = ["lunch", "dinner"];
 
-/** Best first: a booking counts as delivered if any of its sends arrived. */
+/**
+ * Best first: a booking counts as delivered if any of its sends arrived.
+ * "skipped" goes last: when a staff booking without a confirmation gets a
+ * repeat from /reserva, that repeat's send is the one to show.
+ */
 const DELIVERY_ORDER: WhatsappStatus[] = [
   "read",
   "delivered",
   "sent",
   "accepted",
   "queued",
-  "skipped",
   "failed",
   "not_configured",
+  "skipped",
 ];
 
 const DELIVERY_BADGES: Record<
