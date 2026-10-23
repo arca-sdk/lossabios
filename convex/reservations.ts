@@ -320,15 +320,19 @@ export const listUpcoming = query({
 
 /**
  * The booking `id` of `orgId` and the repeat submissions grouped under it,
- * which are the same table. Someone else's row reads as missing, not as
- * forbidden.
+ * which are the same table. A repeat's id stands for its whole booking, so
+ * the submissions of a table never end up with different statuses. Someone
+ * else's row reads as missing, not as forbidden.
  */
 async function bookingWithRepeats(
   ctx: QueryCtx,
   id: Id<"reservations">,
   orgId: string,
 ): Promise<Doc<"reservations">[]> {
-  const reservation = await ctx.db.get(id);
+  let reservation = await ctx.db.get(id);
+  if (reservation?.duplicateOf) {
+    reservation = (await ctx.db.get(reservation.duplicateOf)) ?? reservation;
+  }
   if (!reservation || reservation.orgId !== orgId) {
     throw new Error("Esa reserva ya no existe.");
   }
@@ -373,7 +377,7 @@ export const remove = mutation({
   handler: async (ctx, { id }) => {
     const { orgId } = await requireOrg(ctx);
     const rows = await bookingWithRepeats(ctx, id, orgId);
-    if (rows[0].status !== "cancelled") {
+    if (rows.some((row) => row.status !== "cancelled")) {
       throw new Error("Cancelá la reserva antes de eliminarla.");
     }
     for (const row of rows) {

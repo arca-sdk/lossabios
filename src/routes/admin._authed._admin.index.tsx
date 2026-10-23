@@ -245,34 +245,6 @@ function BookingsPage() {
   );
 }
 
-/**
- * Cancels, restores and deletes bookings, and tells each row whether its own
- * change is the one saving or failing.
- */
-function useBookingActions() {
-  const changeStatus = useConvexMutation(api.reservations.setStatus);
-  const setStatus = useMutation({ mutationFn: changeStatus });
-  const removeBooking = useConvexMutation(api.reservations.remove);
-  const remove = useMutation({ mutationFn: removeBooking });
-  return (booking: Booking) => {
-    const statusOfThis = setStatus.variables?.id === booking._id;
-    const removalOfThis = remove.variables?.id === booking._id;
-    return {
-      pending: setStatus.isPending && statusOfThis,
-      removing: remove.isPending && removalOfThis,
-      error:
-        setStatus.isError && statusOfThis
-          ? "No se pudo guardar. Revisá la conexión y probá de nuevo."
-          : remove.isError && removalOfThis
-            ? "No se pudo eliminar. Revisá la conexión y probá de nuevo."
-            : undefined,
-      onSetStatus: (status: "confirmed" | "cancelled") =>
-        setStatus.mutate({ id: booking._id, status }),
-      onRemove: () => remove.mutate({ id: booking._id }),
-    };
-  };
-}
-
 /** Every booking from today on: a summary of each day, then its bookings. */
 function UpcomingView({ today }: { today: string }) {
   // See the closures page: wait for the Clerk token, and "skip" rather than
@@ -284,7 +256,6 @@ function UpcomingView({ today }: { today: string }) {
       isAuthenticated ? { from: today } : "skip",
     ),
   );
-  const actionProps = useBookingActions();
   const days = groupByDate(data?.bookings ?? []);
 
   return (
@@ -395,11 +366,7 @@ function UpcomingView({ today }: { today: string }) {
                       </h2>
                       <ul className="divide-y">
                         {list.map((booking) => (
-                          <BookingRow
-                            key={booking._id}
-                            booking={booking}
-                            {...actionProps(booking)}
-                          />
+                          <BookingRow key={booking._id} booking={booking} />
                         ))}
                       </ul>
                     </section>
@@ -442,7 +409,6 @@ function DayView({ date, today }: { date: string; today: string }) {
     ),
   );
   const bookings = data?.bookings;
-  const actionProps = useBookingActions();
 
   return (
     <>
@@ -515,11 +481,7 @@ function DayView({ date, today }: { date: string; today: string }) {
               <CardContent>
                 <ul className="divide-y">
                   {list.map((booking) => (
-                    <BookingRow
-                      key={booking._id}
-                      booking={booking}
-                      {...actionProps(booking)}
-                    />
+                    <BookingRow key={booking._id} booking={booking} />
                   ))}
                 </ul>
               </CardContent>
@@ -583,21 +545,31 @@ function ListAlerts({
   );
 }
 
-function BookingRow({
-  booking,
-  pending,
-  removing,
-  error,
-  onSetStatus,
-  onRemove,
-}: {
-  booking: Booking;
-  pending: boolean;
-  removing: boolean;
-  error: string | undefined;
-  onSetStatus: (status: "confirmed" | "cancelled") => void;
-  onRemove: () => void;
-}) {
+/**
+ * One booking and its actions. Each row has its own mutations, so changes on
+ * several rows at once each keep their own pending state and error.
+ */
+function BookingRow({ booking }: { booking: Booking }) {
+  const changeStatus = useConvexMutation(api.reservations.setStatus);
+  const setStatus = useMutation({ mutationFn: changeStatus });
+  const removeBooking = useConvexMutation(api.reservations.remove);
+  const remove = useMutation({ mutationFn: removeBooking });
+  const pending = setStatus.isPending;
+  const removing = remove.isPending;
+  const error = setStatus.isError
+    ? "No se pudo guardar. Revisá la conexión y probá de nuevo."
+    : remove.isError
+      ? "No se pudo eliminar. Revisá la conexión y probá de nuevo."
+      : undefined;
+  const onSetStatus = (status: "confirmed" | "cancelled") => {
+    remove.reset();
+    setStatus.mutate({ id: booking._id, status });
+  };
+  const onRemove = () => {
+    setStatus.reset();
+    remove.mutate({ id: booking._id });
+  };
+
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const cancelled = booking.status === "cancelled";
