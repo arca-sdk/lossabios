@@ -32,8 +32,8 @@ app, in the chat with the customer, and their replies arrive there as usual.
 There is no reservation code: to change or cancel, customers reply in that
 chat, their number identifies the booking, and staff cancel it in the admin.
 Submitting the same phone, date and time again is saved as a repeat of the
-first booking (and re-sends the confirmation); the admin shows it under the
-original. (Meta's template review rejected a version with a
+first booking (and re-sends the confirmation); the admin shows one booking
+with the latest details and lists the earlier submissions under it. (Meta's template review rejected a version with a
 code, most likely because it looked like a one-time password.)
 
 ## Local development
@@ -56,8 +56,8 @@ the unit tests in `src/` and `tests/`.
    `https://<deployment>.convex.site/webhooks/ycloud`. Its `nextSteps` output
    tells you what is left. Locally, run `npx convex run ycloudSetup:run`; it
    skips the webhook because YCloud can't reach your computer.
-4. **Webhook secret**: add `YCLOUD_WEBHOOK_SECRET` with the value from
-   `nextSteps` (or YCloud → Developers → Webhooks).
+4. **Webhook secret**: add `YCLOUD_WEBHOOK_SECRET` with the signing secret
+   from YCloud → Developers → Webhooks (the setup never prints it).
 5. **Wait for Meta** to approve the template (minutes to a day). Re-run
    `ycloudSetup:run` until `template.status` is `APPROVED`, then make a test
    booking with your own number.

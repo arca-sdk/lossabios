@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupRepeats } from "../convex/lib/repeats";
+import { groupRepeats, latestSubmission } from "../convex/lib/repeats";
 
 describe("groupRepeats", () => {
   it("nests repeats under the booking they repeat, keeping the order", () => {
@@ -20,5 +20,22 @@ describe("groupRepeats", () => {
     expect(groupRepeats(rows)).toEqual([
       { _id: "x", duplicateOf: "gone", repeats: [] },
     ]);
+  });
+});
+
+describe("latestSubmission", () => {
+  it("is the booking itself when it has no repeats", () => {
+    const booking = { _creationTime: 1, people: 4, repeats: [] };
+    expect(latestSubmission(booking)).toBe(booking);
+  });
+
+  it("is the newest repeat, whatever the order", () => {
+    const newest = { _creationTime: 3, people: 8 };
+    const booking = {
+      _creationTime: 1,
+      people: 4,
+      repeats: [newest, { _creationTime: 2, people: 6 }],
+    };
+    expect(latestSubmission(booking)).toBe(newest);
   });
 });

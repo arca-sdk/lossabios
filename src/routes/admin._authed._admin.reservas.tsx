@@ -24,6 +24,7 @@ import {
 } from "@/lib/booking-closures";
 import { api } from "../../convex/_generated/api";
 import { formatWhatsappNumber } from "../../convex/lib/phone";
+import { latestSubmission } from "../../convex/lib/repeats";
 import {
   RESTAURANT_NAME,
   addDays,
@@ -37,7 +38,9 @@ export const Route = createFileRoute("/admin/_authed/_admin/reservas")({
   component: BookingsPage,
 });
 
-type Booking = FunctionReturnType<typeof api.reservations.listForDay>[number];
+type Booking = FunctionReturnType<
+  typeof api.reservations.listForDay
+>["bookings"][number];
 type WhatsappStatus = Booking["whatsappStatus"];
 
 const SERVICES: Service[] = ["lunch", "dinner"];
@@ -74,9 +77,16 @@ const submittedAt = new Intl.DateTimeFormat("es-AR", {
   minute: "2-digit",
 });
 
-/** The confirmation that got furthest, among the booking and its repeats. */
+/**
+ * The confirmation that got furthest among the booking and its repeats.
+ * Only those with the latest name and party size count: an earlier one for
+ * a different party doesn't confirm what the customer asked for last.
+ */
 function deliveryOf(booking: Booking): WhatsappStatus {
-  const statuses = [booking, ...booking.repeats].map((b) => b.whatsappStatus);
+  const latest = latestSubmission(booking);
+  const statuses = [booking, ...booking.repeats]
+    .filter((b) => b.name === latest.name && b.people === latest.people)
+    .map((b) => b.whatsappStatus);
   return DELIVERY_ORDER.find((s) => statuses.includes(s)) ?? "queued";
 }
 
@@ -103,12 +113,13 @@ function BookingsPage() {
   // See the closures page: wait for the Clerk token, and "skip" rather than
   // `enabled`, which the Convex adapter ignores.
   const { isAuthenticated } = useConvexAuth();
-  const { data: bookings, isError } = useQuery(
+  const { data, isError } = useQuery(
     convexQuery(
       api.reservations.listForDay,
       isAuthenticated ? { date } : "skip",
     ),
   );
+  const bookings = data?.bookings;
 
   const changeStatus = useConvexMutation(api.reservations.setStatus);
   const setStatus = useMutation({ mutationFn: changeStatus });
@@ -174,6 +185,17 @@ function BookingsPage() {
         </Alert>
       ) : null}
 
+      {data?.truncated ? (
+        <Alert variant="destructive">
+          <AlertTitle>Faltan reservas en esta lista</AlertTitle>
+          <AlertDescription>
+            Este día recibió más envíos de los que la página puede mostrar, así
+            que la lista y los totales están incompletos. Avisale a quien
+            mantiene la página.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
       {undelivered > 0 ? (
         <Alert variant="destructive">
           <AlertTitle>
@@ -193,7 +215,10 @@ function BookingsPage() {
           (b) => serviceOf(b.time) === service,
         );
         const confirmed = list.filter((b) => b.status === "confirmed");
-        const people = confirmed.reduce((sum, b) => sum + b.people, 0);
+        const people = confirmed.reduce(
+          (sum, b) => sum + latestSubmission(b).people,
+          0,
+        );
         return (
           <Card key={service}>
             <CardHeader>
@@ -254,7 +279,12 @@ function BookingRow({
   const cancelled = booking.status === "cancelled";
   const delivery = DELIVERY_BADGES[deliveryOf(booking)];
   const undelivered = !cancelled && isUndelivered(booking);
-  const summary = `${formatLongDate(date)} a las ${booking.time} hs, ${formatPeople(booking.people)}`;
+  // Show what the customer asked for last; earlier submissions go below.
+  const latest = latestSubmission(booking);
+  const earlier = [booking, ...booking.repeats]
+    .filter((submission) => submission !== latest)
+    .sort((a, b) => a._creationTime - b._creationTime);
+  const summary = `${formatLongDate(date)} a las ${booking.time} hs, ${formatPeople(latest.people)}`;
 
   return (
     <li className="flex flex-col gap-2 py-3">
@@ -268,10 +298,10 @@ function BookingRow({
           <span
             className={cancelled ? "font-medium line-through" : "font-medium"}
           >
-            {booking.name}
+            {latest.name}
           </span>
           <span className="text-sm text-muted-foreground">
-            {formatPeople(booking.people)}
+            {formatPeople(latest.people)}
           </span>
         </div>
         <a
@@ -282,8 +312,8 @@ function BookingRow({
         >
           {formatWhatsappNumber(booking.phone)}
         </a>
-        {booking.notes ? (
-          <p className="text-sm whitespace-pre-line">{booking.notes}</p>
+        {latest.notes ? (
+          <p className="text-sm whitespace-pre-line">{latest.notes}</p>
         ) : null}
         <div className="flex flex-wrap gap-1.5">
           {cancelled ? <Badge variant="outline">Cancelada</Badge> : null}
@@ -294,16 +324,22 @@ function BookingRow({
             WhatsApp: {delivery.label}
           </Badge>
         </div>
-        {booking.repeats.length > 0 ? (
-          <ul className="text-xs text-muted-foreground">
-            {booking.repeats.map((repeat) => (
-              <li key={repeat._id}>
-                La volvió a enviar el {submittedAt.format(repeat._creationTime)}{" "}
-                · {repeat.name} · {formatPeople(repeat.people)}
-                {repeat.notes ? ` · ${repeat.notes}` : ""}
-              </li>
-            ))}
-          </ul>
+        {earlier.length > 0 ? (
+          <div className="text-xs text-muted-foreground">
+            <p>
+              La envió {earlier.length + 1} veces; arriba está el último envío.
+              Los anteriores:
+            </p>
+            <ul>
+              {earlier.map((submission) => (
+                <li key={submission._id}>
+                  {submittedAt.format(submission._creationTime)} ·{" "}
+                  {submission.name} · {formatPeople(submission.people)}
+                  {submission.notes ? ` · ${submission.notes}` : ""}
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : null}
       </div>
 
@@ -312,7 +348,7 @@ function BookingRow({
           <a
             href={customerChatUrl(
               booking.phone,
-              `¡Hola ${booking.name}! Te escribimos de ${RESTAURANT_NAME}: tu reserva para el ${summary} está confirmada. ¡Te esperamos!`,
+              `¡Hola ${latest.name}! Te escribimos de ${RESTAURANT_NAME}: tu reserva para el ${summary} está confirmada. ¡Te esperamos!`,
             )}
             target="_blank"
             rel="noopener noreferrer"

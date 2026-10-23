@@ -17,6 +17,13 @@ describe("mergeWhatsappStatus", () => {
     expect(mergeWhatsappStatus("read", "delivered")).toBe("read");
   });
 
+  it("keeps what a webhook reported when a retry is queued", () => {
+    expect(mergeWhatsappStatus("queued", "queued")).toBe("queued");
+    expect(mergeWhatsappStatus("accepted", "queued")).toBe("accepted");
+    expect(mergeWhatsappStatus("delivered", "queued")).toBe("delivered");
+    expect(mergeWhatsappStatus("failed", "queued")).toBe("failed");
+  });
+
   it("lets failed override pending states but not delivery", () => {
     expect(mergeWhatsappStatus("sent", "failed")).toBe("failed");
     expect(mergeWhatsappStatus("accepted", "failed")).toBe("failed");
@@ -202,5 +209,59 @@ describe("sendTemplateMessage", () => {
       kind: "network",
       retryable: true,
     });
+  });
+
+  /** A response whose headers arrive but whose body breaks off. */
+  function stubBrokenBody(status: number) {
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.error(new TypeError("terminated"));
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(stream, { status })),
+    );
+  }
+
+  it("counts a 2xx whose body broke off as sent, so it isn't sent twice", async () => {
+    stubBrokenBody(200);
+    expect(await sendTemplateMessage(config, message)).toEqual({
+      kind: "ok",
+      status: 200,
+      body: null,
+    });
+  });
+
+  it("retries an error whose body broke off", async () => {
+    stubBrokenBody(503);
+    expect(await sendTemplateMessage(config, message)).toMatchObject({
+      kind: "network",
+      retryable: true,
+    });
+  });
+
+  it("gives up on a body that stalls", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: string, init: RequestInit) => {
+          const stream = new ReadableStream({
+            start(controller) {
+              init.signal!.addEventListener("abort", () =>
+                controller.error(new DOMException("aborted", "AbortError")),
+              );
+            },
+          });
+          return new Response(stream, { status: 503 });
+        }),
+      );
+      const result = sendTemplateMessage(config, message);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await result).toMatchObject({ kind: "network", retryable: true });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

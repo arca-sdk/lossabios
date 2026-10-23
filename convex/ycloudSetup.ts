@@ -141,11 +141,11 @@ export const run = internalAction({
       if (missingEvents.length) {
         nextSteps.push(`Enable ${missingEvents.join(", ")} on the YCloud webhook ${url}.`);
       }
+      // Never echo YCloud's `endpoint.secret`: this output stays in the
+      // dashboard's run history, and the secret lets anyone forge webhooks.
       if (!process.env.YCLOUD_WEBHOOK_SECRET) {
         nextSteps.push(
-          endpoint.secret
-            ? `Store the webhook signing secret: npx convex env set YCLOUD_WEBHOOK_SECRET ${endpoint.secret}  (add --prod for production)`
-            : "Copy the webhook signing secret from YCloud → Developers → Webhooks and run: npx convex env set YCLOUD_WEBHOOK_SECRET <secret>",
+          "Copy the webhook signing secret from YCloud → Developers → Webhooks and run: npx convex env set YCLOUD_WEBHOOK_SECRET <secret>  (add --prod for production)",
         );
       }
     }

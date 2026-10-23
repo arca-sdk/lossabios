@@ -45,31 +45,45 @@ export async function ycloudRequest(
   path: string,
   body?: unknown,
 ): Promise<YCloudResponse> {
+  const networkError = (what: string, error: unknown): YCloudResponse => ({
+    kind: "network",
+    message: `YCloud ${method} ${path} ${what}: ${error instanceof Error ? error.message : String(error)}`,
+    retryable: true,
+  });
+
+  // The timeout covers the body too: the connection can stall or break after
+  // the headers.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   let response: Response;
+  let text: string;
   try {
-    response = await fetch(`${config.baseUrl}${path}`, {
-      method,
-      headers: {
-        "X-API-Key": config.apiKey,
-        Accept: "application/json",
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: controller.signal,
-    });
-  } catch (error) {
-    return {
-      kind: "network",
-      message: `YCloud ${method} ${path} did not answer: ${error instanceof Error ? error.message : String(error)}`,
-      retryable: true,
-    };
+    try {
+      response = await fetch(`${config.baseUrl}${path}`, {
+        method,
+        headers: {
+          "X-API-Key": config.apiKey,
+          Accept: "application/json",
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } catch (error) {
+      return networkError("did not answer", error);
+    }
+    try {
+      text = await response.text();
+    } catch (error) {
+      // A 2xx already means YCloud took the request; retrying would send the
+      // message twice. Its webhooks still find the booking by externalId.
+      if (response.ok) return { kind: "ok", status: response.status, body: null };
+      return networkError("broke off mid-response", error);
+    }
   } finally {
     clearTimeout(timer);
   }
 
-  const text = await response.text();
   let json: any = null;
   try {
     json = text ? JSON.parse(text) : null;

@@ -168,6 +168,8 @@ export const confirmation = query({
 /**
  * The staff's view of one day (`YYYY-MM-DD`), by time. Repeat submissions are
  * grouped under the booking they repeat, so each table appears once.
+ * `truncated` means rows past the limit were left out (only spam gets there),
+ * so the admin can say the list and its totals are incomplete.
  */
 export const listForDay = query({
   args: { date: v.string() },
@@ -176,9 +178,10 @@ export const listForDay = query({
     const rows = await ctx.db
       .query("reservations")
       .withIndex("by_org_and_date_and_time", (q) => q.eq("orgId", orgId).eq("date", date))
-      .take(MAX_BOOKINGS_PER_DAY_LIST);
-    return groupRepeats(
-      rows.map((row) => ({
+      .take(MAX_BOOKINGS_PER_DAY_LIST + 1);
+    const truncated = rows.length > MAX_BOOKINGS_PER_DAY_LIST;
+    const bookings = groupRepeats(
+      rows.slice(0, MAX_BOOKINGS_PER_DAY_LIST).map((row) => ({
         _id: row._id,
         _creationTime: row._creationTime,
         duplicateOf: row.duplicateOf,
@@ -192,6 +195,7 @@ export const listForDay = query({
         whatsappError: row.whatsapp.error,
       })),
     );
+    return { bookings, truncated };
   },
 });
 

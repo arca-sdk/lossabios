@@ -58,13 +58,14 @@ export const sendConfirmation = internalAction({
 
     console.error(`WhatsApp confirmation attempt ${attempts} failed: ${result.message}`);
     const retry = result.retryable && attempts < MAX_ATTEMPTS;
-    await ctx.runMutation(internal.whatsapp.recordSendResult, {
+    const stored = await ctx.runMutation(internal.whatsapp.recordSendResult, {
       reservationId,
       status: retry ? "queued" : "failed",
       attempts,
       error: result.message,
     });
-    if (retry) {
+    // Not queued: a webhook showed YCloud got the message after all.
+    if (retry && stored === "queued") {
       await ctx.scheduler.runAfter(
         RETRY_DELAYS_MS[attempts - 1],
         internal.whatsapp.sendConfirmation,
@@ -87,13 +88,16 @@ export const recordSendResult = internalMutation({
     messageId: v.optional(v.string()),
     error: v.optional(v.string()),
   },
-  handler: async (ctx, args) => {
+  handler: async (ctx, args): Promise<WhatsappStatus | null> => {
     const reservation = await ctx.db.get(args.reservationId);
-    if (!reservation) return;
+    if (!reservation) return null;
     const current = reservation.whatsapp;
-    // A status webhook may have landed before this write; never move back.
+    // A status webhook may have landed before this write (it finds the
+    // booking by externalId); never move back. In particular, a lost response
+    // must not turn a message YCloud reported back into "queued" and send it
+    // again.
     const status =
-      args.status === "queued" || args.status === "not_configured"
+      args.status === "not_configured"
         ? args.status
         : mergeWhatsappStatus(current.status, args.status);
     await ctx.db.patch(args.reservationId, {
@@ -101,10 +105,12 @@ export const recordSendResult = internalMutation({
         status,
         attempts: args.attempts,
         messageId: args.messageId ?? current.messageId,
-        error: args.error ?? (status === "failed" ? current.error : undefined),
+        error:
+          status === "queued" || status === "failed" ? (args.error ?? current.error) : undefined,
         updatedAt: Date.now(),
       },
     });
+    return status;
   },
 });
 

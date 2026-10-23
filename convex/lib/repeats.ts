@@ -19,3 +19,17 @@ export function groupRepeats<T extends { _id: string; duplicateOf?: string }>(
     .filter((row) => !(row.duplicateOf && ids.has(row.duplicateOf)))
     .map((row) => ({ ...row, repeats: repeatsOf.get(row._id) ?? [] }));
 }
+
+/**
+ * The newest submission of a booking. Each submission got its own
+ * confirmation, so when a repeat changed the name or party size, its details
+ * are the ones the customer was told last.
+ */
+export function latestSubmission<T extends { _creationTime: number }>(
+  booking: T & { repeats: T[] },
+): T {
+  return booking.repeats.reduce<T>(
+    (latest, repeat) => (repeat._creationTime > latest._creationTime ? repeat : latest),
+    booking,
+  );
+}
