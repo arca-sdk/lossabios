@@ -40,8 +40,12 @@ function AdminShell() {
                 key={link.to}
                 to={link.to}
                 // "Reservas" is /admin itself; without `exact` it would stay
-                // highlighted on every admin page.
-                activeOptions={{ exact: link.to === "/admin" }}
+                // highlighted on every admin page. Its views differ only in
+                // the search (`?dia=`), which mustn't unhighlight it.
+                activeOptions={{
+                  exact: link.to === "/admin",
+                  includeSearch: false,
+                }}
                 className={navLinkClass}
               >
                 {link.label}

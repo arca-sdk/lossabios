@@ -1,6 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
+import type { Doc } from "./_generated/dataModel";
 import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
 import { reservationStatusValidator } from "./schema";
 import {
@@ -24,6 +25,8 @@ const MAX_BOOKINGS_PER_HOUR = 40;
 const HOUR_MS = 60 * 60 * 1000;
 /** Far more bookings than one day can hold. */
 const MAX_BOOKINGS_PER_DAY_LIST = 300;
+/** Far more bookings than the 90-day booking window holds without spam. */
+const MAX_UPCOMING_BOOKINGS_LIST = 1000;
 
 /** Shape of `ConvexError.data` thrown by `create`; the form shows `message`. */
 export type CreateReservationError = {
@@ -166,10 +169,32 @@ export const confirmation = query({
 });
 
 /**
- * The staff's view of one day (`YYYY-MM-DD`), by time. Repeat submissions are
- * grouped under the booking they repeat, so each table appears once.
- * `truncated` means rows past the limit were left out (only spam gets there),
- * so the admin can say the list and its totals are incomplete.
+ * What the admin shows of each row, with repeat submissions grouped under the
+ * booking they repeat, so each table appears once.
+ */
+function adminBookings(rows: Doc<"reservations">[]) {
+  return groupRepeats(
+    rows.map((row) => ({
+      _id: row._id,
+      _creationTime: row._creationTime,
+      duplicateOf: row.duplicateOf,
+      name: row.name,
+      phone: row.phone,
+      date: row.date,
+      time: row.time,
+      people: row.people,
+      notes: row.notes,
+      status: row.status,
+      whatsappStatus: row.whatsapp.status,
+      whatsappError: row.whatsapp.error,
+    })),
+  );
+}
+
+/**
+ * The staff's view of one day (`YYYY-MM-DD`), by time. `truncated` means rows
+ * past the limit were left out (only spam gets there), so the admin can say
+ * the list and its totals are incomplete.
  */
 export const listForDay = query({
   args: { date: v.string() },
@@ -180,22 +205,26 @@ export const listForDay = query({
       .withIndex("by_org_and_date_and_time", (q) => q.eq("orgId", orgId).eq("date", date))
       .take(MAX_BOOKINGS_PER_DAY_LIST + 1);
     const truncated = rows.length > MAX_BOOKINGS_PER_DAY_LIST;
-    const bookings = groupRepeats(
-      rows.slice(0, MAX_BOOKINGS_PER_DAY_LIST).map((row) => ({
-        _id: row._id,
-        _creationTime: row._creationTime,
-        duplicateOf: row.duplicateOf,
-        name: row.name,
-        phone: row.phone,
-        time: row.time,
-        people: row.people,
-        notes: row.notes,
-        status: row.status,
-        whatsappStatus: row.whatsapp.status,
-        whatsappError: row.whatsapp.error,
-      })),
-    );
-    return { bookings, truncated };
+    return { bookings: adminBookings(rows.slice(0, MAX_BOOKINGS_PER_DAY_LIST)), truncated };
+  },
+});
+
+/**
+ * Every booking from `from` (`YYYY-MM-DD`, the restaurant's today) onwards,
+ * by date and time, so the admin shows everything ahead at once. Cancelled
+ * bookings are included, like in `listForDay`. When `truncated`, the rows
+ * left out are the latest ones.
+ */
+export const listUpcoming = query({
+  args: { from: v.string() },
+  handler: async (ctx, { from }) => {
+    const orgId = await requireOrgId(ctx);
+    const rows = await ctx.db
+      .query("reservations")
+      .withIndex("by_org_and_date_and_time", (q) => q.eq("orgId", orgId).gte("date", from))
+      .take(MAX_UPCOMING_BOOKINGS_LIST + 1);
+    const truncated = rows.length > MAX_UPCOMING_BOOKINGS_LIST;
+    return { bookings: adminBookings(rows.slice(0, MAX_UPCOMING_BOOKINGS_LIST)), truncated };
   },
 });
 

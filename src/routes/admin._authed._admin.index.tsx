@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -18,8 +18,22 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  groupByDate,
+  serviceOf,
+  serviceTotals,
+  type ServiceTotals,
+} from "@/lib/admin-bookings";
+import {
   SERVICE_LABELS,
-  SERVICE_SLOTS,
+  formatClosureDay,
   type Service,
 } from "@/lib/booking-closures";
 import { api } from "../../convex/_generated/api";
@@ -35,11 +49,16 @@ import {
 } from "../../convex/lib/reservationRules";
 
 export const Route = createFileRoute("/admin/_authed/_admin/")({
+  // `?dia=YYYY-MM-DD` lists that day alone; without it, everything ahead.
+  validateSearch: (search: Record<string, unknown>): { dia?: string } =>
+    typeof search.dia === "string" && parseISODate(search.dia)
+      ? { dia: search.dia }
+      : {},
   component: BookingsPage,
 });
 
 type Booking = FunctionReturnType<
-  typeof api.reservations.listForDay
+  typeof api.reservations.listUpcoming
 >["bookings"][number];
 type WhatsappStatus = Booking["whatsappStatus"];
 
@@ -95,8 +114,17 @@ function isUndelivered(booking: Booking): boolean {
   return status === "failed" || status === "not_configured";
 }
 
-function serviceOf(time: string): Service {
-  return SERVICE_SLOTS.lunch.includes(time) ? "lunch" : "dinner";
+/** "sin reservas", or "3 reservas · 14 personas". */
+function formatTotals({ bookings, people }: ServiceTotals): string {
+  if (bookings === 0) return "sin reservas";
+  return `${bookings} ${bookings === 1 ? "reserva" : "reservas"} · ${formatPeople(people)}`;
+}
+
+/** "Hoy" for today, "Mañana" for tomorrow, nothing for later days. */
+function relativeDay(date: string, today: string): string | undefined {
+  if (date === today) return "Hoy";
+  if (date === addDays(today, 1)) return "Mañana";
+  return undefined;
 }
 
 /** Opens the chat with the customer, with `message` typed if given. */
@@ -105,28 +133,13 @@ function customerChatUrl(phone: string, message?: string): string {
   return message ? `${base}?text=${encodeURIComponent(message)}` : base;
 }
 
-/** Bookings made on the website, one day at a time. */
+const viewLinkClass =
+  "rounded-md px-3 py-1.5 text-muted-foreground transition-colors hover:text-foreground data-[status=active]:bg-background data-[status=active]:text-foreground data-[status=active]:shadow-sm";
+
+/** Bookings made on the website: everything ahead, or one day at a time. */
 function BookingsPage() {
+  const { dia } = Route.useSearch();
   const today = useMemo(() => restaurantNow().date, []);
-  const [date, setDate] = useState(today);
-
-  // See the closures page: wait for the Clerk token, and "skip" rather than
-  // `enabled`, which the Convex adapter ignores.
-  const { isAuthenticated } = useConvexAuth();
-  const { data, isError } = useQuery(
-    convexQuery(
-      api.reservations.listForDay,
-      isAuthenticated ? { date } : "skip",
-    ),
-  );
-  const bookings = data?.bookings;
-
-  const changeStatus = useConvexMutation(api.reservations.setStatus);
-  const setStatus = useMutation({ mutationFn: changeStatus });
-
-  const undelivered = (bookings ?? []).filter(
-    (b) => b.status === "confirmed" && isUndelivered(b),
-  ).length;
 
   return (
     <>
@@ -138,13 +151,232 @@ function BookingsPage() {
         </p>
       </div>
 
+      <nav
+        aria-label="Vista"
+        className="flex w-fit gap-1 rounded-lg bg-muted p-1 text-sm"
+      >
+        {/* `exact` compares the search too: active only on its own view. */}
+        <Link
+          to="/admin"
+          activeOptions={{ exact: true }}
+          className={viewLinkClass}
+        >
+          Próximas
+        </Link>
+        <Link
+          to="/admin"
+          search={{ dia: dia ?? today }}
+          activeOptions={{ exact: true }}
+          className={viewLinkClass}
+        >
+          Por día
+        </Link>
+      </nav>
+
+      {dia ? (
+        <DayView date={dia} today={today} />
+      ) : (
+        <UpcomingView today={today} />
+      )}
+    </>
+  );
+}
+
+/**
+ * Cancels and restores bookings, and tells each row whether its own change is
+ * the one saving or failing.
+ */
+function useBookingStatus() {
+  const changeStatus = useConvexMutation(api.reservations.setStatus);
+  const setStatus = useMutation({ mutationFn: changeStatus });
+  return (booking: Booking) => ({
+    pending: setStatus.isPending && setStatus.variables?.id === booking._id,
+    failed: setStatus.isError && setStatus.variables?.id === booking._id,
+    onSetStatus: (status: "confirmed" | "cancelled") =>
+      setStatus.mutate({ id: booking._id, status }),
+  });
+}
+
+/** Every booking from today on: a summary of each day, then its bookings. */
+function UpcomingView({ today }: { today: string }) {
+  // See the closures page: wait for the Clerk token, and "skip" rather than
+  // `enabled`, which the Convex adapter ignores.
+  const { isAuthenticated } = useConvexAuth();
+  const { data, isError } = useQuery(
+    convexQuery(
+      api.reservations.listUpcoming,
+      isAuthenticated ? { from: today } : "skip",
+    ),
+  );
+  const statusProps = useBookingStatus();
+  const days = groupByDate(data?.bookings ?? []);
+
+  return (
+    <>
+      <ListAlerts
+        isError={isError}
+        bookings={data?.bookings}
+        truncated={
+          data?.truncated
+            ? "Hay más reservas de las que la página puede mostrar juntas, así que faltan las de las últimas fechas. En la vista por día se ven todas las de cada día. Avisale a quien mantiene la página."
+            : undefined
+        }
+      />
+
+      {data === undefined ? (
+        isError ? null : (
+          <p className="text-sm text-muted-foreground">Cargando…</p>
+        )
+      ) : days.length === 0 ? (
+        <Card>
+          <CardContent>
+            <p className="text-sm text-muted-foreground">
+              No hay reservas de hoy en adelante.
+            </p>
+          </CardContent>
+        </Card>
+      ) : (
+        <>
+          <Card>
+            <CardHeader>
+              <CardTitle>Resumen</CardTitle>
+              <CardDescription>
+                Personas y reservas confirmadas de cada servicio. Tocá un día
+                para ir a sus reservas.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Día</TableHead>
+                    {SERVICES.map((service) => (
+                      <TableHead key={service}>
+                        {SERVICE_LABELS[service]}
+                      </TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {days.map((day) => (
+                    <TableRow key={day.date}>
+                      {/* Wraps on phones, so the three columns fit. */}
+                      <TableCell className="whitespace-normal">
+                        <a
+                          href={`#dia-${day.date}`}
+                          className="font-medium capitalize underline-offset-4 hover:underline"
+                        >
+                          {formatClosureDay(day.date)}
+                        </a>
+                        {relativeDay(day.date, today) ? (
+                          <span className="block text-xs text-muted-foreground">
+                            {relativeDay(day.date, today)}
+                          </span>
+                        ) : null}
+                      </TableCell>
+                      {SERVICES.map((service) => (
+                        <TotalsCell
+                          key={service}
+                          totals={serviceTotals(day.bookings, service)}
+                        />
+                      ))}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+
+          {days.map((day) => (
+            <Card
+              key={day.date}
+              id={`dia-${day.date}`}
+              className="scroll-mt-4"
+            >
+              <CardHeader>
+                <CardTitle className="capitalize">
+                  {[relativeDay(day.date, today), formatLongDate(day.date)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </CardTitle>
+                <CardDescription>
+                  {SERVICES.map(
+                    (service) =>
+                      `${SERVICE_LABELS[service]}: ${formatTotals(serviceTotals(day.bookings, service))}`,
+                  ).join(". ")}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-4">
+                {SERVICES.map((service) => {
+                  const list = day.bookings.filter(
+                    (b) => serviceOf(b.time) === service,
+                  );
+                  if (list.length === 0) return null;
+                  return (
+                    <section key={service}>
+                      <h2 className="text-sm font-semibold text-muted-foreground">
+                        {SERVICE_LABELS[service]}
+                      </h2>
+                      <ul className="divide-y">
+                        {list.map((booking) => (
+                          <BookingRow
+                            key={booking._id}
+                            booking={booking}
+                            {...statusProps(booking)}
+                          />
+                        ))}
+                      </ul>
+                    </section>
+                  );
+                })}
+              </CardContent>
+            </Card>
+          ))}
+        </>
+      )}
+    </>
+  );
+}
+
+function TotalsCell({ totals }: { totals: ServiceTotals }) {
+  if (totals.bookings === 0) {
+    return <TableCell className="text-muted-foreground">—</TableCell>;
+  }
+  return (
+    <TableCell className="tabular-nums">
+      <span className="font-medium">{formatPeople(totals.people)}</span>
+      <span className="block text-xs text-muted-foreground">
+        {totals.bookings} {totals.bookings === 1 ? "reserva" : "reservas"}
+      </span>
+    </TableCell>
+  );
+}
+
+/** One day at a time, past days included. */
+function DayView({ date, today }: { date: string; today: string }) {
+  const navigate = Route.useNavigate();
+  const goTo = (next: string) =>
+    navigate({ search: { dia: next }, replace: true });
+
+  const { isAuthenticated } = useConvexAuth();
+  const { data, isError } = useQuery(
+    convexQuery(
+      api.reservations.listForDay,
+      isAuthenticated ? { date } : "skip",
+    ),
+  );
+  const bookings = data?.bookings;
+  const statusProps = useBookingStatus();
+
+  return (
+    <>
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
           variant="outline"
           size="icon"
           aria-label="Día anterior"
-          onClick={() => setDate(addDays(date, -1))}
+          onClick={() => goTo(addDays(date, -1))}
         >
           <ChevronLeft />
         </Button>
@@ -153,7 +385,7 @@ function BookingsPage() {
           aria-label="Fecha"
           value={date}
           onChange={(event) => {
-            if (parseISODate(event.target.value)) setDate(event.target.value);
+            if (parseISODate(event.target.value)) goTo(event.target.value);
           }}
           className="w-auto"
         />
@@ -162,12 +394,12 @@ function BookingsPage() {
           variant="outline"
           size="icon"
           aria-label="Día siguiente"
-          onClick={() => setDate(addDays(date, 1))}
+          onClick={() => goTo(addDays(date, 1))}
         >
           <ChevronRight />
         </Button>
         {date !== today ? (
-          <Button type="button" variant="ghost" onClick={() => setDate(today)}>
+          <Button type="button" variant="ghost" onClick={() => goTo(today)}>
             Hoy
           </Button>
         ) : null}
@@ -176,6 +408,72 @@ function BookingsPage() {
         </span>
       </div>
 
+      <ListAlerts
+        isError={isError}
+        bookings={bookings}
+        truncated={
+          data?.truncated
+            ? "Este día recibió más envíos de los que la página puede mostrar, así que la lista y los totales están incompletos. Avisale a quien mantiene la página."
+            : undefined
+        }
+      />
+
+      {SERVICES.map((service) => {
+        const list = (bookings ?? []).filter(
+          (b) => serviceOf(b.time) === service,
+        );
+        const totals = serviceTotals(list, service);
+        return (
+          <Card key={service}>
+            <CardHeader>
+              <CardTitle>{SERVICE_LABELS[service]}</CardTitle>
+              <CardDescription>
+                {bookings === undefined
+                  ? "Cargando…"
+                  : totals.bookings === 0
+                    ? "Sin reservas."
+                    : formatTotals(totals)}
+              </CardDescription>
+            </CardHeader>
+            {list.length > 0 ? (
+              <CardContent>
+                <ul className="divide-y">
+                  {list.map((booking) => (
+                    <BookingRow
+                      key={booking._id}
+                      booking={booking}
+                      {...statusProps(booking)}
+                    />
+                  ))}
+                </ul>
+              </CardContent>
+            ) : null}
+          </Card>
+        );
+      })}
+    </>
+  );
+}
+
+/**
+ * Why the list can't be trusted (it didn't load, or `truncated` says what's
+ * missing), and how many customers didn't get their confirmation.
+ */
+function ListAlerts({
+  isError,
+  bookings,
+  truncated,
+}: {
+  isError: boolean;
+  bookings: Booking[] | undefined;
+  truncated: string | undefined;
+}) {
+  const undelivered = (bookings ?? []).filter(
+    (b) => b.status === "confirmed" && isUndelivered(b),
+  ).length;
+
+  return (
+    <>
       {isError ? (
         <Alert variant="destructive">
           <AlertTitle>No se pudieron cargar las reservas</AlertTitle>
@@ -185,14 +483,10 @@ function BookingsPage() {
         </Alert>
       ) : null}
 
-      {data?.truncated ? (
+      {truncated ? (
         <Alert variant="destructive">
           <AlertTitle>Faltan reservas en esta lista</AlertTitle>
-          <AlertDescription>
-            Este día recibió más envíos de los que la página puede mostrar, así
-            que la lista y los totales están incompletos. Avisale a quien
-            mantiene la página.
-          </AlertDescription>
+          <AlertDescription>{truncated}</AlertDescription>
         </Alert>
       ) : null}
 
@@ -209,68 +503,17 @@ function BookingsPage() {
           </AlertDescription>
         </Alert>
       ) : null}
-
-      {SERVICES.map((service) => {
-        const list = (bookings ?? []).filter(
-          (b) => serviceOf(b.time) === service,
-        );
-        const confirmed = list.filter((b) => b.status === "confirmed");
-        const people = confirmed.reduce(
-          (sum, b) => sum + latestSubmission(b).people,
-          0,
-        );
-        return (
-          <Card key={service}>
-            <CardHeader>
-              <CardTitle>{SERVICE_LABELS[service]}</CardTitle>
-              <CardDescription>
-                {bookings === undefined
-                  ? "Cargando…"
-                  : confirmed.length === 0
-                    ? "Sin reservas."
-                    : `${confirmed.length} ${confirmed.length === 1 ? "reserva" : "reservas"} · ${formatPeople(people)}`}
-              </CardDescription>
-            </CardHeader>
-            {list.length > 0 ? (
-              <CardContent>
-                <ul className="divide-y">
-                  {list.map((booking) => (
-                    <BookingRow
-                      key={booking._id}
-                      booking={booking}
-                      date={date}
-                      pending={
-                        setStatus.isPending &&
-                        setStatus.variables?.id === booking._id
-                      }
-                      failed={
-                        setStatus.isError &&
-                        setStatus.variables?.id === booking._id
-                      }
-                      onSetStatus={(status) =>
-                        setStatus.mutate({ id: booking._id, status })
-                      }
-                    />
-                  ))}
-                </ul>
-              </CardContent>
-            ) : null}
-          </Card>
-        );
-      })}
     </>
   );
 }
 
 function BookingRow({
   booking,
-  date,
   pending,
   failed,
   onSetStatus,
 }: {
   booking: Booking;
-  date: string;
   pending: boolean;
   failed: boolean;
   onSetStatus: (status: "confirmed" | "cancelled") => void;
@@ -284,7 +527,7 @@ function BookingRow({
   const earlier = [booking, ...booking.repeats]
     .filter((submission) => submission !== latest)
     .sort((a, b) => a._creationTime - b._creationTime);
-  const summary = `${formatLongDate(date)} a las ${booking.time} hs, ${formatPeople(latest.people)}`;
+  const summary = `${formatLongDate(booking.date)} a las ${booking.time} hs, ${formatPeople(latest.people)}`;
 
   return (
     <li className="flex flex-col gap-2 py-3">

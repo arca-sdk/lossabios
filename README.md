@@ -20,8 +20,8 @@ YCloud ──► POST <CONVEX_SITE_URL>/webhooks/ycloud (http.ts: verify signatu
 | `convex/lib/reservationRules.ts` | Dates, party size and validation, shared by the form and the backend. The schedule comes from `src/lib/booking.ts` and closures from /admin (`bookingClosures`). |
 | `convex/lib/phone.ts` | Turns "011 15 2884-5383" and friends into `+5491128845383`. |
 | `convex/lib/confirmationTemplate.ts` | Text of the WhatsApp templates: `confirmacion_reserva`, and `confirmacion_reserva_notas` for bookings with notes. |
-| `convex/reservations.ts` | `create` mutation, live `confirmation` query, and the admin's `listForDay` / `setStatus`. |
-| `src/routes/admin._authed._admin.index.tsx` | /admin, the admin's home: the day's bookings, failed confirmations, cancel. |
+| `convex/reservations.ts` | `create` mutation, live `confirmation` query, and the admin's `listUpcoming` / `listForDay` / `setStatus`. |
+| `src/routes/admin._authed._admin.index.tsx` | /admin, the admin's home: every booking ahead (or one day's, `?dia=`), failed confirmations, cancel. |
 | `convex/whatsapp.ts` | Sends the right template, retries, applies status updates. |
 | `convex/http.ts` | YCloud webhook endpoint. |
 | `convex/ycloudSetup.ts` | One-shot setup: checks the number, submits the templates, registers the webhook. |
@@ -31,8 +31,10 @@ they know the notes were saved with the booking. WhatsApp doesn't accept empty
 template variables, so bookings without notes get the template without that
 line.
 
-Staff see each day's bookings in **/admin**, with the WhatsApp status
-of each confirmation. Every confirmation also appears in the WhatsApp Business
+Staff see every booking from today on in **/admin**: a summary of each day's
+people and bookings per service, then each day's bookings, with the WhatsApp
+status of each confirmation. **Por día** shows any single day, past ones
+included. Every confirmation also appears in the WhatsApp Business
 app, in the chat with the customer, and their replies arrive there as usual.
 There is no reservation code: to change or cancel, customers reply in that
 chat, their number identifies the booking, and staff cancel it in the admin.
