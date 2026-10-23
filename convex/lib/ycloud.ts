@@ -1,0 +1,135 @@
+/**
+ * Minimal YCloud REST client (https://docs.ycloud.com). Runs in Convex's
+ * default runtime: only `fetch` and timers.
+ */
+import { RESTAURANT_WHATSAPP } from "../../src/lib/booking";
+import { CONFIRMATION_TEMPLATE_LANGUAGE, CONFIRMATION_TEMPLATE_NAME } from "./confirmationTemplate";
+
+/** Convex exposes deployment env vars on `process.env`, without Node's types. */
+declare const process: { env: Record<string, string | undefined> };
+
+export type YCloudConfig = {
+  apiKey: string;
+  baseUrl: string;
+  /** Sender: the restaurant's WhatsApp number connected to YCloud, E.164. */
+  from: string;
+  templateName: string;
+  templateLanguage: string;
+};
+
+/** Reads the Convex environment; null when YCLOUD_API_KEY is not set. */
+export function readYCloudConfig(
+  env: Record<string, string | undefined> = process.env,
+): YCloudConfig | null {
+  const apiKey = env.YCLOUD_API_KEY?.trim();
+  if (!apiKey) return null;
+  return {
+    apiKey,
+    baseUrl: (env.YCLOUD_API_BASE_URL?.trim() || "https://api.ycloud.com/v2").replace(/\/+$/, ""),
+    from: env.WHATSAPP_FROM?.trim() || `+${RESTAURANT_WHATSAPP}`,
+    templateName: env.YCLOUD_TEMPLATE_NAME?.trim() || CONFIRMATION_TEMPLATE_NAME,
+    templateLanguage: env.YCLOUD_TEMPLATE_LANGUAGE?.trim() || CONFIRMATION_TEMPLATE_LANGUAGE,
+  };
+}
+
+export type YCloudResponse =
+  | { kind: "ok"; status: number; body: any }
+  | { kind: "error"; status: number; message: string; retryable: boolean }
+  | { kind: "network"; message: string; retryable: true };
+
+const TIMEOUT_MS = 15_000;
+
+export async function ycloudRequest(
+  config: YCloudConfig,
+  method: "GET" | "POST" | "PATCH",
+  path: string,
+  body?: unknown,
+): Promise<YCloudResponse> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await fetch(`${config.baseUrl}${path}`, {
+      method,
+      headers: {
+        "X-API-Key": config.apiKey,
+        Accept: "application/json",
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch (error) {
+    return {
+      kind: "network",
+      message: `YCloud ${method} ${path} did not answer: ${error instanceof Error ? error.message : String(error)}`,
+      retryable: true,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const text = await response.text();
+  let json: any = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    // Non-JSON body (e.g. a proxy error page); keep the text for the message.
+  }
+  if (response.ok) return { kind: "ok", status: response.status, body: json };
+
+  const apiError = json?.error;
+  // YCloud often repeats Meta's message in both fields; show it once.
+  const detail =
+    [...new Set([apiError?.code, apiError?.message, apiError?.whatsappApiError?.message])]
+      .filter(Boolean)
+      .join(" · ") || text.slice(0, 300);
+  return {
+    kind: "error",
+    status: response.status,
+    message: `YCloud ${method} ${path} → HTTP ${response.status}: ${detail}`,
+    retryable: response.status === 429 || response.status >= 500,
+  };
+}
+
+/**
+ * Sends a template message through YCloud's direct endpoint: YCloud submits
+ * it to WhatsApp during the request, so Meta's verdict (or its error) comes
+ * back in the response instead of only through a later webhook. It still
+ * runs in a background action, so customers never wait for it.
+ *
+ * YCloud's queued endpoint (`POST /whatsapp/messages`) suits bulk sends:
+ * it absorbs bursts and applies unsubscribe/block lists. Neither endpoint
+ * confirms delivery; that arrives through the `whatsapp.message.updated`
+ * webhook. `externalId` lets those webhooks find the booking.
+ */
+export function sendTemplateMessage(
+  config: YCloudConfig,
+  message: { to: string; externalId: string; parameters: string[] },
+): Promise<YCloudResponse> {
+  return ycloudRequest(config, "POST", "/whatsapp/messages/sendDirectly", {
+    from: config.from,
+    to: message.to,
+    type: "template",
+    externalId: message.externalId,
+    template: {
+      name: config.templateName,
+      language: { code: config.templateLanguage },
+      components: [
+        {
+          type: "body",
+          parameters: message.parameters.map((text) => ({ type: "text", text })),
+        },
+      ],
+    },
+  });
+}
+
+/** Error summary from a YCloud message object (status `failed`). */
+export function describeMessageError(message: any): string | undefined {
+  if (!message || typeof message !== "object") return undefined;
+  const parts = [message.errorCode, message.errorMessage, message.whatsappApiError?.message].filter(
+    Boolean,
+  );
+  return parts.length ? parts.join(" · ") : undefined;
+}

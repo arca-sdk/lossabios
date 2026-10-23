@@ -19,6 +19,22 @@ export const closureReasonValidator = v.union(
   v.literal("closed"),
 );
 
+/**
+ * Delivery state of the WhatsApp confirmation, from YCloud.
+ * - queued: saved, the send action hasn't run yet (or is retrying).
+ * - accepted/sent/delivered/read/failed: YCloud's message status.
+ * - not_configured: no YCLOUD_API_KEY on this deployment, nothing was sent.
+ */
+export const whatsappStatus = v.union(
+  v.literal("queued"),
+  v.literal("accepted"),
+  v.literal("sent"),
+  v.literal("delivered"),
+  v.literal("read"),
+  v.literal("failed"),
+  v.literal("not_configured"),
+);
+
 export default defineSchema({
   /**
    * Services of a specific day that can't be booked online. One row per
@@ -35,4 +51,36 @@ export default defineSchema({
     /** Clerk user id of whoever created it; informational only. */
     createdBy: v.string(),
   }).index("by_org_and_date", ["orgId", "date"]),
+
+  /** Bookings made on /reserva, confirmed on the spot (`reservations.ts`). */
+  reservations: defineTable({
+    name: v.string(),
+    /** WhatsApp number in E.164, e.g. "+5491128845383". */
+    phone: v.string(),
+    /** Restaurant-local date, `YYYY-MM-DD`. */
+    date: v.string(),
+    /** Slot start, `HH:MM`. */
+    time: v.string(),
+    people: v.number(),
+    notes: v.optional(v.string()),
+    status: v.union(v.literal("confirmed"), v.literal("cancelled")),
+    /**
+     * Set when the same phone, date and time was already booked: the same
+     * table submitted again, not a second one. Never exposed to the browser.
+     */
+    duplicateOf: v.optional(v.id("reservations")),
+    whatsapp: v.object({
+      status: whatsappStatus,
+      /** YCloud message id, used to match status webhooks. */
+      messageId: v.optional(v.string()),
+      attempts: v.number(),
+      /** Last error from YCloud or WhatsApp, for the Convex dashboard. */
+      error: v.optional(v.string()),
+      updatedAt: v.number(),
+    }),
+  })
+    .index("by_phone", ["phone"])
+    .index("by_phone_and_slot", ["phone", "date", "time"])
+    .index("by_date_and_time", ["date", "time"])
+    .index("by_whatsapp_message", ["whatsapp.messageId"]),
 });

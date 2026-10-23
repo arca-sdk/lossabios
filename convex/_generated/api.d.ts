@@ -11,6 +11,16 @@
 import type * as access from "../access.js";
 import type * as auth from "../auth.js";
 import type * as bookingClosures from "../bookingClosures.js";
+import type * as http from "../http.js";
+import type * as lib_confirmationTemplate from "../lib/confirmationTemplate.js";
+import type * as lib_phone from "../lib/phone.js";
+import type * as lib_reservationRules from "../lib/reservationRules.js";
+import type * as lib_whatsappStatus from "../lib/whatsappStatus.js";
+import type * as lib_ycloud from "../lib/ycloud.js";
+import type * as lib_ycloudSignature from "../lib/ycloudSignature.js";
+import type * as reservations from "../reservations.js";
+import type * as whatsapp from "../whatsapp.js";
+import type * as ycloudSetup from "../ycloudSetup.js";
 
 import type {
   ApiFromModules,
@@ -22,6 +32,16 @@ declare const fullApi: ApiFromModules<{
   access: typeof access;
   auth: typeof auth;
   bookingClosures: typeof bookingClosures;
+  http: typeof http;
+  "lib/confirmationTemplate": typeof lib_confirmationTemplate;
+  "lib/phone": typeof lib_phone;
+  "lib/reservationRules": typeof lib_reservationRules;
+  "lib/whatsappStatus": typeof lib_whatsappStatus;
+  "lib/ycloud": typeof lib_ycloud;
+  "lib/ycloudSignature": typeof lib_ycloudSignature;
+  reservations: typeof reservations;
+  whatsapp: typeof whatsapp;
+  ycloudSetup: typeof ycloudSetup;
 }>;
 
 /**

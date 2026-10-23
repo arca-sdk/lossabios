@@ -1,19 +1,61 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { convexQuery } from "@convex-dev/react-query";
 import { useQuery } from "@tanstack/react-query";
 import { useForm, useStore } from "@tanstack/react-form";
 import { Link, createFileRoute } from "@tanstack/react-router";
+import { ConvexError } from "convex/values";
 import { es } from "react-day-picker/locale";
 import {
+  AlertTriangle,
   ArrowLeft,
   CalendarDays,
+  Check,
+  CheckCircle2,
   Clock,
+  Loader2,
   MessageCircle,
   NotebookPen,
+  Smartphone,
   User,
   Users,
 } from "lucide-react";
 
+import { api } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
+import type { CreateReservationError } from "../../convex/reservations";
+import {
+  formatWhatsappNumber,
+  normalizeWhatsappNumber,
+} from "../../convex/lib/phone";
+import {
+  BOOKING_WINDOW_DAYS,
+  MAX_PARTY_SIZE,
+  MIN_PARTY_SIZE,
+  MIN_PARTY_SIZE_MESSAGE,
+  NAME_MAX_LENGTH,
+  NOTES_MAX_LENGTH,
+  addDays,
+  formatLongDate,
+  formatPeople,
+  formatShortDate,
+  isPastSlot,
+  restaurantNow,
+  validateDate,
+  validateName,
+  validatePeople,
+  validateTime,
+  weekdayOf,
+} from "../../convex/lib/reservationRules";
+import { ClosureNotice } from "@/components/closure-notice";
+import {
+  CLOSED_WEEKDAYS,
+  DINNER_SLOTS,
+  LUNCH_SLOTS,
+  buildWhatsappUrl,
+  parseLocalDate,
+  toLocalISODate,
+} from "@/lib/booking";
+import { findClosure, isClosedSlot } from "@/lib/booking-closures";
 import { buttonVariants } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import {
@@ -46,24 +88,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { ClosureNotice } from "@/components/closure-notice";
-import {
-  CLOSED_WEEKDAYS,
-  DINNER_SLOTS,
-  LUNCH_SLOTS,
-  buildWhatsappUrl,
-  parseLocalDate,
-  toLocalISODate,
-  todayISO,
-} from "@/lib/booking";
-import {
-  closedSlotMessage,
-  findClosure,
-  isClosedSlot,
-  type BookingClosure,
-} from "@/lib/booking-closures";
 import { cn } from "@/lib/utils";
-import { api } from "../../convex/_generated/api";
 
 export const Route = createFileRoute("/reserva")({
   head: () => ({
@@ -85,15 +110,17 @@ export const Route = createFileRoute("/reserva")({
 /* --------------------------------------------------------------------------
  * Configuration
  *
- * The name mirrors the one displayed in `menu.tsx`; the WhatsApp number and
- * schedule live in `@/lib/booking`, shared with the admin.
+ * The schedule lives in `@/lib/booking` and the closures staff set in /admin
+ * come from Convex (`@/lib/booking-closures` words them). Party-size limits
+ * and validation live in `convex/lib/reservationRules.ts`, shared with the
+ * backend that confirms the booking.
  * ------------------------------------------------------------------------ */
-const RESTAURANT_NAME = "Los Sabios";
 
-const MIN_PARTY_SIZE = 4;
 const PARTY_SIZE_PRESET_COUNT = 10;
 const CUSTOM_PARTY_SIZE_VALUE = "custom";
-const MIN_PARTY_SIZE_MESSAGE = `Solo tomamos reservas de ${MIN_PARTY_SIZE} o más personas.`;
+
+/** After this long without an answer, offer WhatsApp as a way out. */
+const SLOW_SUBMIT_MS = 15_000;
 
 const brandText = "text-[#5a4830]";
 const brandAccent = "text-[#7c6344]";
@@ -107,9 +134,12 @@ const labelClass = cn(
 );
 const fieldErrorClass =
   "border-[#a13d2a]/60 focus:border-[#a13d2a]/70 focus:ring-[#a13d2a]/25";
+const noticeClass =
+  "rounded-lg border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-3";
 
 type ReservaFormValues = {
   name: string;
+  phone: string;
   date: string;
   time: string;
   people: string;
@@ -118,102 +148,56 @@ type ReservaFormValues = {
 
 const defaultReservaFormValues: ReservaFormValues = {
   name: "",
+  phone: "",
   date: "",
   time: "",
   people: String(MIN_PARTY_SIZE),
   notes: "",
 };
 
-/* --------------------------------------------------------------------------
- * Date helpers (the shared ones live in `@/lib/booking`)
- * ------------------------------------------------------------------------ */
-function maxDateISO(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 90);
-  return toLocalISODate(d);
-}
-
-function formatDisplayDate(iso: string): string {
-  const d = parseLocalDate(iso);
-  if (!d) return iso;
-  const day = String(d.getDate()).padStart(2, "0");
-  const month = String(d.getMonth() + 1).padStart(2, "0");
-  return `${day}/${month}/${d.getFullYear()}`;
-}
-
-/* --------------------------------------------------------------------------
- * Message builder
- *
- * Produces the exact text body sent to WhatsApp. Kept pure so it can also
- * be rendered in the on-page preview without duplicating logic.
- * ------------------------------------------------------------------------ */
-function buildMessage(input: {
+/** A booking the backend accepted; drives the confirmation screen. */
+type ConfirmedBooking = {
+  reservationId: Id<"reservations">;
+  phone: string;
   name: string;
   date: string;
   time: string;
   people: number;
-  notes: string;
-}): string {
-  const peopleLabel =
-    input.people === 1 ? "1 persona" : `${input.people} personas`;
+};
 
-  const lines = [
-    `¡Hola! Quiero hacer una reserva en ${RESTAURANT_NAME} 🍽️`,
-    "",
-    `👤 Nombre: ${input.name.trim()}`,
-    `📅 Fecha: ${formatDisplayDate(input.date)}`,
-    `⏰ Hora: ${input.time}`,
-    `👥 Personas: ${peopleLabel}`,
-  ];
+/* --------------------------------------------------------------------------
+ * WhatsApp links to the restaurant (questions, and the fallback when the
+ * automatic confirmation can't be delivered).
+ * ------------------------------------------------------------------------ */
 
-  if (input.notes.trim()) {
-    lines.push(`📝 Notas: ${input.notes.trim()}`);
-  }
-
-  return lines.join("\n") + "\n";
+/** Inline link that opens a WhatsApp chat with `message` already typed. */
+function WhatsappInquiryLink({
+  message,
+  children,
+}: {
+  message: string;
+  children: ReactNode;
+}) {
+  return (
+    <a
+      href={buildWhatsappUrl(message)}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="font-semibold underline underline-offset-2"
+    >
+      {children}
+    </a>
+  );
 }
 
-function validateName(value: string): string | undefined {
-  return value.trim() ? undefined : "Ingresá tu nombre.";
+function validatePhone(value: string): string | undefined {
+  const result = normalizeWhatsappNumber(value);
+  return result.ok ? undefined : result.error;
 }
 
-function validateDate(
-  value: string,
-  minDate: string,
-  maxDate: string,
-): string | undefined {
-  if (!value) return "Elegí una fecha.";
-
-  const parsedDate = parseLocalDate(value);
-  if (!parsedDate || value < minDate || value > maxDate) {
-    return "Elegí una fecha disponible.";
-  }
-
-  if (CLOSED_WEEKDAYS.has(parsedDate.getDay())) {
-    return "Los martes el restaurante está cerrado. Elegí otra fecha.";
-  }
-
-  return undefined;
-}
-
-function validateTime(
-  value: string,
-  closure: BookingClosure | undefined,
-): string | undefined {
-  if (!value) return "Elegí un horario.";
-
-  if (closure && isClosedSlot(closure, value)) {
-    return closedSlotMessage(closure);
-  }
-
-  return undefined;
-}
-
-function validatePeople(value: string): string | undefined {
-  const peopleNum = Number(value);
-  return Number.isInteger(peopleNum) && peopleNum >= MIN_PARTY_SIZE
-    ? undefined
-    : MIN_PARTY_SIZE_MESSAGE;
+function validatePeopleInput(value: string): string | undefined {
+  if (!value.trim()) return MIN_PARTY_SIZE_MESSAGE;
+  return validatePeople(Number(value));
 }
 
 function getErrorMessage(errors: unknown[]): string | undefined {
@@ -231,56 +215,20 @@ function toFieldErrors(error: string | undefined) {
   return error ? [{ message: error }] : undefined;
 }
 
+/** Message for a failed `reservations.create` call. */
+function submitErrorMessage(error: unknown): string {
+  if (error instanceof ConvexError) {
+    const data = error.data as Partial<CreateReservationError> | undefined;
+    if (data?.message) return data.message;
+  }
+  return "No pudimos confirmar la reserva. Revisá tu conexión e intentá de nuevo, o escribinos por WhatsApp.";
+}
+
 /* --------------------------------------------------------------------------
  * Component
  * ------------------------------------------------------------------------ */
 function Reserva() {
-  const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
-  const [isCustomPeopleSelected, setIsCustomPeopleSelected] = useState(false);
-
-  const minDate = useMemo(todayISO, []);
-  const maxDate = useMemo(maxDateISO, []);
-  const minBookingDate = useMemo(() => parseLocalDate(minDate), [minDate]);
-  const maxBookingDate = useMemo(() => parseLocalDate(maxDate), [maxDate]);
-
-  const form = useForm({
-    defaultValues: defaultReservaFormValues,
-  });
-
-  const values = useStore(form.store, (state) => state.values);
-  const selectedDate = useMemo(
-    () => (values.date ? parseLocalDate(values.date) : null),
-    [values.date],
-  );
-  const isClosedDay = selectedDate
-    ? CLOSED_WEEKDAYS.has(selectedDate.getDay())
-    : false;
-  // Closures staff set in /admin. While they load (and if Convex can't be
-  // reached) the form books as if there were none: every booking is still
-  // confirmed by hand on WhatsApp.
-  const { data: closures } = useQuery(
-    convexQuery(api.bookingClosures.listUpcoming, { from: minDate }),
-  );
-  const slotClosure = findClosure(closures, values.date);
-  const peopleNum = Number(values.people);
-  const hasValidPeople =
-    Number.isInteger(peopleNum) && peopleNum >= MIN_PARTY_SIZE;
-  const canPreview =
-    !validateName(values.name) &&
-    !validateDate(values.date, minDate, maxDate) &&
-    !validateTime(values.time, slotClosure) &&
-    hasValidPeople;
-
-  const whatsappMessage = canPreview
-    ? buildMessage({
-        name: values.name,
-        date: values.date,
-        time: values.time,
-        people: peopleNum,
-        notes: values.notes,
-      })
-    : null;
-  const whatsappUrl = whatsappMessage ? buildWhatsappUrl(whatsappMessage) : null;
+  const [confirmed, setConfirmed] = useState<ConfirmedBooking | null>(null);
 
   return (
     <div
@@ -340,504 +288,817 @@ function Reserva() {
               brandAccent,
             )}
           >
-            Completá tus datos y te llevamos a WhatsApp para enviarnos el
-            pedido. Confirmamos la reserva por ese mismo chat.
+            Completá tus datos y tu reserva queda confirmada al instante. Te
+            enviamos la confirmación por WhatsApp.
           </p>
         </header>
 
-        {/* ----- Form card ----- */}
-        <Card className="border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
-          <CardHeader>
-            <CardTitle className={cn("text-xl", brandText)}>
-              Datos de la reserva
-            </CardTitle>
-            <CardDescription className={brandAccent}>
-              Todos los campos son obligatorios salvo las notas.
-            </CardDescription>
-          </CardHeader>
+        {confirmed ? (
+          <ReservationConfirmed
+            booking={confirmed}
+            onNewBooking={() => setConfirmed(null)}
+          />
+        ) : (
+          <ReservationForm
+            onConfirmed={(booking) => {
+              setConfirmed(booking);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
 
-          <CardContent>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                void form.handleSubmit();
+function ReservationForm({
+  onConfirmed,
+}: {
+  onConfirmed: (booking: ConfirmedBooking) => void;
+}) {
+  const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
+  const [isCustomPeopleSelected, setIsCustomPeopleSelected] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [isSlow, setIsSlow] = useState(false);
+  const slowTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Public pages have no Convex provider (see __root.tsx); the router's
+  // client sends the mutation.
+  const { convexClient } = Route.useRouteContext();
+
+  // The restaurant's "now" decides which dates and slots can be booked.
+  const clock = useMemo(() => restaurantNow(), []);
+  const minDate = clock.date;
+  const maxDate = useMemo(
+    () => addDays(clock.date, BOOKING_WINDOW_DAYS),
+    [clock.date],
+  );
+
+  // Closures staff set in /admin. While they load (or if Convex can't be
+  // reached) every slot is offered; `reservations.create` checks them again
+  // and the form shows its message on the time field.
+  const { data: closures } = useQuery(
+    convexQuery(api.bookingClosures.listUpcoming, { from: minDate }),
+  );
+
+  const form = useForm({
+    defaultValues: defaultReservaFormValues,
+    onSubmit: async ({ value }) => {
+      setSubmitError(null);
+      setIsSlow(false);
+      slowTimer.current = setTimeout(() => setIsSlow(true), SLOW_SUBMIT_MS);
+      try {
+        const people = Number(value.people);
+        const result = await convexClient.mutation(api.reservations.create, {
+          name: value.name,
+          phone: value.phone,
+          date: value.date,
+          time: value.time,
+          people,
+          notes: value.notes || undefined,
+        });
+        onConfirmed({
+          reservationId: result.reservationId,
+          phone: result.phone,
+          name: value.name.trim(),
+          date: value.date,
+          time: value.time,
+          people,
+        });
+      } catch (error) {
+        setSubmitError(submitErrorMessage(error));
+      } finally {
+        if (slowTimer.current) clearTimeout(slowTimer.current);
+        setIsSlow(false);
+      }
+    },
+  });
+
+  const values = useStore(form.store, (state) => state.values);
+  const isSubmitting = useStore(form.store, (state) => state.isSubmitting);
+  const selectedDate = useMemo(
+    () => (values.date ? parseLocalDate(values.date) : null),
+    [values.date],
+  );
+  const selectedWeekday = values.date ? weekdayOf(values.date) : null;
+  const isClosedDay =
+    selectedWeekday !== null && CLOSED_WEEKDAYS.has(selectedWeekday);
+  const slotClosure = findClosure(closures, values.date);
+  const isUnavailableSlot = (slot: string) =>
+    isClosedSlot(slotClosure, slot) || isPastSlot(values.date, slot, clock);
+
+  return (
+    <Card className="border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
+      <CardHeader>
+        <CardTitle className={cn("text-xl", brandText)}>
+          Datos de la reserva
+        </CardTitle>
+        <CardDescription className={brandAccent}>
+          Todos los campos son obligatorios salvo las notas.
+        </CardDescription>
+      </CardHeader>
+
+      <CardContent>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            void form.handleSubmit();
+          }}
+          noValidate
+          className="space-y-5"
+        >
+          <FieldGroup>
+            {/* Name */}
+            <form.Field
+              name="name"
+              validators={{
+                onChange: ({ value }) => validateName(value),
+                onSubmit: ({ value }) => validateName(value),
               }}
-              noValidate
-              className="space-y-5"
             >
-              <FieldGroup>
-                {/* Name */}
-                <form.Field
-                  name="name"
-                  validators={{
-                    onChange: ({ value }) => validateName(value),
-                    onSubmit: ({ value }) => validateName(value),
-                  }}
-                >
-                  {(field) => {
-                    const error = getErrorMessage(field.state.meta.errors);
+              {(field) => {
+                const error = getErrorMessage(field.state.meta.errors);
 
-                    return (
-                      <Field data-invalid={Boolean(error)}>
-                        <FieldLabel htmlFor={field.name} className={labelClass}>
-                          <User className="size-4" aria-hidden="true" />
-                          Nombre
-                        </FieldLabel>
-                        <Input
-                          id={field.name}
-                          name={field.name}
-                          type="text"
-                          autoComplete="name"
-                          required
-                          maxLength={60}
-                          value={field.state.value}
-                          onBlur={field.handleBlur}
-                          onChange={(e) => field.handleChange(e.target.value)}
-                          placeholder="Ej: María González"
-                          aria-invalid={Boolean(error)}
-                          aria-describedby={error ? "name-error" : undefined}
-                          className={cn(fieldClass, error && fieldErrorClass)}
-                        />
-                        <FieldError
-                          id="name-error"
-                          className="mt-1 text-xs font-medium text-[#a13d2a]"
-                          errors={toFieldErrors(error)}
-                        />
-                      </Field>
-                    );
-                  }}
-                </form.Field>
+                return (
+                  <Field data-invalid={Boolean(error)}>
+                    <FieldLabel htmlFor={field.name} className={labelClass}>
+                      <User className="size-4" aria-hidden="true" />
+                      Nombre
+                    </FieldLabel>
+                    <Input
+                      id={field.name}
+                      name={field.name}
+                      type="text"
+                      autoComplete="name"
+                      required
+                      maxLength={NAME_MAX_LENGTH}
+                      value={field.state.value}
+                      onBlur={field.handleBlur}
+                      onChange={(e) => field.handleChange(e.target.value)}
+                      placeholder="Ej: María González"
+                      aria-invalid={Boolean(error)}
+                      aria-describedby={error ? "name-error" : undefined}
+                      className={cn(fieldClass, error && fieldErrorClass)}
+                    />
+                    <FieldError
+                      id="name-error"
+                      className="mt-1 text-xs font-medium text-[#a13d2a]"
+                      errors={toFieldErrors(error)}
+                    />
+                  </Field>
+                );
+              }}
+            </form.Field>
 
-                {/* Date + Time */}
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <form.Field
-                    name="date"
-                    validators={{
-                      onChange: ({ value }) =>
-                        validateDate(value, minDate, maxDate),
-                      onSubmit: ({ value }) =>
-                        validateDate(value, minDate, maxDate),
-                    }}
-                  >
-                    {(field) => {
-                      const error = getErrorMessage(field.state.meta.errors);
+            {/* WhatsApp number */}
+            <form.Field
+              name="phone"
+              validators={{
+                // Don't flag a half-typed number; check once the customer
+                // leaves the field, then live while they fix it.
+                onChange: ({ value, fieldApi }) =>
+                  fieldApi.state.meta.isBlurred
+                    ? validatePhone(value)
+                    : undefined,
+                onBlur: ({ value }) => validatePhone(value),
+                onSubmit: ({ value }) => validatePhone(value),
+              }}
+            >
+              {(field) => {
+                const error = getErrorMessage(field.state.meta.errors);
+                const normalized = normalizeWhatsappNumber(field.state.value);
 
-                      return (
-                        <Field data-invalid={Boolean(error)}>
-                          <FieldLabel
-                            htmlFor={field.name}
-                            className={labelClass}
-                          >
-                            <CalendarDays
-                              className="size-4"
-                              aria-hidden="true"
-                            />
-                            Fecha
-                          </FieldLabel>
-                          <input
-                            type="hidden"
-                            name={field.name}
-                            value={field.state.value}
-                          />
-                          <Popover
-                            open={isDatePickerOpen}
-                            onOpenChange={setIsDatePickerOpen}
-                          >
-                            <PopoverTrigger
-                              id={field.name}
-                              type="button"
-                              aria-invalid={Boolean(error)}
-                              aria-describedby={
-                                error ? "date-error" : undefined
-                              }
-                              className={cn(
-                                fieldClass,
-                                "flex h-10 items-center justify-between text-left font-normal",
-                                !field.state.value && "text-[#7c6344]/50",
-                                error && fieldErrorClass,
-                              )}
-                            >
-                              <span>
-                                {field.state.value
-                                  ? formatDisplayDate(field.state.value)
-                                  : "Elegí una fecha"}
-                              </span>
-                              <CalendarDays
-                                className="size-4 opacity-70"
-                                aria-hidden="true"
-                              />
-                            </PopoverTrigger>
-                            <PopoverContent
-                              align="start"
-                              className="w-auto border-[#7c6344]/15 bg-white/95 p-0 text-[#5a4830]"
-                            >
-                              <Calendar
-                                mode="single"
-                                locale={es}
-                                selected={selectedDate ?? undefined}
-                                onSelect={(next) => {
-                                  if (!next) return;
-                                  field.handleChange(toLocalISODate(next));
-                                  setIsDatePickerOpen(false);
-                                }}
-                                disabled={(day) =>
-                                  (minBookingDate !== null &&
-                                    day < minBookingDate) ||
-                                  (maxBookingDate !== null &&
-                                    day > maxBookingDate) ||
-                                  CLOSED_WEEKDAYS.has(day.getDay())
-                                }
-                                className="bg-transparent text-[#5a4830]"
-                                buttonVariant="ghost"
-                              />
-                            </PopoverContent>
-                          </Popover>
-                          <FieldError
-                            id="date-error"
-                            className="mt-1 text-xs font-medium text-[#a13d2a]"
-                            errors={toFieldErrors(error)}
-                          />
-                          {!error && !field.state.value && (
-                            <FieldDescription className="mt-1 text-xs text-[#7c6344]/70">
-                              Elegí una fecha disponible. Los martes está
-                              cerrado.
-                            </FieldDescription>
-                          )}
-                          {!error && isClosedDay && (
-                            <FieldError className="mt-1 text-xs font-medium text-[#a13d2a]">
-                              Los martes el restaurante está cerrado.
-                            </FieldError>
-                          )}
-                          {!error && slotClosure && (
-                            <FieldDescription className="mt-1 rounded-md border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-2 text-xs leading-relaxed text-[#7c6344]">
-                              <ClosureNotice closure={slotClosure} />
-                            </FieldDescription>
-                          )}
-                        </Field>
-                      );
-                    }}
-                  </form.Field>
+                return (
+                  <Field data-invalid={Boolean(error)}>
+                    <FieldLabel htmlFor={field.name} className={labelClass}>
+                      <Smartphone className="size-4" aria-hidden="true" />
+                      WhatsApp
+                    </FieldLabel>
+                    <Input
+                      id={field.name}
+                      name={field.name}
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      required
+                      maxLength={25}
+                      value={field.state.value}
+                      onBlur={field.handleBlur}
+                      onChange={(e) => field.handleChange(e.target.value)}
+                      placeholder="Ej: 11 2884-5383"
+                      aria-invalid={Boolean(error)}
+                      aria-describedby={
+                        error ? "phone-error" : "phone-description"
+                      }
+                      className={cn(fieldClass, error && fieldErrorClass)}
+                    />
+                    <FieldError
+                      id="phone-error"
+                      className="mt-1 text-xs font-medium text-[#a13d2a]"
+                      errors={toFieldErrors(error)}
+                    />
+                    {!error && (
+                      <FieldDescription
+                        id="phone-description"
+                        className="mt-1 text-xs text-[#7c6344]/70"
+                      >
+                        {normalized.ok
+                          ? `Te enviamos la confirmación al ${formatWhatsappNumber(normalized.e164)}.`
+                          : "Te enviamos la confirmación de la reserva a este número."}
+                      </FieldDescription>
+                    )}
+                  </Field>
+                );
+              }}
+            </form.Field>
 
-                  <form.Field
-                    name="time"
-                    validators={{
-                      // Also re-run when the date changes, so a slot picked
-                      // before choosing a date with closed slots gets flagged.
-                      // The empty check is left to submit so picking a date
-                      // first doesn't flag the untouched time field.
-                      onChangeListenTo: ["date"],
-                      onChange: ({ value, fieldApi }) =>
-                        value
-                          ? validateTime(
-                              value,
-                              findClosure(
-                                closures,
-                                fieldApi.form.getFieldValue("date"),
-                              ),
-                            )
-                          : undefined,
-                      onSubmit: ({ value, fieldApi }) =>
-                        validateTime(
-                          value,
-                          findClosure(
-                            closures,
-                            fieldApi.form.getFieldValue("date"),
-                          ),
-                        ),
-                    }}
-                  >
-                    {(field) => {
-                      const error = getErrorMessage(field.state.meta.errors);
+            {/* Date + Time */}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <form.Field
+                name="date"
+                validators={{
+                  onChange: ({ value }) => validateDate(value, clock),
+                  onSubmit: ({ value }) => validateDate(value, clock),
+                }}
+              >
+                {(field) => {
+                  const error = getErrorMessage(field.state.meta.errors);
 
-                      return (
-                        <Field data-invalid={Boolean(error)}>
-                          <FieldLabel
-                            htmlFor={field.name}
-                            className={labelClass}
-                          >
-                            <Clock className="size-4" aria-hidden="true" />
-                            Hora
-                          </FieldLabel>
-                          <Select
-                            value={field.state.value}
-                            onValueChange={(value) => {
-                              if (value === null) return;
-                              field.handleChange(value);
-                            }}
-                            disabled={isClosedDay}
-                          >
-                            <SelectTrigger
-                              id={field.name}
-                              onBlur={field.handleBlur}
-                              aria-invalid={Boolean(error)}
-                              aria-describedby={
-                                error ? "time-error" : undefined
-                              }
-                              className={cn(
-                                fieldClass,
-                                error && fieldErrorClass,
-                              )}
-                            >
-                              <SelectValue>
-                                {field.state.value || "Elegí un horario"}
-                              </SelectValue>
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectGroup>
-                                <SelectLabel>Almuerzo</SelectLabel>
-                                {LUNCH_SLOTS.map((slot) => (
-                                  <SelectItem
-                                    key={slot}
-                                    value={slot}
-                                    disabled={isClosedSlot(slotClosure, slot)}
-                                  >
-                                    {slot}
-                                  </SelectItem>
-                                ))}
-                              </SelectGroup>
-                              <SelectGroup>
-                                <SelectLabel>Cena</SelectLabel>
-                                {DINNER_SLOTS.map((slot) => (
-                                  <SelectItem
-                                    key={slot}
-                                    value={slot}
-                                    disabled={isClosedSlot(slotClosure, slot)}
-                                  >
-                                    {slot}
-                                  </SelectItem>
-                                ))}
-                              </SelectGroup>
-                            </SelectContent>
-                          </Select>
-                          <FieldError
-                            id="time-error"
-                            className="mt-1 text-xs font-medium text-[#a13d2a]"
-                            errors={toFieldErrors(error)}
-                          />
-                          {!error && !values.date && (
-                            <FieldDescription className="mt-1 text-xs text-[#7c6344]/70">
-                              Podés elegir el horario antes o después de la
-                              fecha.
-                            </FieldDescription>
-                          )}
-                        </Field>
-                      );
-                    }}
-                  </form.Field>
-                </div>
-
-                {/* People */}
-                <form.Field
-                  name="people"
-                  validators={{
-                    onChange: ({ value }) => validatePeople(value),
-                    onSubmit: ({ value }) => validatePeople(value),
-                  }}
-                >
-                  {(field) => {
-                    const error = getErrorMessage(field.state.meta.errors);
-                    const fieldPeopleNum = Number(field.state.value);
-                    const isPresetPeopleValue =
-                      Number.isInteger(fieldPeopleNum) &&
-                      fieldPeopleNum >= MIN_PARTY_SIZE &&
-                      fieldPeopleNum <= PARTY_SIZE_PRESET_COUNT;
-                    const isCustomPeople =
-                      isCustomPeopleSelected || !isPresetPeopleValue;
-                    const peopleSelectValue = isCustomPeople
-                      ? CUSTOM_PARTY_SIZE_VALUE
-                      : String(fieldPeopleNum);
-                    const peopleSelectLabel = isCustomPeople
-                      ? "Otra cantidad"
-                      : fieldPeopleNum === 1
-                        ? "1 persona"
-                        : `${fieldPeopleNum} personas`;
-
-                    return (
-                      <Field data-invalid={Boolean(error)}>
-                        <FieldLabel htmlFor={field.name} className={labelClass}>
-                          <Users className="size-4" aria-hidden="true" />
-                          Personas
-                        </FieldLabel>
-                        <Select
-                          value={peopleSelectValue}
-                          onValueChange={(value) => {
-                            if (value === null) return;
-
-                            const isCustomValue =
-                              value === CUSTOM_PARTY_SIZE_VALUE;
-                            setIsCustomPeopleSelected(isCustomValue);
-                            field.handleChange(isCustomValue ? "" : value);
-                          }}
-                        >
-                          <SelectTrigger
-                            id={field.name}
-                            onBlur={field.handleBlur}
-                            aria-invalid={Boolean(error)}
-                            aria-describedby={
-                              error ? "people-error" : undefined
-                            }
-                            className={cn(fieldClass, error && fieldErrorClass)}
-                          >
-                            <SelectValue>{peopleSelectLabel}</SelectValue>
-                          </SelectTrigger>
-                          <SelectContent>
-                            {Array.from(
-                              { length: PARTY_SIZE_PRESET_COUNT },
-                              (_, i) => i + 1,
-                            ).map((n) => {
-                              const isBelowMinimum = n < MIN_PARTY_SIZE;
-
-                              return (
-                                <SelectItem
-                                  key={n}
-                                  value={String(n)}
-                                  disabled={isBelowMinimum}
-                                  title={
-                                    isBelowMinimum
-                                      ? MIN_PARTY_SIZE_MESSAGE
-                                      : undefined
-                                  }
-                                  aria-label={
-                                    isBelowMinimum
-                                      ? `${n === 1 ? "1 persona" : `${n} personas`}. ${MIN_PARTY_SIZE_MESSAGE}`
-                                      : undefined
-                                  }
-                                  className={cn(
-                                    isBelowMinimum &&
-                                      "group data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
-                                  )}
-                                >
-                                  <span>{n === 1 ? "1 persona" : `${n} personas`}</span>
-                                  {isBelowMinimum && (
-                                    <span className="hidden text-xs text-[#a13d2a] group-hover:inline group-focus-visible:inline">
-                                      {MIN_PARTY_SIZE_MESSAGE}
-                                    </span>
-                                  )}
-                                </SelectItem>
-                              );
-                            })}
-                            <SelectItem value={CUSTOM_PARTY_SIZE_VALUE}>
-                              Otra cantidad
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
-
-                        {isCustomPeople && (
-                          <Input
-                            id="custom-people"
-                            name={field.name}
-                            type="number"
-                            inputMode="numeric"
-                            required
-                            min={MIN_PARTY_SIZE}
-                            step={1}
-                            value={field.state.value}
-                            onBlur={field.handleBlur}
-                            onChange={(e) => field.handleChange(e.target.value)}
-                            placeholder="Ej: 12"
-                            aria-label="Cantidad de personas"
-                            aria-invalid={Boolean(error)}
-                            aria-describedby={
-                              error ? "people-error" : undefined
-                            }
-                            className={cn(
-                              fieldClass,
-                              "mt-3",
-                              error && fieldErrorClass,
-                            )}
-                          />
-                        )}
-
-                        <FieldError
-                          id="people-error"
-                          className="mt-1 text-xs font-medium text-[#a13d2a]"
-                          errors={toFieldErrors(error)}
-                        />
-
-                        <FieldDescription className="mt-1 text-xs text-[#7c6344]/70">
-                          Tomamos reservas para {MIN_PARTY_SIZE} o más personas.
-                          Elegí hasta {PARTY_SIZE_PRESET_COUNT} personas o ingresá
-                          una cantidad personalizada.
-                        </FieldDescription>
-                      </Field>
-                    );
-                  }}
-                </form.Field>
-
-                {/* Notes */}
-                <form.Field name="notes">
-                  {(field) => (
-                    <Field>
+                  return (
+                    <Field data-invalid={Boolean(error)}>
                       <FieldLabel htmlFor={field.name} className={labelClass}>
-                        <NotebookPen className="size-4" aria-hidden="true" />
-                        Notas{" "}
-                        <span className="font-normal normal-case opacity-70">
-                          (opcional)
-                        </span>
+                        <CalendarDays className="size-4" aria-hidden="true" />
+                        Fecha
                       </FieldLabel>
-                      <Textarea
-                        id={field.name}
+                      <input
+                        type="hidden"
                         name={field.name}
-                        rows={3}
-                        maxLength={500}
+                        value={field.state.value}
+                      />
+                      <Popover
+                        open={isDatePickerOpen}
+                        onOpenChange={setIsDatePickerOpen}
+                      >
+                        <PopoverTrigger
+                          id={field.name}
+                          type="button"
+                          aria-invalid={Boolean(error)}
+                          aria-describedby={error ? "date-error" : undefined}
+                          className={cn(
+                            fieldClass,
+                            "flex h-10 items-center justify-between text-left font-normal",
+                            !field.state.value && "text-[#7c6344]/50",
+                            error && fieldErrorClass,
+                          )}
+                        >
+                          <span>
+                            {field.state.value
+                              ? formatShortDate(field.state.value)
+                              : "Elegí una fecha"}
+                          </span>
+                          <CalendarDays
+                            className="size-4 opacity-70"
+                            aria-hidden="true"
+                          />
+                        </PopoverTrigger>
+                        <PopoverContent
+                          align="start"
+                          className="w-auto border-[#7c6344]/15 bg-white/95 p-0 text-[#5a4830]"
+                        >
+                          <Calendar
+                            mode="single"
+                            locale={es}
+                            selected={selectedDate ?? undefined}
+                            defaultMonth={
+                              selectedDate ?? parseLocalDate(minDate) ?? undefined
+                            }
+                            onSelect={(next) => {
+                              if (!next) return;
+                              field.handleChange(toLocalISODate(next));
+                              setIsDatePickerOpen(false);
+                            }}
+                            disabled={(day) => {
+                              const iso = toLocalISODate(day);
+                              return (
+                                iso < minDate ||
+                                iso > maxDate ||
+                                CLOSED_WEEKDAYS.has(day.getDay())
+                              );
+                            }}
+                            className="bg-transparent text-[#5a4830]"
+                            buttonVariant="ghost"
+                          />
+                        </PopoverContent>
+                      </Popover>
+                      <FieldError
+                        id="date-error"
+                        className="mt-1 text-xs font-medium text-[#a13d2a]"
+                        errors={toFieldErrors(error)}
+                      />
+                      {!error && !field.state.value && (
+                        <FieldDescription className="mt-1 text-xs text-[#7c6344]/70">
+                          Elegí una fecha disponible. Los martes está cerrado.
+                        </FieldDescription>
+                      )}
+                      {!error && isClosedDay && (
+                        <FieldError className="mt-1 text-xs font-medium text-[#a13d2a]">
+                          Los martes el restaurante está cerrado.
+                        </FieldError>
+                      )}
+                      {!error && slotClosure && (
+                        <FieldDescription className="mt-1 rounded-md border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-2 text-xs leading-relaxed text-[#7c6344]">
+                          <ClosureNotice closure={slotClosure} />
+                        </FieldDescription>
+                      )}
+                    </Field>
+                  );
+                }}
+              </form.Field>
+
+              <form.Field
+                name="time"
+                validators={{
+                  // Also re-run when the date changes, so a slot picked
+                  // before choosing a date with closed slots gets flagged.
+                  // The empty check is left to submit so picking a date
+                  // first doesn't flag the untouched time field.
+                  onChangeListenTo: ["date"],
+                  onChange: ({ value, fieldApi }) => {
+                    const date = fieldApi.form.getFieldValue("date");
+                    return value
+                      ? validateTime(value, date, clock, findClosure(closures, date))
+                      : undefined;
+                  },
+                  onSubmit: ({ value, fieldApi }) => {
+                    const date = fieldApi.form.getFieldValue("date");
+                    return validateTime(
+                      value,
+                      date,
+                      clock,
+                      findClosure(closures, date),
+                    );
+                  },
+                }}
+              >
+                {(field) => {
+                  const error = getErrorMessage(field.state.meta.errors);
+
+                  return (
+                    <Field data-invalid={Boolean(error)}>
+                      <FieldLabel htmlFor={field.name} className={labelClass}>
+                        <Clock className="size-4" aria-hidden="true" />
+                        Hora
+                      </FieldLabel>
+                      <Select
+                        value={field.state.value}
+                        onValueChange={(value) => {
+                          if (value === null) return;
+                          field.handleChange(value);
+                        }}
+                        disabled={isClosedDay}
+                      >
+                        <SelectTrigger
+                          id={field.name}
+                          onBlur={field.handleBlur}
+                          aria-invalid={Boolean(error)}
+                          aria-describedby={error ? "time-error" : undefined}
+                          className={cn(fieldClass, error && fieldErrorClass)}
+                        >
+                          <SelectValue>
+                            {field.state.value || "Elegí un horario"}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            <SelectLabel>Almuerzo</SelectLabel>
+                            {LUNCH_SLOTS.map((slot) => (
+                              <SelectItem
+                                key={slot}
+                                value={slot}
+                                disabled={isUnavailableSlot(slot)}
+                              >
+                                {slot}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                          <SelectGroup>
+                            <SelectLabel>Cena</SelectLabel>
+                            {DINNER_SLOTS.map((slot) => (
+                              <SelectItem
+                                key={slot}
+                                value={slot}
+                                disabled={isUnavailableSlot(slot)}
+                              >
+                                {slot}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                      <FieldError
+                        id="time-error"
+                        className="mt-1 text-xs font-medium text-[#a13d2a]"
+                        errors={toFieldErrors(error)}
+                      />
+                      {!error && !values.date && (
+                        <FieldDescription className="mt-1 text-xs text-[#7c6344]/70">
+                          Podés elegir el horario antes o después de la fecha.
+                        </FieldDescription>
+                      )}
+                    </Field>
+                  );
+                }}
+              </form.Field>
+            </div>
+
+            {/* People */}
+            <form.Field
+              name="people"
+              validators={{
+                onChange: ({ value }) => validatePeopleInput(value),
+                onSubmit: ({ value }) => validatePeopleInput(value),
+              }}
+            >
+              {(field) => {
+                const error = getErrorMessage(field.state.meta.errors);
+                const fieldPeopleNum = Number(field.state.value);
+                const isPresetPeopleValue =
+                  Number.isInteger(fieldPeopleNum) &&
+                  fieldPeopleNum >= MIN_PARTY_SIZE &&
+                  fieldPeopleNum <= PARTY_SIZE_PRESET_COUNT;
+                const isCustomPeople =
+                  isCustomPeopleSelected || !isPresetPeopleValue;
+                const peopleSelectValue = isCustomPeople
+                  ? CUSTOM_PARTY_SIZE_VALUE
+                  : String(fieldPeopleNum);
+                const peopleSelectLabel = isCustomPeople
+                  ? "Otra cantidad"
+                  : formatPeople(fieldPeopleNum);
+
+                return (
+                  <Field data-invalid={Boolean(error)}>
+                    <FieldLabel htmlFor={field.name} className={labelClass}>
+                      <Users className="size-4" aria-hidden="true" />
+                      Personas
+                    </FieldLabel>
+                    <Select
+                      value={peopleSelectValue}
+                      onValueChange={(value) => {
+                        if (value === null) return;
+
+                        const isCustomValue = value === CUSTOM_PARTY_SIZE_VALUE;
+                        setIsCustomPeopleSelected(isCustomValue);
+                        field.handleChange(isCustomValue ? "" : value);
+                      }}
+                    >
+                      <SelectTrigger
+                        id={field.name}
+                        onBlur={field.handleBlur}
+                        aria-invalid={Boolean(error)}
+                        aria-describedby={error ? "people-error" : undefined}
+                        className={cn(fieldClass, error && fieldErrorClass)}
+                      >
+                        <SelectValue>{peopleSelectLabel}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Array.from(
+                          { length: PARTY_SIZE_PRESET_COUNT },
+                          (_, i) => i + 1,
+                        ).map((n) => {
+                          const isBelowMinimum = n < MIN_PARTY_SIZE;
+
+                          return (
+                            <SelectItem
+                              key={n}
+                              value={String(n)}
+                              disabled={isBelowMinimum}
+                              title={
+                                isBelowMinimum ? MIN_PARTY_SIZE_MESSAGE : undefined
+                              }
+                              aria-label={
+                                isBelowMinimum
+                                  ? `${formatPeople(n)}. ${MIN_PARTY_SIZE_MESSAGE}`
+                                  : undefined
+                              }
+                              className={cn(
+                                isBelowMinimum &&
+                                  "group data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
+                              )}
+                            >
+                              <span>{formatPeople(n)}</span>
+                              {isBelowMinimum && (
+                                <span className="hidden text-xs text-[#a13d2a] group-hover:inline group-focus-visible:inline">
+                                  {MIN_PARTY_SIZE_MESSAGE}
+                                </span>
+                              )}
+                            </SelectItem>
+                          );
+                        })}
+                        <SelectItem value={CUSTOM_PARTY_SIZE_VALUE}>
+                          Otra cantidad
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+
+                    {isCustomPeople && (
+                      <Input
+                        id="custom-people"
+                        name={field.name}
+                        type="number"
+                        inputMode="numeric"
+                        required
+                        min={MIN_PARTY_SIZE}
+                        max={MAX_PARTY_SIZE}
+                        step={1}
                         value={field.state.value}
                         onBlur={field.handleBlur}
                         onChange={(e) => field.handleChange(e.target.value)}
-                        placeholder="Restricciones alimentarias, sillas para niños, celebraciones, etc."
-                        className={cn(fieldClass, "resize-none")}
+                        placeholder="Ej: 12"
+                        aria-label="Cantidad de personas"
+                        aria-invalid={Boolean(error)}
+                        aria-describedby={error ? "people-error" : undefined}
+                        className={cn(
+                          fieldClass,
+                          "mt-3",
+                          error && fieldErrorClass,
+                        )}
                       />
-                    </Field>
-                  )}
-                </form.Field>
-              </FieldGroup>
+                    )}
 
-              {/* Reservation hold notice */}
-              <section className="rounded-lg border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-3">
-                <div className={cn("flex items-start gap-2", brandText)}>
-                  <Clock
-                    className="mt-0.5 size-4 shrink-0 text-[#7c6344]"
-                    aria-hidden="true"
+                    <FieldError
+                      id="people-error"
+                      className="mt-1 text-xs font-medium text-[#a13d2a]"
+                      errors={toFieldErrors(error)}
+                    />
+
+                    <FieldDescription className="mt-1 text-xs text-[#7c6344]/70">
+                      Tomamos reservas para {MIN_PARTY_SIZE} o más personas.
+                      Elegí hasta {PARTY_SIZE_PRESET_COUNT} personas o ingresá
+                      una cantidad personalizada.
+                    </FieldDescription>
+                  </Field>
+                );
+              }}
+            </form.Field>
+
+            {/* Notes */}
+            <form.Field name="notes">
+              {(field) => (
+                <Field>
+                  <FieldLabel htmlFor={field.name} className={labelClass}>
+                    <NotebookPen className="size-4" aria-hidden="true" />
+                    Notas{" "}
+                    <span className="font-normal normal-case opacity-70">
+                      (opcional)
+                    </span>
+                  </FieldLabel>
+                  <Textarea
+                    id={field.name}
+                    name={field.name}
+                    rows={3}
+                    maxLength={NOTES_MAX_LENGTH}
+                    value={field.state.value}
+                    onBlur={field.handleBlur}
+                    onChange={(e) => field.handleChange(e.target.value)}
+                    placeholder="Restricciones alimentarias, sillas para niños, celebraciones, etc."
+                    className={cn(fieldClass, "resize-none")}
                   />
-                  <div>
-                    <h2 className="text-sm font-semibold">Importante</h2>
-                    <p className="mt-1 text-sm leading-relaxed text-[#7c6344]">
-                      Guardamos tu mesa durante 15 minutos a partir del horario
-                      reservado.
-                    </p>
-                  </div>
-                </div>
-              </section>
+                </Field>
+              )}
+            </form.Field>
+          </FieldGroup>
 
-              {/* WhatsApp link */}
-              <Link
-                to={whatsappUrl ?? "/reserva"}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(event) => {
-                  if (!whatsappUrl) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    void form.handleSubmit();
-                  }
-                }}
+          {/* Reservation hold notice */}
+          <HoldNotice />
+
+          {submitError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-[#a13d2a]/30 bg-[#fbeee9]/90 p-3 text-sm text-[#a13d2a]"
+            >
+              <AlertTriangle
+                className="mt-0.5 size-4 shrink-0"
+                aria-hidden="true"
+              />
+              <p>
+                {submitError}{" "}
+                <WhatsappInquiryLink message="¡Hola! Quería hacer una reserva y la página me dio un error.">
+                  Escribinos por WhatsApp
+                </WhatsappInquiryLink>
+              </p>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className={cn(
+              buttonVariants(),
+              "h-11 w-full gap-2 bg-[#5a4830] px-4 text-base font-semibold text-white shadow-md transition-colors hover:bg-[#4a3b27] focus-visible:ring-[#7c6344]/40",
+            )}
+          >
+            {isSubmitting ? (
+              <Loader2 className="size-5 animate-spin" aria-hidden="true" />
+            ) : (
+              <CheckCircle2 className="size-5" aria-hidden="true" />
+            )}
+            {isSubmitting ? "Confirmando…" : "Confirmar reserva"}
+          </button>
+
+          {isSlow && (
+            <p className="text-center text-xs text-[#7c6344]" role="status">
+              Está tardando más de lo normal. Si no se confirma en un momento,{" "}
+              <WhatsappInquiryLink message="¡Hola! Quería hacer una reserva y la página no respondía.">
+                escribinos por WhatsApp
+              </WhatsappInquiryLink>
+              .
+            </p>
+          )}
+
+          <p className="text-center text-xs text-[#7c6344]/70">
+            Al confirmar, aceptás recibir por WhatsApp la confirmación y los
+            avisos sobre tu reserva.
+          </p>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
+
+function HoldNotice() {
+  return (
+    <section className={noticeClass}>
+      <div className={cn("flex items-start gap-2", brandText)}>
+        <Clock
+          className="mt-0.5 size-4 shrink-0 text-[#7c6344]"
+          aria-hidden="true"
+        />
+        <div>
+          <h2 className="text-sm font-semibold">Importante</h2>
+          <p className="mt-1 text-sm leading-relaxed text-[#7c6344]">
+            Guardamos tu mesa durante 15 minutos a partir del horario
+            reservado.
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* --------------------------------------------------------------------------
+ * Confirmation screen
+ * ------------------------------------------------------------------------ */
+function ReservationConfirmed({
+  booking,
+  onNewBooking,
+}: {
+  booking: ConfirmedBooking;
+  onNewBooking: () => void;
+}) {
+  // Live: the WhatsApp delivery status updates as YCloud reports it.
+  const { data: details } = useQuery(
+    convexQuery(api.reservations.confirmation, {
+      reservationId: booking.reservationId,
+    }),
+  );
+
+  const summary = `${formatLongDate(booking.date)} a las ${booking.time} hs, ${formatPeople(booking.people)}`;
+  const rows = [
+    { icon: CalendarDays, label: "Fecha", value: formatLongDate(booking.date) },
+    { icon: Clock, label: "Hora", value: `${booking.time} hs` },
+    { icon: Users, label: "Personas", value: formatPeople(booking.people) },
+    { icon: Smartphone, label: "WhatsApp", value: booking.phone },
+  ];
+
+  return (
+    <Card className="border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
+      <CardContent className="space-y-6 py-2 text-center">
+        <div className="mx-auto flex size-14 items-center justify-center rounded-full bg-[#e7f4ea] text-[#2f7a45] ring-1 ring-[#2f7a45]/20">
+          <CheckCircle2 className="size-8" aria-hidden="true" />
+        </div>
+
+        <div>
+          <h2 className={cn("text-2xl font-bold", brandText)}>
+            ¡Reserva confirmada!
+          </h2>
+          <p className={cn("mt-2 text-sm sm:text-base", brandAccent)}>
+            Gracias, {booking.name}. Te esperamos.
+          </p>
+        </div>
+
+        <dl className="divide-y divide-[#7c6344]/10 rounded-xl border border-[#7c6344]/20 bg-[#f7f1e2]/80 px-4 text-left">
+          {rows.map(({ icon: Icon, label, value }) => (
+            <div key={label} className="flex items-center gap-3 py-3">
+              <Icon className="size-4 shrink-0 text-[#7c6344]" aria-hidden="true" />
+              <dt
                 className={cn(
-                  buttonVariants(),
-                  "h-11 w-full gap-2 bg-[#25d366] px-4 text-base font-semibold text-white shadow-md transition-colors hover:bg-[#1ebe5d] focus-visible:ring-[#25d366]/40",
+                  "w-24 shrink-0 text-xs font-semibold uppercase tracking-wide",
+                  brandAccent,
                 )}
               >
-                <MessageCircle className="size-5" aria-hidden="true" />
-                Enviar por WhatsApp
-              </Link>
+                {label}
+              </dt>
+              <dd className={cn("text-sm font-medium sm:text-base", brandText)}>
+                {value}
+              </dd>
+            </div>
+          ))}
+        </dl>
 
-              <p className="text-center text-xs text-[#7c6344]/70">
-                Al enviar, abrimos WhatsApp con el mensaje listo. La reserva
-                queda confirmada cuando te respondemos por ese chat.
-              </p>
-            </form>
-          </CardContent>
-        </Card>
+        <WhatsappDeliveryStatus
+          status={details?.whatsappStatus}
+          phone={booking.phone}
+          name={booking.name}
+          summary={summary}
+        />
+
+        {/* Without a delivered message there is nothing to reply to; the
+            failure notice above links to the restaurant's chat instead. */}
+        {details?.whatsappStatus !== "failed" &&
+          details?.whatsappStatus !== "not_configured" && (
+            <p className="text-sm text-[#7c6344]">
+              ¿Necesitás cambiar o cancelar la reserva? Respondé al mensaje de
+              confirmación en WhatsApp.
+            </p>
+          )}
+
+        <div className="text-left">
+          <HoldNotice />
+        </div>
+
+        <button
+          type="button"
+          onClick={onNewBooking}
+          className={cn(
+            "text-sm font-medium underline-offset-2 hover:underline",
+            brandAccent,
+          )}
+        >
+          Hacer otra reserva
+        </button>
+      </CardContent>
+    </Card>
+  );
+}
+
+function WhatsappDeliveryStatus({
+  status,
+  phone,
+  name,
+  summary,
+}: {
+  status: string | undefined;
+  phone: string;
+  name: string;
+  summary: string;
+}) {
+  if (status === "failed" || status === "not_configured") {
+    return (
+      <div
+        role="status"
+        className="flex items-start gap-2 rounded-lg border border-[#a13d2a]/25 bg-[#fbeee9]/80 p-3 text-left text-sm text-[#7a3a2a]"
+      >
+        <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <p>
+          No pudimos enviarte el WhatsApp al {phone}. Tu reserva está
+          confirmada igual. Si el número está mal o querés recibir la
+          confirmación,{" "}
+          <WhatsappInquiryLink
+            message={`¡Hola! Hice una reserva a nombre de ${name} para el ${summary}. No me llegó la confirmación por WhatsApp.`}
+          >
+            escribinos por WhatsApp
+          </WhatsappInquiryLink>
+          .
+        </p>
       </div>
-    </div>
+    );
+  }
+
+  // queued (or still loading): the send hasn't happened yet. accepted/sent:
+  // handed to WhatsApp. delivered/read: it reached the customer's phone.
+  const pending = status === undefined || status === "queued";
+  const delivered = status === "delivered" || status === "read";
+  return (
+    <p
+      role="status"
+      className={cn(
+        "flex items-center justify-center gap-2 text-sm",
+        brandAccent,
+      )}
+    >
+      {pending ? (
+        <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+      ) : delivered ? (
+        <Check className="size-4 shrink-0 text-[#2f7a45]" aria-hidden="true" />
+      ) : (
+        <MessageCircle className="size-4 shrink-0" aria-hidden="true" />
+      )}
+      {pending
+        ? `Enviando la confirmación por WhatsApp al ${phone}…`
+        : delivered
+          ? `Te llegó la confirmación por WhatsApp al ${phone}.`
+          : `Te enviamos la confirmación por WhatsApp al ${phone}.`}
+    </p>
   );
 }

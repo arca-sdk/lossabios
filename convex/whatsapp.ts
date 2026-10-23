@@ -1,0 +1,147 @@
+import { v } from "convex/values";
+import { internalAction, internalMutation, internalQuery } from "./_generated/server";
+import { internal } from "./_generated/api";
+import { whatsappStatus } from "./schema";
+import { confirmationParameters } from "./lib/confirmationTemplate";
+import { describeMessageError, readYCloudConfig, sendTemplateMessage } from "./lib/ycloud";
+import { mergeWhatsappStatus, parseYCloudStatus, type WhatsappStatus } from "./lib/whatsappStatus";
+
+/** Delays before the 2nd and 3rd attempt when YCloud is down or throttling. */
+const RETRY_DELAYS_MS = [30_000, 5 * 60_000];
+const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
+
+/**
+ * Sends the confirmation template for a new booking. Scheduled by
+ * `reservations.create`; retries itself on network errors, HTTP 429 and 5xx.
+ * Other errors (template not approved yet, invalid number, no balance…) are
+ * stored on the reservation and the confirmation screen tells the customer.
+ */
+export const sendConfirmation = internalAction({
+  args: { reservationId: v.id("reservations") },
+  handler: async (ctx, { reservationId }) => {
+    const reservation = await ctx.runQuery(internal.whatsapp.loadReservation, {
+      reservationId,
+    });
+    if (!reservation || reservation.status !== "confirmed") return;
+    // Only queued bookings still need a message (guards against re-runs).
+    if (reservation.whatsapp.status !== "queued") return;
+
+    const config = readYCloudConfig();
+    if (!config) {
+      console.warn("YCLOUD_API_KEY is not set; skipping WhatsApp confirmation.");
+      await ctx.runMutation(internal.whatsapp.recordSendResult, {
+        reservationId,
+        status: "not_configured",
+        attempts: reservation.whatsapp.attempts,
+      });
+      return;
+    }
+
+    const attempts = reservation.whatsapp.attempts + 1;
+    const result = await sendTemplateMessage(config, {
+      to: reservation.phone,
+      externalId: reservationId,
+      parameters: confirmationParameters(reservation),
+    });
+
+    if (result.kind === "ok") {
+      const status = parseYCloudStatus(result.body?.status) ?? "accepted";
+      await ctx.runMutation(internal.whatsapp.recordSendResult, {
+        reservationId,
+        status,
+        attempts,
+        messageId: typeof result.body?.id === "string" ? result.body.id : undefined,
+        error: status === "failed" ? describeMessageError(result.body) : undefined,
+      });
+      return;
+    }
+
+    console.error(`WhatsApp confirmation attempt ${attempts} failed: ${result.message}`);
+    const retry = result.retryable && attempts < MAX_ATTEMPTS;
+    await ctx.runMutation(internal.whatsapp.recordSendResult, {
+      reservationId,
+      status: retry ? "queued" : "failed",
+      attempts,
+      error: result.message,
+    });
+    if (retry) {
+      await ctx.scheduler.runAfter(
+        RETRY_DELAYS_MS[attempts - 1],
+        internal.whatsapp.sendConfirmation,
+        { reservationId },
+      );
+    }
+  },
+});
+
+export const loadReservation = internalQuery({
+  args: { reservationId: v.id("reservations") },
+  handler: (ctx, { reservationId }) => ctx.db.get(reservationId),
+});
+
+export const recordSendResult = internalMutation({
+  args: {
+    reservationId: v.id("reservations"),
+    status: whatsappStatus,
+    attempts: v.number(),
+    messageId: v.optional(v.string()),
+    error: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const reservation = await ctx.db.get(args.reservationId);
+    if (!reservation) return;
+    const current = reservation.whatsapp;
+    // A status webhook may have landed before this write; never move back.
+    const status =
+      args.status === "queued" || args.status === "not_configured"
+        ? args.status
+        : mergeWhatsappStatus(current.status, args.status);
+    await ctx.db.patch(args.reservationId, {
+      whatsapp: {
+        status,
+        attempts: args.attempts,
+        messageId: args.messageId ?? current.messageId,
+        error: args.error ?? (status === "failed" ? current.error : undefined),
+        updatedAt: Date.now(),
+      },
+    });
+  },
+});
+
+/** Applies a `whatsapp.message.updated` webhook from YCloud (see http.ts). */
+export const applyStatusUpdate = internalMutation({
+  args: {
+    messageId: v.string(),
+    externalId: v.optional(v.string()),
+    status: v.string(),
+    error: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const next = parseYCloudStatus(args.status);
+    if (!next) return;
+
+    let reservation = await ctx.db
+      .query("reservations")
+      .withIndex("by_whatsapp_message", (q) => q.eq("whatsapp.messageId", args.messageId))
+      .first();
+    if (!reservation && args.externalId) {
+      // The webhook can beat recordSendResult; externalId is the booking id.
+      const id = ctx.db.normalizeId("reservations", args.externalId);
+      reservation = id ? await ctx.db.get(id) : null;
+    }
+    if (!reservation) return; // A message this app didn't send (e.g. from the phone).
+
+    const current = reservation.whatsapp;
+    const status: WhatsappStatus = mergeWhatsappStatus(current.status, next);
+    if (status === current.status && current.messageId === args.messageId) return;
+    await ctx.db.patch(reservation._id, {
+      whatsapp: {
+        ...current,
+        status,
+        messageId: current.messageId ?? args.messageId,
+        error: status === "failed" ? (args.error ?? current.error) : current.error,
+        updatedAt: Date.now(),
+      },
+    });
+  },
+});
