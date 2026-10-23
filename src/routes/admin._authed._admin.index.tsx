@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
@@ -136,10 +136,23 @@ function customerChatUrl(phone: string, message?: string): string {
 const viewLinkClass =
   "rounded-md px-3 py-1.5 text-muted-foreground transition-colors hover:text-foreground data-[status=active]:bg-background data-[status=active]:text-foreground data-[status=active]:shadow-sm";
 
+/**
+ * The restaurant's date, kept current while the page stays open (a tablet
+ * left on overnight), so "Hoy" and the upcoming list move on at midnight.
+ */
+function useRestaurantToday(): string {
+  const [today, setToday] = useState(() => restaurantNow().date);
+  useEffect(() => {
+    const id = setInterval(() => setToday(restaurantNow().date), 60_000);
+    return () => clearInterval(id);
+  }, []);
+  return today;
+}
+
 /** Bookings made on the website: everything ahead, or one day at a time. */
 function BookingsPage() {
   const { dia } = Route.useSearch();
-  const today = useMemo(() => restaurantNow().date, []);
+  const today = useRestaurantToday();
 
   return (
     <>
@@ -217,8 +230,8 @@ function UpcomingView({ today }: { today: string }) {
         isError={isError}
         bookings={data?.bookings}
         truncated={
-          data?.truncated
-            ? "Hay más reservas de las que la página puede mostrar juntas, así que faltan las de las últimas fechas. En la vista por día se ven todas las de cada día. Avisale a quien mantiene la página."
+          data?.missingFrom
+            ? `Hay más reservas de las que la página puede mostrar juntas, así que faltan las del ${formatLongDate(data.missingFrom)} en adelante. En la vista por día se ven todas las de cada día. Avisale a quien mantiene la página.`
             : undefined
         }
       />

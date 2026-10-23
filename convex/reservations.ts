@@ -14,6 +14,7 @@ import {
 } from "./lib/reservationRules";
 import { formatWhatsappNumber, normalizeWhatsappNumber } from "./lib/phone";
 import { groupRepeats } from "./lib/repeats";
+import { takeWholeDays } from "./lib/upcoming";
 
 /**
  * Abuse limits. Every booking sends a paid WhatsApp message from the
@@ -212,8 +213,9 @@ export const listForDay = query({
 /**
  * Every booking from `from` (`YYYY-MM-DD`, the restaurant's today) onwards,
  * by date and time, so the admin shows everything ahead at once. Cancelled
- * bookings are included, like in `listForDay`. When `truncated`, the rows
- * left out are the latest ones.
+ * bookings are included, like in `listForDay`. Past the limit, the latest
+ * days are left out whole and `missingFrom` is the first of them, so every
+ * day listed is complete.
  */
 export const listUpcoming = query({
   args: { from: v.string() },
@@ -223,8 +225,8 @@ export const listUpcoming = query({
       .query("reservations")
       .withIndex("by_org_and_date_and_time", (q) => q.eq("orgId", orgId).gte("date", from))
       .take(MAX_UPCOMING_BOOKINGS_LIST + 1);
-    const truncated = rows.length > MAX_UPCOMING_BOOKINGS_LIST;
-    return { bookings: adminBookings(rows.slice(0, MAX_UPCOMING_BOOKINGS_LIST)), truncated };
+    const listed = takeWholeDays(rows, MAX_UPCOMING_BOOKINGS_LIST);
+    return { bookings: adminBookings(listed.rows), missingFrom: listed.missingFrom };
   },
 });
 

@@ -16,6 +16,7 @@ import type * as lib_confirmationTemplate from "../lib/confirmationTemplate.js";
 import type * as lib_phone from "../lib/phone.js";
 import type * as lib_repeats from "../lib/repeats.js";
 import type * as lib_reservationRules from "../lib/reservationRules.js";
+import type * as lib_upcoming from "../lib/upcoming.js";
 import type * as lib_whatsappStatus from "../lib/whatsappStatus.js";
 import type * as lib_ycloud from "../lib/ycloud.js";
 import type * as lib_ycloudSignature from "../lib/ycloudSignature.js";
@@ -38,6 +39,7 @@ declare const fullApi: ApiFromModules<{
   "lib/phone": typeof lib_phone;
   "lib/repeats": typeof lib_repeats;
   "lib/reservationRules": typeof lib_reservationRules;
+  "lib/upcoming": typeof lib_upcoming;
   "lib/whatsappStatus": typeof lib_whatsappStatus;
   "lib/ycloud": typeof lib_ycloud;
   "lib/ycloudSignature": typeof lib_ycloudSignature;
