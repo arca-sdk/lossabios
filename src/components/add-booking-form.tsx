@@ -258,7 +258,13 @@ export function AddBookingForm({
             <Button type="submit" disabled={add.isPending}>
               {add.isPending ? "Agregando…" : "Agregar reserva"}
             </Button>
-            <Button type="button" variant="ghost" onClick={onClose}>
+            {/* Closing mid-save would hide whether the booking was saved. */}
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={add.isPending}
+              onClick={onClose}
+            >
               Cancelar
             </Button>
             {error && !error.field ? (
