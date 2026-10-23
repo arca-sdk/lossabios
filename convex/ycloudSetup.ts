@@ -161,6 +161,8 @@ async function call(
   body?: unknown,
 ): Promise<any> {
   const result = await ycloudRequest(config, method, path, body);
+  // "unreadable" fails too: read as an empty list, it would make the setup
+  // create the template or webhook again.
   if (result.kind !== "ok") throw new Error(result.message);
   return result.body ?? {};
 }

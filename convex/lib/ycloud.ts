@@ -34,6 +34,8 @@ export function readYCloudConfig(
 
 export type YCloudResponse =
   | { kind: "ok"; status: number; body: any }
+  /** A 2xx whose body broke off or stalled: YCloud acted, but its answer is lost. */
+  | { kind: "unreadable"; status: number; message: string }
   | { kind: "error"; status: number; message: string; retryable: boolean }
   | { kind: "network"; message: string; retryable: true };
 
@@ -73,9 +75,13 @@ export async function ycloudRequest(
     try {
       text = await response.text();
     } catch (error) {
-      // A 2xx already means YCloud took the request; retrying would send the
-      // message twice. Its webhooks still find the booking by externalId.
-      if (response.ok) return { kind: "ok", status: response.status, body: null };
+      if (response.ok) {
+        return {
+          kind: "unreadable",
+          status: response.status,
+          message: `YCloud ${method} ${path} → HTTP ${response.status}, but the response body broke off: ${errorMessage(error)}`,
+        };
+      }
       // An error status is known without its body; it alone decides the retry.
       text = `(the response body broke off: ${errorMessage(error)})`;
     }
@@ -120,11 +126,11 @@ function errorMessage(error: unknown): string {
  * confirms delivery; that arrives through the `whatsapp.message.updated`
  * webhook. `externalId` lets those webhooks find the booking.
  */
-export function sendTemplateMessage(
+export async function sendTemplateMessage(
   config: YCloudConfig,
   message: { to: string; externalId: string; parameters: string[] },
-): Promise<YCloudResponse> {
-  return ycloudRequest(config, "POST", "/whatsapp/messages/sendDirectly", {
+): Promise<Exclude<YCloudResponse, { kind: "unreadable" }>> {
+  const result = await ycloudRequest(config, "POST", "/whatsapp/messages/sendDirectly", {
     from: config.from,
     to: message.to,
     type: "template",
@@ -140,6 +146,9 @@ export function sendTemplateMessage(
       ],
     },
   });
+  // The 2xx means YCloud took the message; retrying would send it twice. Its
+  // webhooks still find the booking by externalId.
+  return result.kind === "unreadable" ? { kind: "ok", status: result.status, body: null } : result;
 }
 
 /** Error summary from a YCloud message object (status `failed`). */

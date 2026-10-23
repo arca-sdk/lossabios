@@ -7,7 +7,7 @@ import {
 } from "../convex/lib/confirmationTemplate";
 import { mergeWhatsappStatus } from "../convex/lib/whatsappStatus";
 import { signYCloudPayload, verifyYCloudSignature } from "../convex/lib/ycloudSignature";
-import { readYCloudConfig, sendTemplateMessage } from "../convex/lib/ycloud";
+import { readYCloudConfig, sendTemplateMessage, ycloudRequest } from "../convex/lib/ycloud";
 
 describe("mergeWhatsappStatus", () => {
   it("only moves forward", () => {
@@ -230,6 +230,14 @@ describe("sendTemplateMessage", () => {
       kind: "ok",
       status: 200,
       body: null,
+    });
+  });
+
+  it("doesn't pass off a broken 2xx body as an empty answer to other requests", async () => {
+    stubBrokenBody(200);
+    expect(await ycloudRequest(config, "GET", "/webhookEndpoints?limit=100")).toMatchObject({
+      kind: "unreadable",
+      status: 200,
     });
   });
 
