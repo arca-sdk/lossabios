@@ -329,10 +329,8 @@ async function bookingWithRepeats(
   id: Id<"reservations">,
   orgId: string,
 ): Promise<Doc<"reservations">[]> {
-  let reservation = await ctx.db.get(id);
-  if (reservation?.duplicateOf) {
-    reservation = (await ctx.db.get(reservation.duplicateOf)) ?? reservation;
-  }
+  const row = await ctx.db.get(id);
+  const reservation = row?.duplicateOf ? ((await ctx.db.get(row.duplicateOf)) ?? row) : row;
   if (!reservation || reservation.orgId !== orgId) {
     throw new Error("Esa reserva ya no existe.");
   }
@@ -341,7 +339,7 @@ async function bookingWithRepeats(
     .withIndex("by_phone_and_slot", (q) =>
       q.eq("phone", reservation.phone).eq("date", reservation.date).eq("time", reservation.time),
     )
-    .filter((q) => q.eq(q.field("duplicateOf"), id))
+    .filter((q) => q.eq(q.field("duplicateOf"), reservation._id))
     .collect();
   return [reservation, ...repeats];
 }
