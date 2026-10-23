@@ -1,15 +1,14 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
-import { es } from "react-day-picker/locale";
+import type { FunctionReturnType } from "convex/server";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 
-import { ClosureNotice } from "@/components/closure-notice";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Calendar } from "@/components/ui/calendar";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -17,367 +16,398 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import {
-  Field,
-  FieldDescription,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
-  CLOSED_WEEKDAYS,
-  parseLocalDate,
-  toLocalISODate,
-  todayISO,
-} from "@/lib/booking";
-import {
-  REASON_LABELS,
-  formatClosureDay,
-  formatServices,
-  type ClosureReason,
+  SERVICE_LABELS,
+  SERVICE_SLOTS,
   type Service,
 } from "@/lib/booking-closures";
 import { api } from "../../convex/_generated/api";
+import { formatWhatsappNumber } from "../../convex/lib/phone";
+import { latestSubmission } from "../../convex/lib/repeats";
+import {
+  RESTAURANT_NAME,
+  addDays,
+  formatLongDate,
+  formatPeople,
+  parseISODate,
+  restaurantNow,
+} from "../../convex/lib/reservationRules";
 
 export const Route = createFileRoute("/admin/_authed/_admin/")({
-  component: ClosuresPage,
+  component: BookingsPage,
 });
 
-type ServiceChoice = "lunch" | "dinner" | "both";
+type Booking = FunctionReturnType<
+  typeof api.reservations.listForDay
+>["bookings"][number];
+type WhatsappStatus = Booking["whatsappStatus"];
 
-const SERVICE_CHOICES: Record<
-  ServiceChoice,
-  { label: string; services: Service[] }
+const SERVICES: Service[] = ["lunch", "dinner"];
+
+/** Best first: a booking counts as delivered if any of its sends arrived. */
+const DELIVERY_ORDER: WhatsappStatus[] = [
+  "read",
+  "delivered",
+  "sent",
+  "accepted",
+  "queued",
+  "failed",
+  "not_configured",
+];
+
+const DELIVERY_BADGES: Record<
+  WhatsappStatus,
+  { label: string; variant: "secondary" | "outline" | "destructive" }
 > = {
-  lunch: { label: "Almuerzo", services: ["lunch"] },
-  dinner: { label: "Cena", services: ["dinner"] },
-  both: { label: "Todo el día", services: ["lunch", "dinner"] },
+  read: { label: "Leída", variant: "secondary" },
+  delivered: { label: "Entregada", variant: "secondary" },
+  sent: { label: "Enviada", variant: "outline" },
+  accepted: { label: "Enviando", variant: "outline" },
+  queued: { label: "Enviando", variant: "outline" },
+  failed: { label: "No le llegó", variant: "destructive" },
+  not_configured: { label: "Sin enviar", variant: "destructive" },
 };
 
-const REASON_DESCRIPTIONS: Record<ClosureReason, string> = {
-  nearly_full: "Les pedimos que consulten por WhatsApp si queda lugar.",
-  private_event: "El restaurante está reservado para un evento.",
-  closed: "Feriado, vacaciones o cualquier otro cierre.",
-};
+const submittedAt = new Intl.DateTimeFormat("es-AR", {
+  timeZone: "America/Argentina/Buenos_Aires",
+  day: "2-digit",
+  month: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
 
-const MAX_NOTE_LENGTH = 200;
-
-function serviceChoiceOf(services: readonly Service[]): ServiceChoice {
-  if (services.includes("lunch") && services.includes("dinner")) return "both";
-  return services.includes("dinner") ? "dinner" : "lunch";
+/**
+ * The confirmation that got furthest among the booking and its repeats.
+ * Only those with the latest name and party size count: an earlier one for
+ * a different party doesn't confirm what the customer asked for last.
+ */
+function deliveryOf(booking: Booking): WhatsappStatus {
+  const latest = latestSubmission(booking);
+  const statuses = [booking, ...booking.repeats]
+    .filter((b) => b.name === latest.name && b.people === latest.people)
+    .map((b) => b.whatsappStatus);
+  return DELIVERY_ORDER.find((s) => statuses.includes(s)) ?? "queued";
 }
 
-/** Closes online booking for a lunch, a dinner or a whole day. */
-function ClosuresPage() {
-  const today = useMemo(todayISO, []);
-  const firstBookableDay = useMemo(() => parseLocalDate(today), [today]);
+function isUndelivered(booking: Booking): boolean {
+  const status = deliveryOf(booking);
+  return status === "failed" || status === "not_configured";
+}
 
-  // Wait for Convex to have the Clerk token: asked before, `list` would
-  // fail as signed out. "skip", not React Query's `enabled`: the Convex
-  // adapter subscribes to every query it sees, enabled or not.
+function serviceOf(time: string): Service {
+  return SERVICE_SLOTS.lunch.includes(time) ? "lunch" : "dinner";
+}
+
+/** Opens the chat with the customer, with `message` typed if given. */
+function customerChatUrl(phone: string, message?: string): string {
+  const base = `https://wa.me/${phone.replace(/^\+/, "")}`;
+  return message ? `${base}?text=${encodeURIComponent(message)}` : base;
+}
+
+/** Bookings made on the website, one day at a time. */
+function BookingsPage() {
+  const today = useMemo(() => restaurantNow().date, []);
+  const [date, setDate] = useState(today);
+
+  // See the closures page: wait for the Clerk token, and "skip" rather than
+  // `enabled`, which the Convex adapter ignores.
   const { isAuthenticated } = useConvexAuth();
-  const { data: closures, isError } = useQuery(
+  const { data, isError } = useQuery(
     convexQuery(
-      api.bookingClosures.list,
-      isAuthenticated ? { from: today } : "skip",
+      api.reservations.listForDay,
+      isAuthenticated ? { date } : "skip",
     ),
   );
+  const bookings = data?.bookings;
 
-  const [date, setDate] = useState<string>();
-  const [serviceChoice, setServiceChoice] = useState<ServiceChoice>("lunch");
-  const [reason, setReason] = useState<ClosureReason>("nearly_full");
-  const [note, setNote] = useState("");
-  const formRef = useRef<HTMLDivElement>(null);
+  const changeStatus = useConvexMutation(api.reservations.setStatus);
+  const setStatus = useMutation({ mutationFn: changeStatus });
 
-  const existing = closures?.find((c) => c.date === date);
-
-  const saveClosure = useConvexMutation(api.bookingClosures.save);
-  const save = useMutation({ mutationFn: saveClosure });
-  const removeClosure = useConvexMutation(api.bookingClosures.remove);
-  const remove = useMutation({ mutationFn: removeClosure });
-
-  /** Picks `next` and loads its closure, if it has one, into the form. */
-  function selectDate(next: string) {
-    const closure = closures?.find((c) => c.date === next);
-    setDate(next);
-    setServiceChoice(closure ? serviceChoiceOf(closure.services) : "lunch");
-    setReason(closure?.reason ?? "nearly_full");
-    setNote(closure?.note ?? "");
-    save.reset();
-    remove.reset();
-  }
-
-  function onSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    if (!date || save.isPending) return;
-    remove.reset();
-    save.mutate({
-      date,
-      services: SERVICE_CHOICES[serviceChoice].services,
-      reason,
-      note: note.trim() || undefined,
-    });
-  }
-
-  function onRemove() {
-    if (!existing || remove.isPending) return;
-    save.reset();
-    remove.mutate({ id: existing._id });
-  }
-
-  const services = SERVICE_CHOICES[serviceChoice].services;
-  const closedDates = useMemo(
-    () =>
-      (closures ?? []).flatMap((c) => {
-        const d = parseLocalDate(c.date);
-        return d ? [d] : [];
-      }),
-    [closures],
-  );
+  const undelivered = (bookings ?? []).filter(
+    (b) => b.status === "confirmed" && isUndelivered(b),
+  ).length;
 
   return (
     <>
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">
-          Cierres de reservas
-        </h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Reservas</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Dejá de tomar reservas online para un almuerzo, una cena o un día
-          entero. Quien elija esa fecha en la página de reservas ve el aviso;
-          el resto de los días sigue igual.
+          Las reservas hechas en la página. Cuando un cliente pida cancelar por
+          WhatsApp, cancelala acá para que no cuente en el día.
         </p>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          aria-label="Día anterior"
+          onClick={() => setDate(addDays(date, -1))}
+        >
+          <ChevronLeft />
+        </Button>
+        <Input
+          type="date"
+          aria-label="Fecha"
+          value={date}
+          onChange={(event) => {
+            if (parseISODate(event.target.value)) setDate(event.target.value);
+          }}
+          className="w-auto"
+        />
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          aria-label="Día siguiente"
+          onClick={() => setDate(addDays(date, 1))}
+        >
+          <ChevronRight />
+        </Button>
+        {date !== today ? (
+          <Button type="button" variant="ghost" onClick={() => setDate(today)}>
+            Hoy
+          </Button>
+        ) : null}
+        <span className="text-sm font-medium capitalize">
+          {formatLongDate(date)}
+        </span>
       </div>
 
       {isError ? (
         <Alert variant="destructive">
-          <AlertTitle>No se pudieron cargar los cierres</AlertTitle>
-          <AlertDescription>Recargá la página para reintentar.</AlertDescription>
+          <AlertTitle>No se pudieron cargar las reservas</AlertTitle>
+          <AlertDescription>
+            Recargá la página para reintentar.
+          </AlertDescription>
         </Alert>
       ) : null}
 
-      <Card ref={formRef}>
-        <CardHeader>
-          <CardTitle>
-            {!date
-              ? "Cerrar una fecha"
-              : existing
-                ? `Cierre del ${formatClosureDay(date)}`
-                : `Cerrar el ${formatClosureDay(date)}`}
-          </CardTitle>
-          <CardDescription>
-            {existing
-              ? "Esta fecha ya tiene un cierre. Cambialo o quitalo para volver a tomar reservas."
-              : "Elegí la fecha y qué servicio deja de tomar reservas online. Las fechas en rojo ya tienen un cierre."}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={onSubmit} className="flex flex-col gap-6">
-            <Calendar
-              mode="single"
-              locale={es}
-              selected={date ? (parseLocalDate(date) ?? undefined) : undefined}
-              onSelect={(next) => {
-                if (next) selectDate(toLocalISODate(next));
-              }}
-              // Picked before the closures load, a date would open with the
-              // defaults and saving would overwrite its closure.
-              disabled={(day) =>
-                closures === undefined ||
-                (firstBookableDay !== null && day < firstBookableDay) ||
-                CLOSED_WEEKDAYS.has(day.getDay())
-              }
-              modifiers={{ closed: closedDates }}
-              modifiersClassNames={{
-                closed: "[&_button]:font-semibold [&_button]:text-destructive",
-              }}
-              // Day cells big enough for a thumb: staff use this on phones.
-              className="mx-auto rounded-lg border [--cell-size:--spacing(9)]"
-            />
+      {data?.truncated ? (
+        <Alert variant="destructive">
+          <AlertTitle>Faltan reservas en esta lista</AlertTitle>
+          <AlertDescription>
+            Este día recibió más envíos de los que la página puede mostrar, así
+            que la lista y los totales están incompletos. Avisale a quien
+            mantiene la página.
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
-            {date ? (
-              <>
-                <FieldSet>
-                  <FieldLegend variant="label">Servicio</FieldLegend>
-                  <RadioGroup
-                    value={serviceChoice}
-                    onValueChange={(value) =>
-                      setServiceChoice(value as ServiceChoice)
-                    }
-                    className="flex flex-wrap gap-x-6 gap-y-3"
-                  >
-                    {(
-                      Object.entries(SERVICE_CHOICES) as [
-                        ServiceChoice,
-                        (typeof SERVICE_CHOICES)[ServiceChoice],
-                      ][]
-                    ).map(([value, choice]) => (
-                      <Field
-                        key={value}
-                        orientation="horizontal"
-                        className="w-auto"
-                      >
-                        <RadioGroupItem value={value} id={`service-${value}`} />
-                        <FieldLabel
-                          htmlFor={`service-${value}`}
-                          className="font-normal"
-                        >
-                          {choice.label}
-                        </FieldLabel>
-                      </Field>
-                    ))}
-                  </RadioGroup>
-                </FieldSet>
+      {undelivered > 0 ? (
+        <Alert variant="destructive">
+          <AlertTitle>
+            {undelivered === 1
+              ? "A un cliente no le llegó la confirmación"
+              : `A ${undelivered} clientes no les llegó la confirmación`}
+          </AlertTitle>
+          <AlertDescription>
+            Su reserva está hecha igual. Escribiles desde el WhatsApp del
+            restaurante con el botón de cada reserva.
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
-                <FieldSet>
-                  <FieldLegend variant="label">Motivo</FieldLegend>
-                  <RadioGroup
-                    value={reason}
-                    onValueChange={(value) => setReason(value as ClosureReason)}
-                  >
-                    {(Object.keys(REASON_LABELS) as ClosureReason[]).map(
-                      (value) => (
-                        <Field key={value} orientation="horizontal">
-                          <RadioGroupItem
-                            value={value}
-                            id={`reason-${value}`}
-                          />
-                          <div className="flex flex-col gap-0.5">
-                            <FieldLabel
-                              htmlFor={`reason-${value}`}
-                              className="font-normal"
-                            >
-                              {REASON_LABELS[value]}
-                            </FieldLabel>
-                            <FieldDescription className="text-xs">
-                              {REASON_DESCRIPTIONS[value]}
-                            </FieldDescription>
-                          </div>
-                        </Field>
-                      ),
-                    )}
-                  </RadioGroup>
-                </FieldSet>
-
-                <Field>
-                  <FieldLabel htmlFor="closure-note">
-                    Nota interna (opcional)
-                  </FieldLabel>
-                  <Input
-                    id="closure-note"
-                    value={note}
-                    maxLength={MAX_NOTE_LENGTH}
-                    placeholder="Ej.: casamiento de los Pérez"
-                    onChange={(event) => setNote(event.target.value)}
-                  />
-                  <FieldDescription className="text-xs">
-                    Solo la ve el equipo, no los clientes.
-                  </FieldDescription>
-                </Field>
-
-                <div className="flex flex-col gap-2">
-                  <p className="text-sm font-medium">
-                    Así lo ven los clientes
-                  </p>
-                  <p className="rounded-md border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-3 text-sm leading-relaxed text-[#7c6344] [&_a]:underline [&_a]:underline-offset-4">
-                    <ClosureNotice closure={{ date, services, reason }} />
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button type="submit" disabled={save.isPending}>
-                    {save.isPending
-                      ? "Guardando…"
-                      : existing
-                        ? "Guardar cambios"
-                        : "Guardar cierre"}
-                  </Button>
-                  {existing ? (
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      disabled={remove.isPending}
-                      onClick={onRemove}
-                    >
-                      {remove.isPending ? "Quitando…" : "Quitar cierre"}
-                    </Button>
-                  ) : null}
-                  <p role="status" className="text-sm text-muted-foreground">
-                    {save.isSuccess
-                      ? "Guardado. La página de reservas ya lo muestra."
-                      : remove.isSuccess
-                        ? "Cierre quitado. Esa fecha vuelve a tomar reservas."
-                        : null}
-                  </p>
-                  {save.isError || remove.isError ? (
-                    <p role="alert" className="text-sm text-destructive">
-                      {save.isError
-                        ? "No se pudo guardar. Revisá la conexión y probá de nuevo."
-                        : "No se pudo quitar. Revisá la conexión y probá de nuevo."}
-                    </p>
-                  ) : null}
-                </div>
-              </>
+      {SERVICES.map((service) => {
+        const list = (bookings ?? []).filter(
+          (b) => serviceOf(b.time) === service,
+        );
+        const confirmed = list.filter((b) => b.status === "confirmed");
+        const people = confirmed.reduce(
+          (sum, b) => sum + latestSubmission(b).people,
+          0,
+        );
+        return (
+          <Card key={service}>
+            <CardHeader>
+              <CardTitle>{SERVICE_LABELS[service]}</CardTitle>
+              <CardDescription>
+                {bookings === undefined
+                  ? "Cargando…"
+                  : confirmed.length === 0
+                    ? "Sin reservas."
+                    : `${confirmed.length} ${confirmed.length === 1 ? "reserva" : "reservas"} · ${formatPeople(people)}`}
+              </CardDescription>
+            </CardHeader>
+            {list.length > 0 ? (
+              <CardContent>
+                <ul className="divide-y">
+                  {list.map((booking) => (
+                    <BookingRow
+                      key={booking._id}
+                      booking={booking}
+                      date={date}
+                      pending={
+                        setStatus.isPending &&
+                        setStatus.variables?.id === booking._id
+                      }
+                      failed={
+                        setStatus.isError &&
+                        setStatus.variables?.id === booking._id
+                      }
+                      onSetStatus={(status) =>
+                        setStatus.mutate({ id: booking._id, status })
+                      }
+                    />
+                  ))}
+                </ul>
+              </CardContent>
             ) : null}
-          </form>
-        </CardContent>
-      </Card>
+          </Card>
+        );
+      })}
+    </>
+  );
+}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Próximos cierres</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {closures === undefined ? (
-            <p className="text-sm text-muted-foreground">Cargando…</p>
-          ) : closures.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No hay cierres: la reserva online está abierta todos los días
-              (salvo los martes).
+function BookingRow({
+  booking,
+  date,
+  pending,
+  failed,
+  onSetStatus,
+}: {
+  booking: Booking;
+  date: string;
+  pending: boolean;
+  failed: boolean;
+  onSetStatus: (status: "confirmed" | "cancelled") => void;
+}) {
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const cancelled = booking.status === "cancelled";
+  const delivery = DELIVERY_BADGES[deliveryOf(booking)];
+  const undelivered = !cancelled && isUndelivered(booking);
+  // Show what the customer asked for last; earlier submissions go below.
+  const latest = latestSubmission(booking);
+  const earlier = [booking, ...booking.repeats]
+    .filter((submission) => submission !== latest)
+    .sort((a, b) => a._creationTime - b._creationTime);
+  const summary = `${formatLongDate(date)} a las ${booking.time} hs, ${formatPeople(latest.people)}`;
+
+  return (
+    <li className="flex flex-col gap-2 py-3">
+      <div
+        className={
+          cancelled ? "flex flex-col gap-1 opacity-60" : "flex flex-col gap-1"
+        }
+      >
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-semibold tabular-nums">{booking.time}</span>
+          <span
+            className={cancelled ? "font-medium line-through" : "font-medium"}
+          >
+            {latest.name}
+          </span>
+          <span className="text-sm text-muted-foreground">
+            {formatPeople(latest.people)}
+          </span>
+        </div>
+        <a
+          href={customerChatUrl(booking.phone)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="w-fit text-sm text-muted-foreground underline-offset-4 hover:underline"
+        >
+          {formatWhatsappNumber(booking.phone)}
+        </a>
+        {latest.notes ? (
+          <p className="text-sm whitespace-pre-line">{latest.notes}</p>
+        ) : null}
+        <div className="flex flex-wrap gap-1.5">
+          {cancelled ? <Badge variant="outline">Cancelada</Badge> : null}
+          <Badge
+            variant={delivery.variant}
+            title={undelivered ? booking.whatsappError : undefined}
+          >
+            WhatsApp: {delivery.label}
+          </Badge>
+        </div>
+        {earlier.length > 0 ? (
+          <div className="text-xs text-muted-foreground">
+            <p>
+              La envió {earlier.length + 1} veces; arriba está el último envío.
+              Los anteriores:
             </p>
-          ) : (
-            <ul className="divide-y">
-              {closures.map((closure) => (
-                <li
-                  key={closure._id}
-                  className="flex items-center justify-between gap-3 py-3"
-                >
-                  <div className="flex min-w-0 flex-col gap-1">
-                    <span className="font-medium capitalize">
-                      {formatClosureDay(closure.date)}
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      <Badge variant="secondary">
-                        {formatServices(closure.services)}
-                      </Badge>
-                      <Badge variant="outline">
-                        {REASON_LABELS[closure.reason]}
-                      </Badge>
-                    </div>
-                    {closure.note ? (
-                      <span className="truncate text-sm text-muted-foreground">
-                        {closure.note}
-                      </span>
-                    ) : null}
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      selectDate(closure.date);
-                      formRef.current?.scrollIntoView({ behavior: "smooth" });
-                    }}
-                  >
-                    Editar
-                  </Button>
+            <ul>
+              {earlier.map((submission) => (
+                <li key={submission._id}>
+                  {submittedAt.format(submission._creationTime)} ·{" "}
+                  {submission.name} · {formatPeople(submission.people)}
+                  {submission.notes ? ` · ${submission.notes}` : ""}
                 </li>
               ))}
             </ul>
-          )}
-        </CardContent>
-      </Card>
-    </>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {undelivered ? (
+          <a
+            href={customerChatUrl(
+              booking.phone,
+              `¡Hola ${latest.name}! Te escribimos de ${RESTAURANT_NAME}: tu reserva para el ${summary} está confirmada. ¡Te esperamos!`,
+            )}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+          >
+            Escribirle por WhatsApp
+          </a>
+        ) : null}
+        {cancelled ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={pending}
+            onClick={() => onSetStatus("confirmed")}
+          >
+            {pending ? "Restaurando…" : "Restaurar"}
+          </Button>
+        ) : confirmingCancel ? (
+          <>
+            <span className="text-sm">¿Cancelar esta reserva?</span>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={pending}
+              onClick={() => {
+                onSetStatus("cancelled");
+                setConfirmingCancel(false);
+              }}
+            >
+              Sí, cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setConfirmingCancel(false)}
+            >
+              No
+            </Button>
+          </>
+        ) : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={pending}
+            onClick={() => setConfirmingCancel(true)}
+          >
+            {pending ? "Cancelando…" : "Cancelar reserva"}
+          </Button>
+        )}
+        {failed ? (
+          <p role="alert" className="text-sm text-destructive">
+            No se pudo guardar. Revisá la conexión y probá de nuevo.
+          </p>
+        ) : null}
+      </div>
+    </li>
   );
 }

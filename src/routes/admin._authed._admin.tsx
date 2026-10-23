@@ -10,8 +10,8 @@ export const Route = createFileRoute("/admin/_authed/_admin")({
 });
 
 const navLinks = [
-  { to: "/admin", label: "Cierres" },
-  { to: "/admin/reservas", label: "Reservas" },
+  { to: "/admin", label: "Reservas" },
+  { to: "/admin/cierres", label: "Cierres" },
 ] as const;
 
 /** Where the owner invites the staff; only admins see it. */
@@ -39,7 +39,7 @@ function AdminShell() {
               <Link
                 key={link.to}
                 to={link.to}
-                // "Cierres" is /admin itself; without `exact` it would stay
+                // "Reservas" is /admin itself; without `exact` it would stay
                 // highlighted on every admin page.
                 activeOptions={{ exact: link.to === "/admin" }}
                 className={navLinkClass}
