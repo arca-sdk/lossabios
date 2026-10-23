@@ -207,7 +207,7 @@ function BookingsPage() {
             {added.name}, {formatLongDate(added.date)} a las {added.time} hs,{" "}
             {formatPeople(added.people)}.{" "}
             {added.sendConfirmation
-              ? "Le mandamos la confirmación por WhatsApp."
+              ? "Le estamos mandando la confirmación por WhatsApp; la reserva en la lista muestra si le llegó."
               : "No le mandamos nada por WhatsApp."}
           </AlertDescription>
         </Alert>
