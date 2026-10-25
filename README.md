@@ -80,7 +80,8 @@ the staff.
 needs `CLERK_FRONTEND_API_URL` and `RESTAURANT_ORG_ID` even for the public
 page). Without `YCLOUD_API_KEY` nothing is sent: the booking is saved and the
 confirmation screen says the WhatsApp could not be delivered. `pnpm test` runs
-the unit tests in `src/` and `tests/`.
+the unit tests in `src/` and `tests/`, and `pnpm typecheck` type-checks the app
+and the Convex functions.
 
 ## Going live
 

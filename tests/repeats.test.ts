@@ -25,7 +25,12 @@ describe("groupRepeats", () => {
 
 describe("latestSubmission", () => {
   it("is the booking itself when it has no repeats", () => {
-    const booking = { _creationTime: 1, people: 4, repeats: [] };
+    type Submission = { _creationTime: number; people: number };
+    const booking = {
+      _creationTime: 1,
+      people: 4,
+      repeats: [] as Submission[],
+    };
     expect(latestSubmission(booking)).toBe(booking);
   });
 
