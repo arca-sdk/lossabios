@@ -4,7 +4,11 @@ name: Convex preview cleanup
 # only expires them days later. Deleting them as soon as the PR closes keeps
 # the team under its deployment quota.
 on:
-  pull_request:
+  # Not `pull_request`, which skips a PR with merge conflicts, needs this
+  # workflow on the PR's base branch (a stacked PR's base may not have it), and
+  # runs the PR's own version of it. This event always runs the workflow as it
+  # is on the default branch.
+  pull_request_target:
     types: [closed]
 
 permissions:
@@ -14,13 +18,15 @@ jobs:
   delete-previews:
     name: delete previews
     runs-on: ubuntu-latest
-    # PRs from forks get no secrets (and no Convex previews either).
+    # PRs from forks get no Convex previews, and this event would hand their
+    # job the secrets all the same.
     if: github.event.pull_request.head.repo.full_name == github.repository
     steps:
-      # Checks out the base branch, so the script that receives the token is
+      # Checks out the default branch, so the script that receives the token is
       # never the PR's own version of it.
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           sparse-checkout: scripts
 
