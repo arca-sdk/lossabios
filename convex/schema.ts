@@ -37,7 +37,10 @@ export const whatsappStatus = v.union(
   v.literal("skipped"),
 );
 
-/** Staff cancel a booking in /admin when the customer asks on WhatsApp. */
+/**
+ * Customers cancel with the link in their WhatsApp confirmation; staff cancel
+ * in /admin when a customer asks in the chat.
+ */
 export const reservationStatusValidator = v.union(v.literal("confirmed"), v.literal("cancelled"));
 
 export default defineSchema({
@@ -81,7 +84,15 @@ export default defineSchema({
     addedBy: v.optional(v.string()),
     /** Clerk user id of the staff member who cancelled it, from /admin. */
     cancelledBy: v.optional(v.string()),
+    /** Set when the customer cancelled it with the link in the WhatsApp. */
+    cancelledByCustomer: v.optional(v.boolean()),
     cancelledAt: v.optional(v.number()),
+    /**
+     * Ends the "Cancelar reserva" link in this row's WhatsApp confirmation
+     * (`lib/cancelLink.ts`). Made when the confirmation is first sent, so
+     * bookings that never got one have none.
+     */
+    cancelToken: v.optional(v.string()),
     /**
      * Set when the same phone, date and time was already booked: the same
      * table submitted again, not a second one. Never exposed to the browser.
@@ -100,5 +111,6 @@ export default defineSchema({
     .index("by_phone", ["phone"])
     .index("by_phone_and_slot", ["phone", "date", "time"])
     .index("by_org_and_date_and_time", ["orgId", "date", "time"])
-    .index("by_whatsapp_message", ["whatsapp.messageId"]),
+    .index("by_whatsapp_message", ["whatsapp.messageId"])
+    .index("by_cancel_token", ["cancelToken"]),
 });

@@ -15,6 +15,7 @@ import {
   validateTime,
 } from "./lib/reservationRules";
 import { formatWhatsappNumber, normalizeWhatsappNumber } from "./lib/phone";
+import { cancelLinkState, isCancelToken } from "./lib/cancelLink";
 import { groupRepeats } from "./lib/repeats";
 import { takeWholeDays } from "./lib/upcoming";
 
@@ -273,6 +274,7 @@ function adminBookings(rows: Doc<"reservations">[]) {
       people: row.people,
       notes: row.notes,
       status: row.status,
+      cancelledByCustomer: row.cancelledByCustomer === true,
       addedByStaff: row.addedBy !== undefined,
       whatsappStatus: row.whatsapp.status,
       whatsappError: row.whatsapp.error,
@@ -356,8 +358,13 @@ export const setStatus = mutation({
     const rows = await bookingWithRepeats(ctx, id, orgId);
     const change =
       status === "cancelled"
-        ? { status, cancelledBy: userId, cancelledAt: Date.now() }
-        : { status, cancelledBy: undefined, cancelledAt: undefined };
+        ? { status, cancelledBy: userId, cancelledByCustomer: undefined, cancelledAt: Date.now() }
+        : {
+            status,
+            cancelledBy: undefined,
+            cancelledByCustomer: undefined,
+            cancelledAt: undefined,
+          };
     for (const row of rows) {
       await ctx.db.patch(row._id, change);
     }
@@ -380,6 +387,66 @@ export const remove = mutation({
     }
     for (const row of rows) {
       await ctx.db.delete(row._id);
+    }
+  },
+});
+
+/** The booking whose WhatsApp confirmation carried `token`, if any. */
+async function rowForCancelToken(ctx: QueryCtx, token: string) {
+  if (!isCancelToken(token)) return null;
+  return await ctx.db
+    .query("reservations")
+    .withIndex("by_cancel_token", (q) => q.eq("cancelToken", token))
+    .unique();
+}
+
+/**
+ * The cancel page (`/reserva/cancelar/$token`): what the confirmation with
+ * this link said, and whether it can still be cancelled. Never the notes,
+ * which on bookings the staff added are theirs. Null for an unknown link,
+ * including one whose booking the staff deleted.
+ */
+export const cancelLink = query({
+  args: { token: v.string() },
+  handler: async (ctx, { token }) => {
+    const row = await rowForCancelToken(ctx, token);
+    if (!row) return null;
+    return {
+      name: row.name,
+      date: row.date,
+      time: row.time,
+      people: row.people,
+      state: cancelLinkState(row, restaurantNow().date),
+    };
+  },
+});
+
+/**
+ * Cancels the booking from the link in its WhatsApp confirmation, with its
+ * repeat submissions: they are the same table, whichever message the link
+ * came from. Staff see it in /admin as cancelled by the customer, and can
+ * restore it. Cancelling twice is fine.
+ */
+export const cancelWithLink = mutation({
+  args: { token: v.string() },
+  handler: async (ctx, { token }) => {
+    const row = await rowForCancelToken(ctx, token);
+    if (!row) {
+      throw new ConvexError({ message: "Este link no corresponde a ninguna reserva." });
+    }
+    const rows = await bookingWithRepeats(ctx, row._id, row.orgId);
+    if (rows.every((r) => r.status === "cancelled")) return;
+    if (cancelLinkState(rows[0], restaurantNow().date) === "past") {
+      throw new ConvexError({ message: "Esta reserva ya pasó." });
+    }
+    const cancelledAt = Date.now();
+    for (const r of rows) {
+      await ctx.db.patch(r._id, {
+        status: "cancelled",
+        cancelledBy: undefined,
+        cancelledByCustomer: true,
+        cancelledAt,
+      });
     }
   },
 });

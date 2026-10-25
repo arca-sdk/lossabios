@@ -1,6 +1,8 @@
 import { v } from "convex/values";
 import { internalAction } from "./_generated/server";
 import {
+  CANCEL_BUTTON_TEXT,
+  CANCEL_BUTTON_URL,
   CONFIRMATION_TEMPLATE_BODY,
   CONFIRMATION_TEMPLATE_COMPONENTS,
   CONFIRMATION_TEMPLATE_HEADER,
@@ -106,7 +108,7 @@ export const run = internalAction({
           action = "resubmitted";
         } else {
           nextSteps.push(
-            `The ${template.status} template ${wanted.name}'s text differs from convex/lib/confirmationTemplate.ts. Sends only need the same variables (${variablesOf(wanted.body)}); submit the new text under a new name to change it.`,
+            `The ${template.status} template ${wanted.name} differs from convex/lib/confirmationTemplate.ts. Sends only need the same variables (${variablesOf(wanted.body)}) and the "${CANCEL_BUTTON_TEXT}" link button; submit the new version under a new name to change it.`,
           );
         }
       }
@@ -191,10 +193,16 @@ function variablesOf(body: string): string {
   return `{{1}}-{{${count}}}`;
 }
 
-/** True when YCloud's copy of the template has the same header and body. */
+/** True when YCloud's copy of the template has the same header, body and button. */
 function matchesCode(template: any, body: string): boolean {
   const components: any[] = template.components ?? [];
-  const text = (type: string) =>
-    components.find((c) => String(c.type).toUpperCase() === type)?.text ?? null;
-  return text("HEADER") === CONFIRMATION_TEMPLATE_HEADER && text("BODY") === body;
+  const component = (type: string) => components.find((c) => String(c.type).toUpperCase() === type);
+  const button = component("BUTTONS")?.buttons?.[0];
+  return (
+    component("HEADER")?.text === CONFIRMATION_TEMPLATE_HEADER &&
+    component("BODY")?.text === body &&
+    String(button?.type).toUpperCase() === "URL" &&
+    button?.text === CANCEL_BUTTON_TEXT &&
+    button?.url === CANCEL_BUTTON_URL
+  );
 }

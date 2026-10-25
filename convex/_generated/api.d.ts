@@ -12,6 +12,7 @@ import type * as access from "../access.js";
 import type * as auth from "../auth.js";
 import type * as bookingClosures from "../bookingClosures.js";
 import type * as http from "../http.js";
+import type * as lib_cancelLink from "../lib/cancelLink.js";
 import type * as lib_confirmationTemplate from "../lib/confirmationTemplate.js";
 import type * as lib_phone from "../lib/phone.js";
 import type * as lib_repeats from "../lib/repeats.js";
@@ -35,6 +36,7 @@ declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   bookingClosures: typeof bookingClosures;
   http: typeof http;
+  "lib/cancelLink": typeof lib_cancelLink;
   "lib/confirmationTemplate": typeof lib_confirmationTemplate;
   "lib/phone": typeof lib_phone;
   "lib/repeats": typeof lib_repeats;

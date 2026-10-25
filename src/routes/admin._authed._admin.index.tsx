@@ -173,9 +173,10 @@ function BookingsPage() {
         <div className="min-w-0 flex-1">
           <h1 className="text-2xl font-semibold tracking-tight">Reservas</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Las reservas hechas en la página y las que agrega el equipo. Cuando
-            un cliente pida cancelar por WhatsApp, cancelala acá para que no
-            cuente en el día. Una reserva cancelada se puede restaurar, o
+            Las reservas hechas en la página y las que agrega el equipo. Los
+            clientes pueden cancelar con el botón de su confirmación por
+            WhatsApp; si te piden cancelar por el chat, cancelala acá para que
+            no cuente en el día. Una reserva cancelada se puede restaurar, o
             eliminar si no hace falta guardarla.
           </p>
         </div>
@@ -616,7 +617,13 @@ function BookingRow({ booking }: { booking: Booking }) {
           <p className="text-sm whitespace-pre-line">{latest.notes}</p>
         ) : null}
         <div className="flex flex-wrap gap-1.5">
-          {cancelled ? <Badge variant="outline">Cancelada</Badge> : null}
+          {cancelled ? (
+            <Badge variant="outline">
+              {booking.cancelledByCustomer
+                ? "La canceló el cliente"
+                : "Cancelada"}
+            </Badge>
+          ) : null}
           {booking.addedByStaff ? (
             <Badge variant="outline">La agregó el equipo</Badge>
           ) : null}

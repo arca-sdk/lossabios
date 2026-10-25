@@ -19,6 +19,7 @@ import { Route as AdminNoAccessRouteImport } from './routes/admin.no-access'
 import { Route as AdminAuthedAdminRouteImport } from './routes/admin._authed._admin'
 import { Route as AdminSignInSplatRouteImport } from './routes/admin.sign-in.$'
 import { Route as AdminSignUpSplatRouteImport } from './routes/admin.sign-up.$'
+import { Route as ReservaCancelarTokenRouteImport } from './routes/reserva_.cancelar.$token'
 import { Route as AdminAuthedAdminIndexRouteImport } from './routes/admin._authed._admin.index'
 import { Route as AdminAuthedAdminCierresRouteImport } from './routes/admin._authed._admin.cierres'
 import { Route as AdminAuthedAdminMembersSplatRouteImport } from './routes/admin._authed._admin.members.$'
@@ -71,6 +72,11 @@ const AdminSignUpSplatRoute = AdminSignUpSplatRouteImport.update({
   path: '/sign-up/$',
   getParentRoute: () => AdminRoute,
 } as any)
+const ReservaCancelarTokenRoute = ReservaCancelarTokenRouteImport.update({
+  id: '/reserva_/cancelar/$token',
+  path: '/reserva/cancelar/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminAuthedAdminIndexRoute = AdminAuthedAdminIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -97,6 +103,7 @@ export interface FileRoutesByFullPath {
   '/admin/no-access': typeof AdminNoAccessRoute
   '/admin/sign-in/$': typeof AdminSignInSplatRoute
   '/admin/sign-up/$': typeof AdminSignUpSplatRoute
+  '/reserva/cancelar/$token': typeof ReservaCancelarTokenRoute
   '/admin/cierres': typeof AdminAuthedAdminCierresRoute
   '/admin/': typeof AdminAuthedAdminIndexRoute
   '/admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
@@ -110,6 +117,7 @@ export interface FileRoutesByTo {
   '/admin/no-access': typeof AdminNoAccessRoute
   '/admin/sign-in/$': typeof AdminSignInSplatRoute
   '/admin/sign-up/$': typeof AdminSignUpSplatRoute
+  '/reserva/cancelar/$token': typeof ReservaCancelarTokenRoute
   '/admin/cierres': typeof AdminAuthedAdminCierresRoute
   '/admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
 }
@@ -125,6 +133,7 @@ export interface FileRoutesById {
   '/admin/_authed/_admin': typeof AdminAuthedAdminRouteWithChildren
   '/admin/sign-in/$': typeof AdminSignInSplatRoute
   '/admin/sign-up/$': typeof AdminSignUpSplatRoute
+  '/reserva_/cancelar/$token': typeof ReservaCancelarTokenRoute
   '/admin/_authed/_admin/cierres': typeof AdminAuthedAdminCierresRoute
   '/admin/_authed/_admin/': typeof AdminAuthedAdminIndexRoute
   '/admin/_authed/_admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
@@ -140,6 +149,7 @@ export interface FileRouteTypes {
     | '/admin/no-access'
     | '/admin/sign-in/$'
     | '/admin/sign-up/$'
+    | '/reserva/cancelar/$token'
     | '/admin/cierres'
     | '/admin/'
     | '/admin/members/$'
@@ -153,6 +163,7 @@ export interface FileRouteTypes {
     | '/admin/no-access'
     | '/admin/sign-in/$'
     | '/admin/sign-up/$'
+    | '/reserva/cancelar/$token'
     | '/admin/cierres'
     | '/admin/members/$'
   id:
@@ -167,6 +178,7 @@ export interface FileRouteTypes {
     | '/admin/_authed/_admin'
     | '/admin/sign-in/$'
     | '/admin/sign-up/$'
+    | '/reserva_/cancelar/$token'
     | '/admin/_authed/_admin/cierres'
     | '/admin/_authed/_admin/'
     | '/admin/_authed/_admin/members/$'
@@ -177,6 +189,7 @@ export interface RootRouteChildren {
   AdminRoute: typeof AdminRouteWithChildren
   MenuRoute: typeof MenuRoute
   ReservaRoute: typeof ReservaRoute
+  ReservaCancelarTokenRoute: typeof ReservaCancelarTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -250,6 +263,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/admin/sign-up/$'
       preLoaderRoute: typeof AdminSignUpSplatRouteImport
       parentRoute: typeof AdminRoute
+    }
+    '/reserva_/cancelar/$token': {
+      id: '/reserva_/cancelar/$token'
+      path: '/reserva/cancelar/$token'
+      fullPath: '/reserva/cancelar/$token'
+      preLoaderRoute: typeof ReservaCancelarTokenRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/admin/_authed/_admin/': {
       id: '/admin/_authed/_admin/'
@@ -325,6 +345,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminRoute: AdminRouteWithChildren,
   MenuRoute: MenuRoute,
   ReservaRoute: ReservaRoute,
+  ReservaCancelarTokenRoute: ReservaCancelarTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

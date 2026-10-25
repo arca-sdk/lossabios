@@ -13,14 +13,18 @@ form ──► reservations.create (Convex mutation: validate incl. /admin closu
              └─► whatsapp.sendConfirmation (action: YCloud template, retries)
 YCloud ──► POST <CONVEX_SITE_URL>/webhooks/ycloud (http.ts: verify signature,
              update delivery status; the confirmation screen updates live)
+"Cancelar reserva" button ──► /reserva/cancelar/<token> (page: "Cancelar
+             reserva" / "Mantener reserva") ──► reservations.cancelWithLink
 ```
 
 | File | What it does |
 | --- | --- |
 | `convex/lib/reservationRules.ts` | Dates, party size and validation, shared by the form and the backend. The schedule comes from `src/lib/booking.ts` and closures from /admin (`bookingClosures`). |
 | `convex/lib/phone.ts` | Turns "011 15 2884-5383" and friends into `+5491128845383`. |
-| `convex/lib/confirmationTemplate.ts` | Text of the WhatsApp templates: `confirmacion_reserva`, and `confirmacion_reserva_notas` for bookings with notes. |
-| `convex/reservations.ts` | `create` mutation, live `confirmation` query, and the admin's `listUpcoming` / `listForDay` / `add` / `setStatus` / `remove`. |
+| `convex/lib/confirmationTemplate.ts` | Text of the WhatsApp templates: `confirmacion_reserva_v2`, and `confirmacion_reserva_notas_v2` for bookings with notes. Both end with the "Cancelar reserva" button. |
+| `convex/lib/cancelLink.ts` | The cancel link's address, its token, and until when it can cancel. |
+| `src/routes/reserva_.cancelar.$token.tsx` | /reserva/cancelar/&lt;token&gt;, where the button leads: the booking, with **Cancelar reserva** and **Mantener reserva**. |
+| `convex/reservations.ts` | `create` mutation, live `confirmation` query, the cancel page's `cancelLink` / `cancelWithLink`, and the admin's `listUpcoming` / `listForDay` / `add` / `setStatus` / `remove`. |
 | `src/routes/admin._authed._admin.index.tsx` | /admin, the admin's home: every booking ahead (or one day's, `?dia=`), failed confirmations, add, cancel, delete. |
 | `convex/whatsapp.ts` | Sends the right template, retries, applies status updates. |
 | `convex/http.ts` | YCloud webhook endpoint. |
@@ -36,14 +40,30 @@ people and bookings per service, then each day's bookings, with the WhatsApp
 status of each confirmation. **Por día** shows any single day, past ones
 included. Every confirmation also appears in the WhatsApp Business
 app, in the chat with the customer, and their replies arrive there as usual.
-There is no reservation code: to change or cancel, customers reply in that
-chat, their number identifies the booking, and staff cancel it in the admin.
-A cancelled booking can be restored, or deleted for good (`reservations.remove`
-only deletes cancelled ones, so a slip can't delete a live booking).
+To change a booking, customers reply in that chat; their number identifies
+the booking. To cancel, they can also tap **Cancelar reserva** under the
+confirmation, at any time until the end of the booking's day:
+- The button opens `/reserva/cancelar/<token>`. The token is 256 random bits,
+  made when the confirmation is first sent and stored on the booking, so only
+  whoever got the WhatsApp has it. Meta's template review rejected a version
+  with a code in the text, most likely because it looked like a one-time
+  password; the token is only in the button's link.
+- Opening the link cancels nothing (apps and link scanners open links on
+  their own): the page shows the booking with two buttons, **Cancelar
+  reserva** and **Mantener reserva**, and only the first one cancels.
+- A customer cancellation sends no message. Staff see it in /admin as "La
+  canceló el cliente", and can restore it.
+- The page never shows the notes, keeps itself out of search engines and of
+  the `Referer` header, and Vercel Analytics records it without the token.
+
+Staff cancel in the admin when a customer asks in the chat. A cancelled
+booking can be restored, or deleted for good (`reservations.remove` only
+deletes cancelled ones, so a slip can't delete a live booking); its link
+then says it isn't valid.
 Submitting the same phone, date and time again is saved as a repeat of the
-first booking (and re-sends the confirmation); the admin shows one booking
-with the latest details and lists the earlier submissions under it. (Meta's template review rejected a version with a
-code, most likely because it looked like a one-time password.)
+first booking (and re-sends the confirmation, with its own link); the admin
+shows one booking with the latest details and lists the earlier submissions
+under it. Any of the links cancels the whole booking.
 
 Bookings taken over the phone or WhatsApp are added with **Agregar reserva**
 (`reservations.add`). The staff already talked to the customer, so the online
@@ -79,8 +99,11 @@ the unit tests in `src/` and `tests/`.
 5. **Wait for Meta** to approve the templates (minutes to a day). Re-run
    `ycloudSetup:run` until every entry in `templates` is `APPROVED`, then make
    a test booking with your own number, once without notes and once with
-   notes. Until `confirmacion_reserva_notas` is approved, bookings with notes
-   get no WhatsApp confirmation (the admin lists them as not delivered).
+   notes, and try the **Cancelar reserva** button. Until a template is
+   approved, the bookings that use it get no WhatsApp confirmation (the admin
+   lists them as not delivered). The button's link is fixed in the templates
+   (`https://lossabios.com.ar/reserva/cancelar/…`); moving the site to another
+   domain means submitting new ones.
 6. Keep the YCloud wallet topped up: each confirmation is a Meta utility
    message (about US$0.026 in Argentina).
 
@@ -89,9 +112,12 @@ the unit tests in `src/` and `tests/`.
 | `YCLOUD_API_KEY` | yes | none (sending disabled) |
 | `YCLOUD_WEBHOOK_SECRET` | yes, for delivery status | none (webhooks answer 503) |
 | `WHATSAPP_FROM` | no | `+5491128845383` |
-| `YCLOUD_TEMPLATE_NAME` | no | `confirmacion_reserva` |
-| `YCLOUD_NOTES_TEMPLATE_NAME` | no | `confirmacion_reserva_notas` |
+| `YCLOUD_TEMPLATE_NAME` | no | `confirmacion_reserva_v2` |
+| `YCLOUD_NOTES_TEMPLATE_NAME` | no | `confirmacion_reserva_notas_v2` |
 | `YCLOUD_TEMPLATE_LANGUAGE` | no | `es_AR` |
+
+The two template overrides must point at templates with the same variables
+and the same "Cancelar reserva" link button.
 
 Abuse limits (in `convex/reservations.ts`): 3 bookings per phone number per
 24 h and 40 bookings per hour overall; above that the form asks the customer
@@ -169,6 +195,8 @@ new-arca-sdk's `apps/pos`.
   (`/admin/members`, Clerk's `<OrganizationProfile>`); they join as `member`.
 - Every member sees, adds, cancels and deletes bookings in **Reservas**
   (`/admin`, the page the admin opens on).
+- Customers, without signing in, can only cancel their own booking, with the
+  link in its WhatsApp confirmation (`reservations.cancelWithLink`).
 - Every member manages **Cierres** (`/admin/cierres`): closing online booking
   for a lunch, a dinner or a whole day. The booking page derives the
   customer-facing text from the date, service and reason

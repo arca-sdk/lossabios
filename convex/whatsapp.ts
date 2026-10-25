@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { whatsappStatus } from "./schema";
+import { newCancelToken } from "./lib/cancelLink";
 import { confirmationMessage } from "./lib/confirmationTemplate";
 import { describeMessageError, readYCloudConfig, sendTemplateMessage } from "./lib/ycloud";
 import { mergeWhatsappStatus, parseYCloudStatus, type WhatsappStatus } from "./lib/whatsappStatus";
@@ -38,6 +39,16 @@ export const sendConfirmation = internalAction({
       return;
     }
 
+    // Made here rather than when booking: actions get real randomness. Kept
+    // for retries, so every attempt carries the same link.
+    const cancelToken =
+      reservation.cancelToken ??
+      (await ctx.runMutation(internal.whatsapp.storeCancelToken, {
+        reservationId,
+        token: newCancelToken(),
+      }));
+    if (!cancelToken) return; // Deleted in the meantime.
+
     const attempts = reservation.whatsapp.attempts + 1;
     const message = confirmationMessage(reservation);
     const result = await sendTemplateMessage(config, {
@@ -45,6 +56,7 @@ export const sendConfirmation = internalAction({
       externalId: reservationId,
       templateName: message.withNotes ? config.notesTemplateName : config.templateName,
       parameters: message.parameters,
+      cancelToken,
     });
 
     if (result.kind === "ok") {
@@ -81,6 +93,18 @@ export const sendConfirmation = internalAction({
 export const loadReservation = internalQuery({
   args: { reservationId: v.id("reservations") },
   handler: (ctx, { reservationId }) => ctx.db.get(reservationId),
+});
+
+/** Stores `token` unless the booking already has one; returns the one kept. */
+export const storeCancelToken = internalMutation({
+  args: { reservationId: v.id("reservations"), token: v.string() },
+  handler: async (ctx, { reservationId, token }): Promise<string | null> => {
+    const reservation = await ctx.db.get(reservationId);
+    if (!reservation) return null;
+    if (reservation.cancelToken) return reservation.cancelToken;
+    await ctx.db.patch(reservationId, { cancelToken: token });
+    return token;
+  },
 });
 
 export const recordSendResult = internalMutation({

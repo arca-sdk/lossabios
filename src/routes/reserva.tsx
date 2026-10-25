@@ -46,6 +46,12 @@ import {
   validateTime,
   weekdayOf,
 } from "../../convex/lib/reservationRules";
+import {
+  BookingPageLogo,
+  BookingPageShell,
+  brandAccent,
+  brandText,
+} from "@/components/booking-page";
 import { ClosureNotice } from "@/components/closure-notice";
 import {
   CLOSED_WEEKDAYS,
@@ -121,9 +127,6 @@ const CUSTOM_PARTY_SIZE_VALUE = "custom";
 
 /** After this long without an answer, offer WhatsApp as a way out. */
 const SLOW_SUBMIT_MS = 15_000;
-
-const brandText = "text-[#5a4830]";
-const brandAccent = "text-[#7c6344]";
 
 const fieldClass =
   "w-full rounded-md border border-[#7c6344]/25 bg-white/80 px-3 py-2 text-sm text-[#5a4830] shadow-sm transition-colors placeholder:text-[#7c6344]/50 focus:border-[#7c6344]/50 focus:outline-none focus:ring-2 focus:ring-[#7c6344]/30 disabled:cursor-not-allowed disabled:opacity-50";
@@ -231,83 +234,57 @@ function Reserva() {
   const [confirmed, setConfirmed] = useState<ConfirmedBooking | null>(null);
 
   return (
-    <div
-      className="relative min-h-screen w-full scroll-smooth bg-cover bg-center bg-no-repeat"
-      style={{ backgroundImage: "url('/FONDO.webp')" }}
-    >
-      {/* Decorative logo watermark — layered above FONDO.webp but behind content. */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0 bg-center bg-no-repeat opacity-15 mix-blend-multiply"
-        style={{
-          backgroundImage: "url('/LOGOS6.svg')",
-          backgroundSize: "min(70vmin, 720px)",
-        }}
-      />
-      {/* Soft cream wash to lift content readability on top of FONDO.webp. */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0 bg-linear-to-b from-[#f7f1e2]/30 via-transparent to-[#f7f1e2]/40"
-      />
-
-      <div className="relative z-10 mx-auto max-w-2xl px-4 py-12 sm:px-6 sm:py-16">
-        {/* ----- Back link ----- */}
-        <div className="mb-6">
-          <Link
-            to="/menu"
-            className={cn(
-              "inline-flex items-center gap-1.5 text-sm font-medium transition-colors hover:underline",
-              brandAccent,
-            )}
-          >
-            <ArrowLeft className="size-4" aria-hidden="true" />
-            Volver al menú
-          </Link>
-        </div>
-
-        {/* ----- Hero ----- */}
-        <header className="mb-10 text-center">
-          <div className="mx-auto mb-6 flex size-20 items-center justify-center rounded-full bg-[#f0eada] shadow-md ring-1 ring-[#7c6344]/20 sm:size-24">
-            <img
-              src="/LOGOS6.svg"
-              alt="Los Sabios"
-              className="size-16 sm:size-20"
-            />
-          </div>
-          <h1
-            className={cn(
-              "text-4xl font-bold tracking-tight sm:text-5xl",
-              brandText,
-            )}
-          >
-            Reservá tu mesa
-          </h1>
-          <p
-            className={cn(
-              "mx-auto mt-3 max-w-lg text-sm sm:text-base",
-              brandAccent,
-            )}
-          >
-            Completá tus datos y tu reserva queda confirmada al instante. Te
-            enviamos la confirmación por WhatsApp.
-          </p>
-        </header>
-
-        {confirmed ? (
-          <ReservationConfirmed
-            booking={confirmed}
-            onNewBooking={() => setConfirmed(null)}
-          />
-        ) : (
-          <ReservationForm
-            onConfirmed={(booking) => {
-              setConfirmed(booking);
-              window.scrollTo({ top: 0, behavior: "smooth" });
-            }}
-          />
-        )}
+    <BookingPageShell>
+      {/* ----- Back link ----- */}
+      <div className="mb-6">
+        <Link
+          to="/menu"
+          className={cn(
+            "inline-flex items-center gap-1.5 text-sm font-medium transition-colors hover:underline",
+            brandAccent,
+          )}
+        >
+          <ArrowLeft className="size-4" aria-hidden="true" />
+          Volver al menú
+        </Link>
       </div>
-    </div>
+
+      {/* ----- Hero ----- */}
+      <header className="mb-10 text-center">
+        <BookingPageLogo />
+        <h1
+          className={cn(
+            "text-4xl font-bold tracking-tight sm:text-5xl",
+            brandText,
+          )}
+        >
+          Reservá tu mesa
+        </h1>
+        <p
+          className={cn(
+            "mx-auto mt-3 max-w-lg text-sm sm:text-base",
+            brandAccent,
+          )}
+        >
+          Completá tus datos y tu reserva queda confirmada al instante. Te
+          enviamos la confirmación por WhatsApp.
+        </p>
+      </header>
+
+      {confirmed ? (
+        <ReservationConfirmed
+          booking={confirmed}
+          onNewBooking={() => setConfirmed(null)}
+        />
+      ) : (
+        <ReservationForm
+          onConfirmed={(booking) => {
+            setConfirmed(booking);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
+      )}
+    </BookingPageShell>
   );
 }
 
@@ -1018,8 +995,8 @@ function ReservationConfirmed({
         {details?.whatsappStatus !== "failed" &&
           details?.whatsappStatus !== "not_configured" && (
             <p className="text-sm text-[#7c6344]">
-              ¿Necesitás cambiar o cancelar la reserva? Respondé al mensaje de
-              confirmación en WhatsApp.
+              ¿No podés venir? Cancelala con el botón «Cancelar reserva» del
+              mensaje de WhatsApp. Para cambiar algo, respondé a ese mensaje.
             </p>
           )}
 

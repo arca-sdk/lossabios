@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CANCEL_LINK_BASE } from "../convex/lib/cancelLink";
 import {
+  CANCEL_BUTTON_EXAMPLE,
+  CANCEL_BUTTON_URL,
   CONFIRMATION_TEMPLATE_BODY,
   CONFIRMATION_TEMPLATE_COMPONENTS,
   CONFIRMATION_TEMPLATE_EXAMPLE,
@@ -101,8 +104,9 @@ describe("confirmation templates", () => {
     }
   });
 
-  it("keep the text Meta approved for bookings without notes", () => {
-    // Changing it needs a new template name (see confirmationTemplate.ts).
+  it("keep the text submitted for bookings without notes", () => {
+    // Once approved, changing it needs a new template name (see
+    // confirmationTemplate.ts).
     expect(CONFIRMATION_TEMPLATE_BODY).toBe(
       [
         "Hola {{1}}, gracias por reservar en Los Sabios. Tu reserva está confirmada.",
@@ -111,7 +115,7 @@ describe("confirmation templates", () => {
         "Hora: {{3}} hs",
         "Personas: {{4}}",
         "",
-        "Te guardamos la mesa hasta 15 minutos después del horario reservado. Si necesitás cambiar o cancelar la reserva, respondé a este mensaje.",
+        "Te guardamos la mesa hasta 15 minutos después del horario reservado. Si no podés venir, cancelá la reserva con el botón de abajo. Para cambiar algo, respondé a este mensaje.",
       ].join("\n"),
     );
   });
@@ -126,13 +130,31 @@ describe("confirmation templates", () => {
     for (const { body } of templates) expect(body).not.toMatch(/c[oó]digo|🔑/i);
   });
 
-  it("submit a static header and the body with samples", () => {
+  it("submit a static header, the body with samples and the cancel button", () => {
     for (const { body, example, components } of templates) {
       expect(components).toEqual([
         { type: "HEADER", format: "TEXT", text: "Reserva confirmada" },
         { type: "BODY", text: body, example: { body_text: [example] } },
+        {
+          type: "BUTTONS",
+          buttons: [
+            {
+              type: "URL",
+              text: "Cancelar reserva",
+              url: "https://lossabios.com.ar/reserva/cancelar/{{1}}",
+              example: [CANCEL_BUTTON_EXAMPLE],
+            },
+          ],
+        },
       ]);
     }
+  });
+
+  it("link the button to the cancel page, with the token at the end", () => {
+    // Meta only allows the button's variable at the end of the URL.
+    expect(CANCEL_BUTTON_URL).toBe(`${CANCEL_LINK_BASE}{{1}}`);
+    expect(CANCEL_LINK_BASE).toMatch(/^https:\/\/lossabios\.com\.ar\/reserva\/cancelar\/$/);
+    expect(CANCEL_BUTTON_EXAMPLE.slice(CANCEL_LINK_BASE.length)).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
 });
 
@@ -215,8 +237,8 @@ describe("readYCloudConfig", () => {
       apiKey: "k",
       baseUrl: "https://api.ycloud.com/v2",
       from: "+5491128845383",
-      templateName: "confirmacion_reserva",
-      notesTemplateName: "confirmacion_reserva_notas",
+      templateName: "confirmacion_reserva_v2",
+      notesTemplateName: "confirmacion_reserva_notas_v2",
       templateLanguage: "es_AR",
     });
   });
@@ -225,12 +247,12 @@ describe("readYCloudConfig", () => {
     expect(
       readYCloudConfig({
         YCLOUD_API_KEY: "k",
-        YCLOUD_TEMPLATE_NAME: " confirmacion_reserva_v2 ",
-        YCLOUD_NOTES_TEMPLATE_NAME: "confirmacion_reserva_notas_v2",
+        YCLOUD_TEMPLATE_NAME: " confirmacion_reserva_v3 ",
+        YCLOUD_NOTES_TEMPLATE_NAME: "confirmacion_reserva_notas_v3",
       }),
     ).toMatchObject({
-      templateName: "confirmacion_reserva_v2",
-      notesTemplateName: "confirmacion_reserva_notas_v2",
+      templateName: "confirmacion_reserva_v3",
+      notesTemplateName: "confirmacion_reserva_notas_v3",
     });
   });
 });
@@ -240,8 +262,9 @@ describe("sendTemplateMessage", () => {
   const message = {
     to: "+5491155551234",
     externalId: "reservation_1",
-    templateName: "confirmacion_reserva_notas",
+    templateName: "confirmacion_reserva_notas_v2",
     parameters: ["Ana", "sábado 24/10/2026", "20:00", "4 personas", "Sin TACC"],
+    cancelToken: "x7Qk3J9vTq2LwP0mZr5sYb8NcHd4UeFg6AiKoBtVnMa",
   };
 
   afterEach(() => vi.unstubAllGlobals());
@@ -273,12 +296,18 @@ describe("sendTemplateMessage", () => {
       type: "template",
       externalId: "reservation_1",
       template: {
-        name: "confirmacion_reserva_notas",
+        name: "confirmacion_reserva_notas_v2",
         language: { code: "es_AR" },
         components: [
           {
             type: "body",
             parameters: message.parameters.map((text) => ({ type: "text", text })),
+          },
+          {
+            type: "button",
+            sub_type: "url",
+            index: 0,
+            parameters: [{ type: "text", text: message.cancelToken }],
           },
         ],
       },

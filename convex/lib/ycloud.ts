@@ -136,7 +136,14 @@ function errorMessage(error: unknown): string {
  */
 export async function sendTemplateMessage(
   config: YCloudConfig,
-  message: { to: string; externalId: string; templateName: string; parameters: string[] },
+  message: {
+    to: string;
+    externalId: string;
+    templateName: string;
+    parameters: string[];
+    /** Ends the link of the template's "Cancelar reserva" button. */
+    cancelToken: string;
+  },
 ): Promise<Exclude<YCloudResponse, { kind: "unreadable" }>> {
   const result = await ycloudRequest(config, "POST", "/whatsapp/messages/sendDirectly", {
     from: config.from,
@@ -150,6 +157,12 @@ export async function sendTemplateMessage(
         {
           type: "body",
           parameters: message.parameters.map((text) => ({ type: "text", text })),
+        },
+        {
+          type: "button",
+          sub_type: "url",
+          index: 0,
+          parameters: [{ type: "text", text: message.cancelToken }],
         },
       ],
     },
