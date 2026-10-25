@@ -303,6 +303,9 @@ function ReservationForm({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSlow, setIsSlow] = useState(false);
   const slowTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // What the last submit sent. The WhatsApp links below describe it, even if
+  // the customer edits the form while it's pending or after it failed.
+  const [submitted, setSubmitted] = useState(defaultReservaFormValues);
 
   // Public pages have no Convex provider (see __root.tsx); the router's
   // client sends the mutation.
@@ -326,6 +329,7 @@ function ReservationForm({
   const form = useForm({
     defaultValues: defaultReservaFormValues,
     onSubmit: async ({ value }) => {
+      setSubmitted(value);
       setSubmitError(null);
       setIsSlow(false);
       slowTimer.current = setTimeout(() => setIsSlow(true), SLOW_SUBMIT_MS);
@@ -867,7 +871,7 @@ function ReservationForm({
                 {submitError}{" "}
                 <WhatsappInquiryLink
                   message={typedBookingMessage(
-                    values,
+                    submitted,
                     "La página no me dejó completar la reserva.",
                   )}
                 >
@@ -898,7 +902,7 @@ function ReservationForm({
               Está tardando más de lo normal. Si no se confirma en un momento,{" "}
               <WhatsappInquiryLink
                 message={typedBookingMessage(
-                  values,
+                  submitted,
                   "La página no respondía, ¿me confirman si quedó hecha?",
                 )}
               >
