@@ -62,6 +62,10 @@ import {
   toLocalISODate,
 } from "@/lib/booking";
 import { findClosure, isClosedSlot } from "@/lib/booking-closures";
+import {
+  missingConfirmationMessage,
+  typedBookingMessage,
+} from "@/lib/booking-messages";
 import { buttonVariants } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import {
@@ -127,6 +131,7 @@ const CUSTOM_PARTY_SIZE_VALUE = "custom";
 
 /** After this long without an answer, offer WhatsApp as a way out. */
 const SLOW_SUBMIT_MS = 15_000;
+
 
 const fieldClass =
   "w-full rounded-md border border-[#7c6344]/25 bg-white/80 px-3 py-2 text-sm text-[#5a4830] shadow-sm transition-colors placeholder:text-[#7c6344]/50 focus:border-[#7c6344]/50 focus:outline-none focus:ring-2 focus:ring-[#7c6344]/30 disabled:cursor-not-allowed disabled:opacity-50";
@@ -860,8 +865,13 @@ function ReservationForm({
               />
               <p>
                 {submitError}{" "}
-                <WhatsappInquiryLink message="¡Hola! Quería hacer una reserva y la página me dio un error.">
-                  Escribinos por WhatsApp
+                <WhatsappInquiryLink
+                  message={typedBookingMessage(
+                    values,
+                    "La página no me dejó completar la reserva.",
+                  )}
+                >
+                  Abrir el chat de WhatsApp
                 </WhatsappInquiryLink>
               </p>
             </div>
@@ -886,7 +896,12 @@ function ReservationForm({
           {isSlow && (
             <p className="text-center text-xs text-[#7c6344]" role="status">
               Está tardando más de lo normal. Si no se confirma en un momento,{" "}
-              <WhatsappInquiryLink message="¡Hola! Quería hacer una reserva y la página no respondía.">
+              <WhatsappInquiryLink
+                message={typedBookingMessage(
+                  values,
+                  "La página no respondía, ¿me confirman si quedó hecha?",
+                )}
+              >
                 escribinos por WhatsApp
               </WhatsappInquiryLink>
               .
@@ -1042,7 +1057,7 @@ function WhatsappDeliveryStatus({
           confirmada igual. Si el número está mal o querés recibir la
           confirmación,{" "}
           <WhatsappInquiryLink
-            message={`¡Hola! Hice una reserva a nombre de ${name} para el ${summary}. No me llegó la confirmación por WhatsApp.`}
+            message={missingConfirmationMessage(name, summary)}
           >
             escribinos por WhatsApp
           </WhatsappInquiryLink>
@@ -1057,25 +1072,42 @@ function WhatsappDeliveryStatus({
   const pending = status === undefined || status === "queued";
   const delivered = status === "delivered" || status === "read";
   return (
-    <p
-      role="status"
-      className={cn(
-        "flex items-center justify-center gap-2 text-sm",
-        brandAccent,
-      )}
-    >
-      {pending ? (
-        <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
-      ) : delivered ? (
-        <Check className="size-4 shrink-0 text-[#2f7a45]" aria-hidden="true" />
-      ) : (
-        <MessageCircle className="size-4 shrink-0" aria-hidden="true" />
-      )}
-      {pending
-        ? `Enviando la confirmación por WhatsApp al ${phone}…`
-        : delivered
-          ? `Te llegó la confirmación por WhatsApp al ${phone}.`
-          : `Te enviamos la confirmación por WhatsApp al ${phone}.`}
-    </p>
+    <div className="space-y-2">
+      <p
+        role="status"
+        className={cn(
+          "flex items-center justify-center gap-2 text-sm",
+          brandAccent,
+        )}
+      >
+        {pending ? (
+          <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+        ) : delivered ? (
+          <Check className="size-4 shrink-0 text-[#2f7a45]" aria-hidden="true" />
+        ) : (
+          <MessageCircle className="size-4 shrink-0" aria-hidden="true" />
+        )}
+        {pending
+          ? `Enviando la confirmación por WhatsApp al ${phone}…`
+          : delivered
+            ? `Te llegó la confirmación por WhatsApp al ${phone}.`
+            : `Te enviamos la confirmación por WhatsApp al ${phone}.`}
+      </p>
+      {/* Until WhatsApp reports it delivered, offer the chat right away, as
+          booking sites do with a confirmation email: most customers leave
+          this screen within seconds, and the send may be stuck or its
+          delivery status (YCloud's webhook) may never come. */}
+      {!delivered ? (
+        <p className="text-sm text-[#7c6344]">
+          Si no te llega,{" "}
+          <WhatsappInquiryLink
+            message={missingConfirmationMessage(name, summary)}
+          >
+            escribinos
+          </WhatsappInquiryLink>{" "}
+          y te confirmamos por ahí.
+        </p>
+      ) : null}
+    </div>
   );
 }
