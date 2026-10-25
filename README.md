@@ -87,6 +87,11 @@ Vite `PORT` and Convex ports, so several worktrees can run `pnpm dev` at once.
 Clerk only trusts the exact localhost origin, which is why the port is fixed
 per worktree (`strictPort`) instead of drifting to a free one.
 
+T3 Code runs it by itself for every worktree it creates: `t3.json` declares
+it as the project's setup script (import it once from the scripts menu, under
+"From t3.json"). The thread's agent waits for it to finish, so it never starts
+in a worktree that has no `node_modules` or `.env.local` yet.
+
 ### Deploy (Vercel)
 
 - Build command:
