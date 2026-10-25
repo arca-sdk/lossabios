@@ -41,10 +41,14 @@ export function typedBookingMessage(
   ].join("");
 }
 
-/** A saved booking whose WhatsApp confirmation didn't arrive. */
+/**
+ * A saved booking whose WhatsApp confirmation didn't arrive. The name is
+ * spaced the way `reservations.create` saved it, so staff find the booking.
+ */
 export function missingConfirmationMessage(
   name: string,
   summary: string,
 ): string {
-  return `¡Hola! Hice una reserva a nombre de ${name} para el ${summary}. No me llegó la confirmación por WhatsApp.`;
+  const savedName = name.replace(/\s+/g, " ").trim();
+  return `¡Hola! Hice una reserva a nombre de ${savedName} para el ${summary}. No me llegó la confirmación por WhatsApp.`;
 }

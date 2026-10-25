@@ -48,6 +48,14 @@ describe("typedBookingMessage", () => {
 });
 
 describe("missingConfirmationMessage", () => {
+  it("spaces the name the way the booking saved it", () => {
+    expect(
+      missingConfirmationMessage(" María   Pérez ", "sábado 31/10/2026"),
+    ).toBe(
+      "¡Hola! Hice una reserva a nombre de María Pérez para el sábado 31/10/2026. No me llegó la confirmación por WhatsApp.",
+    );
+  });
+
   it("names the booking", () => {
     expect(
       missingConfirmationMessage(
