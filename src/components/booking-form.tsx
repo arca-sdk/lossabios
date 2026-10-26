@@ -36,56 +36,131 @@ import {
   type Service,
 } from "@/lib/booking-closures";
 import { api } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
 import type { CreateReservationError } from "../../convex/reservations";
+import { formatWhatsappNumber } from "../../convex/lib/phone";
 import {
   NAME_MAX_LENGTH,
   NOTES_MAX_LENGTH,
   STAFF_MAX_PARTY_SIZE,
+  formatLongDate,
   isPastSlot,
   restaurantNow,
 } from "../../convex/lib/reservationRules";
 
 type FieldName = NonNullable<CreateReservationError["field"]>;
 
+/** A booking to change, as /admin shows it: with its latest submission. */
+export type BookingToEdit = {
+  _id: Id<"reservations">;
+  name: string;
+  /** E.164. */
+  phone: string;
+  date: string;
+  time: string;
+  people: number;
+  notes?: string;
+};
+
 /** What the page says about the booking once it's saved. */
-export type AddedBooking = {
+export type SavedBooking = {
   name: string;
   date: string;
   time: string;
   people: number;
-  sendConfirmation: boolean;
+} & (
+  | { kind: "added"; sendConfirmation: boolean }
+  | {
+      kind: "edited";
+      /** E.164, for the chat with the customer. */
+      phone: string;
+      /** The number, date, time or party size changed: the customer should hear. */
+      tellCustomer: boolean;
+    }
+);
+
+type BookingValues = {
+  name: string;
+  phone: string;
+  date: string;
+  time: string;
+  people: number;
+  notes: string | undefined;
 };
 
 const SERVICES: Service[] = ["lunch", "dinner"];
 
 /**
- * Adds a booking taken over the phone or WhatsApp (`reservations.add`). The
- * backend validates everything; its message shows under the field it's
- * about.
+ * Adds a booking taken over the phone or WhatsApp (`reservations.add`), or
+ * changes `booking` (`reservations.update`). The backend validates
+ * everything; its message shows under the field it's about.
  */
-export function AddBookingForm({
+export function BookingForm({
+  booking,
   defaultDate,
-  onAdded,
+  onSaved,
   onClose,
 }: {
+  /** The booking to change; without one, the form adds a new booking. */
+  booking?: BookingToEdit;
+  /** The date a new booking starts with. */
   defaultDate: string;
-  onAdded: (booking: AddedBooking) => void;
+  onSaved: (booking: SavedBooking) => void;
   onClose: () => void;
 }) {
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [date, setDate] = useState(defaultDate);
-  const [time, setTime] = useState("");
-  const [people, setPeople] = useState("");
-  const [notes, setNotes] = useState("");
+  const [name, setName] = useState(booking?.name ?? "");
+  const [phone, setPhone] = useState(
+    booking ? formatWhatsappNumber(booking.phone) : "",
+  );
+  const [date, setDate] = useState(booking?.date ?? defaultDate);
+  const [time, setTime] = useState(booking?.time ?? "");
+  const [people, setPeople] = useState(booking ? String(booking.people) : "");
+  const [notes, setNotes] = useState(booking?.notes ?? "");
   const [sendConfirmation, setSendConfirmation] = useState(true);
 
   const addReservation = useConvexMutation(api.reservations.add);
-  const add = useMutation({ mutationFn: addReservation });
-  const error = addErrorOf(add.error);
+  const updateReservation = useConvexMutation(api.reservations.update);
+  const save = useMutation({
+    // From the values sent, not the form: it can change while saving.
+    mutationFn: async ({
+      sendConfirmation,
+      ...values
+    }: BookingValues & {
+      sendConfirmation: boolean;
+    }): Promise<SavedBooking> => {
+      const saved = {
+        name: values.name.replace(/\s+/g, " ").trim(),
+        date: values.date,
+        time: values.time,
+        people: values.people,
+      };
+      if (!booking) {
+        await addReservation({ ...values, sendConfirmation });
+        return { ...saved, kind: "added", sendConfirmation };
+      }
+      const { phone } = await updateReservation({ id: booking._id, ...values });
+      return {
+        ...saved,
+        kind: "edited",
+        phone,
+        tellCustomer:
+          phone !== booking.phone ||
+          values.date !== booking.date ||
+          values.time !== booking.time ||
+          values.people !== booking.people,
+      };
+    },
+  });
+  const error = saveErrorOf(
+    save.error,
+    booking
+      ? "No se pudieron guardar los cambios. Revisá la conexión y probá de nuevo."
+      : "No se pudo agregar la reserva. Revisá la conexión y probá de nuevo.",
+  );
+  const idPrefix = booking ? "edit" : "add";
   const errorFor = (field: FieldName) =>
     error?.field === field ? [{ message: error.message }] : undefined;
-  const errorId = (field: FieldName) => `add-${field}-error`;
+  const errorId = (field: FieldName) => `${idPrefix}-${field}-error`;
   /** Points a field at its error, so screen readers read it on focus. */
   const describedBy = (field: FieldName) =>
     errorFor(field) ? errorId(field) : undefined;
@@ -93,53 +168,54 @@ export function AddBookingForm({
   const edited =
     <T,>(set: (value: T) => void) =>
     (value: T) => {
-      if (add.isError) add.reset();
+      if (save.isError) save.reset();
       set(value);
     };
 
   const clock = restaurantNow();
+  // A booking whose time has passed keeps it (the backend only checks a new
+  // date or time against the clock).
+  const isOwnSlot = (slot: string) =>
+    booking?.date === date && booking.time === slot;
+  const minDate =
+    booking && booking.date < clock.date ? booking.date : clock.date;
 
   function onSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (add.isPending) return;
-    const booking = {
-      name,
-      phone,
-      date,
-      time,
-      people: Number(people),
-      notes: notes.trim() || undefined,
-      sendConfirmation,
-    };
-    add.mutate(booking, {
-      onSuccess: () =>
-        onAdded({
-          name: name.replace(/\s+/g, " ").trim(),
-          date,
-          time,
-          people: booking.people,
-          sendConfirmation,
-        }),
-    });
+    if (save.isPending) return;
+    save.mutate(
+      {
+        name,
+        phone,
+        date,
+        time,
+        people: Number(people),
+        notes: notes.trim() || undefined,
+        sendConfirmation,
+      },
+      { onSuccess: onSaved },
+    );
   }
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Agregar una reserva</CardTitle>
+        <CardTitle>
+          {booking ? "Modificar la reserva" : "Agregar una reserva"}
+        </CardTitle>
         <CardDescription>
-          Para las reservas que tomás por teléfono o por WhatsApp. Podés
-          reservar aunque el servicio esté cerrado online, y para menos de 4
-          personas.
+          {booking
+            ? `${booking.name}, ${formatLongDate(booking.date)} a las ${booking.time} hs. No le mandamos nada al cliente: si cambiás el día, el horario o las personas, al guardar te dejamos el chat para avisarle.`
+            : "Para las reservas que tomás por teléfono o por WhatsApp. Podés reservar aunque el servicio esté cerrado online, y para menos de 4 personas."}
         </CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={onSubmit} className="flex flex-col gap-5">
           <div className="grid gap-5 sm:grid-cols-2">
             <Field data-invalid={Boolean(errorFor("name"))}>
-              <FieldLabel htmlFor="add-name">Nombre</FieldLabel>
+              <FieldLabel htmlFor={`${idPrefix}-name`}>Nombre</FieldLabel>
               <Input
-                id="add-name"
+                id={`${idPrefix}-name`}
                 required
                 autoComplete="off"
                 maxLength={NAME_MAX_LENGTH}
@@ -151,9 +227,9 @@ export function AddBookingForm({
               <FieldError id={errorId("name")} errors={errorFor("name")} />
             </Field>
             <Field data-invalid={Boolean(errorFor("phone"))}>
-              <FieldLabel htmlFor="add-phone">WhatsApp</FieldLabel>
+              <FieldLabel htmlFor={`${idPrefix}-phone`}>WhatsApp</FieldLabel>
               <Input
-                id="add-phone"
+                id={`${idPrefix}-phone`}
                 type="tel"
                 required
                 autoComplete="off"
@@ -169,12 +245,12 @@ export function AddBookingForm({
 
           <div className="grid gap-5 sm:grid-cols-3">
             <Field data-invalid={Boolean(errorFor("date"))}>
-              <FieldLabel htmlFor="add-date">Fecha</FieldLabel>
+              <FieldLabel htmlFor={`${idPrefix}-date`}>Fecha</FieldLabel>
               <Input
-                id="add-date"
+                id={`${idPrefix}-date`}
                 type="date"
                 required
-                min={clock.date}
+                min={minDate}
                 value={date}
                 aria-invalid={Boolean(errorFor("date"))}
                 aria-describedby={describedBy("date")}
@@ -183,7 +259,7 @@ export function AddBookingForm({
               <FieldError id={errorId("date")} errors={errorFor("date")} />
             </Field>
             <Field data-invalid={Boolean(errorFor("time"))}>
-              <FieldLabel htmlFor="add-time">Hora</FieldLabel>
+              <FieldLabel htmlFor={`${idPrefix}-time`}>Hora</FieldLabel>
               <Select
                 value={time}
                 onValueChange={(value) => {
@@ -191,7 +267,7 @@ export function AddBookingForm({
                 }}
               >
                 <SelectTrigger
-                  id="add-time"
+                  id={`${idPrefix}-time`}
                   aria-invalid={Boolean(errorFor("time"))}
                   aria-describedby={describedBy("time")}
                   className="w-full"
@@ -206,7 +282,9 @@ export function AddBookingForm({
                         <SelectItem
                           key={slot}
                           value={slot}
-                          disabled={isPastSlot(date, slot, clock)}
+                          disabled={
+                            isPastSlot(date, slot, clock) && !isOwnSlot(slot)
+                          }
                         >
                           {slot}
                         </SelectItem>
@@ -218,9 +296,9 @@ export function AddBookingForm({
               <FieldError id={errorId("time")} errors={errorFor("time")} />
             </Field>
             <Field data-invalid={Boolean(errorFor("people"))}>
-              <FieldLabel htmlFor="add-people">Personas</FieldLabel>
+              <FieldLabel htmlFor={`${idPrefix}-people`}>Personas</FieldLabel>
               <Input
-                id="add-people"
+                id={`${idPrefix}-people`}
                 type="number"
                 inputMode="numeric"
                 required
@@ -236,55 +314,76 @@ export function AddBookingForm({
           </div>
 
           <Field data-invalid={Boolean(errorFor("notes"))}>
-            <FieldLabel htmlFor="add-notes">Notas (opcional)</FieldLabel>
+            <FieldLabel htmlFor={`${idPrefix}-notes`}>Notas (opcional)</FieldLabel>
             <Textarea
-              id="add-notes"
+              id={`${idPrefix}-notes`}
               maxLength={NOTES_MAX_LENGTH}
               placeholder="Ej.: cumpleaños, llegan con un cochecito"
               value={notes}
               aria-invalid={Boolean(errorFor("notes"))}
-              aria-describedby={["add-notes-description", describedBy("notes")]
-                .filter(Boolean)
-                .join(" ")}
+              aria-describedby={
+                [
+                  booking ? undefined : `${idPrefix}-notes-description`,
+                  describedBy("notes"),
+                ]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
               onChange={(event) => edited(setNotes)(event.target.value)}
             />
-            <FieldDescription id="add-notes-description" className="text-xs">
-              Solo las ve el equipo; no van en el WhatsApp.
-            </FieldDescription>
+            {/* An edited booking's notes may be the customer's, sent in its
+                confirmation. */}
+            {booking ? null : (
+              <FieldDescription
+                id={`${idPrefix}-notes-description`}
+                className="text-xs"
+              >
+                Solo las ve el equipo; no van en el WhatsApp.
+              </FieldDescription>
+            )}
             <FieldError id={errorId("notes")} errors={errorFor("notes")} />
           </Field>
 
-          <Field orientation="horizontal">
-            <Checkbox
-              id="add-send-confirmation"
-              checked={sendConfirmation}
-              onCheckedChange={(checked) => setSendConfirmation(checked)}
-            />
-            <FieldContent>
-              <FieldLabel
-                htmlFor="add-send-confirmation"
-                className="font-normal"
-              >
-                Mandarle la confirmación por WhatsApp
-              </FieldLabel>
-              <FieldDescription className="text-xs">
-                El mismo mensaje que reciben quienes reservan en la página.
-              </FieldDescription>
-            </FieldContent>
-          </Field>
+          {booking ? null : (
+            <Field orientation="horizontal">
+              <Checkbox
+                id="add-send-confirmation"
+                checked={sendConfirmation}
+                onCheckedChange={(checked) => setSendConfirmation(checked)}
+              />
+              <FieldContent>
+                <FieldLabel
+                  htmlFor="add-send-confirmation"
+                  className="font-normal"
+                >
+                  Mandarle la confirmación por WhatsApp
+                </FieldLabel>
+                <FieldDescription className="text-xs">
+                  El mismo mensaje que reciben quienes reservan en la página.
+                </FieldDescription>
+              </FieldContent>
+            </Field>
+          )}
 
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" disabled={add.isPending}>
-              {add.isPending ? "Agregando…" : "Agregar reserva"}
+            <Button type="submit" disabled={save.isPending}>
+              {booking
+                ? save.isPending
+                  ? "Guardando…"
+                  : "Guardar cambios"
+                : save.isPending
+                  ? "Agregando…"
+                  : "Agregar reserva"}
             </Button>
             {/* Closing mid-save would hide whether the booking was saved. */}
             <Button
               type="button"
-              variant="ghost"
-              disabled={add.isPending}
+              variant="outline"
+              disabled={save.isPending}
               onClick={onClose}
             >
-              Cancelar
+              {/* Not "Cancelar", which could read as cancelling the booking. */}
+              {booking ? "Descartar cambios" : "Cancelar"}
             </Button>
             {error && !error.field ? (
               <p role="alert" className="text-sm text-destructive">
@@ -298,17 +397,15 @@ export function AddBookingForm({
   );
 }
 
-/** The backend's message for a failed `add`, and the field it's about. */
-function addErrorOf(
+/** The backend's message for a failed save, and the field it's about. */
+function saveErrorOf(
   error: Error | null,
+  fallback: string,
 ): { field?: FieldName; message: string } | undefined {
   if (!error) return undefined;
   if (error instanceof ConvexError) {
     const data = error.data as Partial<CreateReservationError> | undefined;
     if (data?.message) return { field: data.field, message: data.message };
   }
-  return {
-    message:
-      "No se pudo agregar la reserva. Revisá la conexión y probá de nuevo.",
-  };
+  return { message: fallback };
 }

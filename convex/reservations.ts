@@ -16,7 +16,7 @@ import {
 } from "./lib/reservationRules";
 import { formatWhatsappNumber, normalizeWhatsappNumber } from "./lib/phone";
 import { cancelLinkState, isCancelToken } from "./lib/cancelLink";
-import { groupRepeats } from "./lib/repeats";
+import { groupRepeats, latestSubmission } from "./lib/repeats";
 import { takeWholeDays } from "./lib/upcoming";
 
 /**
@@ -33,8 +33,8 @@ const MAX_BOOKINGS_PER_DAY_LIST = 300;
 const MAX_UPCOMING_BOOKINGS_LIST = 1000;
 
 /**
- * Shape of `ConvexError.data` thrown by `create` and `add`; the forms show
- * `message`, under `field` when there is one.
+ * Shape of `ConvexError.data` thrown by `create`, `add` and `update`; the
+ * forms show `message`, under `field` when there is one.
  */
 export type CreateReservationError = {
   kind: "invalid" | "rate_limited" | "unavailable";
@@ -276,6 +276,7 @@ function adminBookings(rows: Doc<"reservations">[]) {
       status: row.status,
       cancelledByCustomer: row.cancelledByCustomer === true,
       addedByStaff: row.addedBy !== undefined,
+      editedByStaff: row.editedAt !== undefined,
       whatsappStatus: row.whatsapp.status,
       whatsappError: row.whatsapp.error,
     })),
@@ -368,6 +369,94 @@ export const setStatus = mutation({
     for (const row of rows) {
       await ctx.db.patch(row._id, change);
     }
+  },
+});
+
+/**
+ * Changes a booking from /admin: the staff fix a detail, or move it when the
+ * customer asks in the chat. The staff rules of `add` apply, but only a new
+ * date or time is checked against the clock, so a booking whose time has
+ * passed can still be corrected.
+ *
+ * Its repeat submissions move with it to the new number, date and time,
+ * since they are the same table. The name, party size and notes go on the
+ * latest submission, the one /admin shows and counts; the earlier ones keep
+ * what the customer sent. The customer isn't notified; /admin offers the
+ * chat. Returns the number in E.164, for that chat.
+ */
+export const update = mutation({
+  args: {
+    id: v.id("reservations"),
+    name: v.string(),
+    phone: v.string(),
+    date: v.string(),
+    time: v.string(),
+    people: v.number(),
+    notes: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const { orgId, userId } = await requireOrg(ctx);
+    const [reservation, ...repeats] = await bookingWithRepeats(ctx, args.id, orgId);
+    if (reservation.status !== "confirmed") {
+      reject({
+        kind: "invalid",
+        message: "Esta reserva está cancelada. Restaurala antes de modificarla.",
+      });
+    }
+    const clock = restaurantNow();
+    const name = args.name.replace(/\s+/g, " ").trim();
+    const notes = (args.notes ?? "").trim();
+    const slotChanged = args.date !== reservation.date || args.time !== reservation.time;
+
+    const checks: Array<[CreateReservationError["field"], string | undefined]> = [
+      ["name", validateName(name)],
+      ["date", slotChanged ? validateStaffDate(args.date, clock) : undefined],
+      // No closure, like `add`.
+      ["time", slotChanged ? validateTime(args.time, args.date, clock, undefined) : undefined],
+      ["people", validateStaffPeople(args.people)],
+      ["notes", validateNotes(notes)],
+    ];
+    for (const [field, message] of checks) {
+      if (message) reject({ kind: "invalid", field, message });
+    }
+    const phoneResult = normalizeWhatsappNumber(args.phone);
+    if (!phoneResult.ok) {
+      reject({ kind: "invalid", field: "phone", message: phoneResult.error });
+    }
+    const phone = phoneResult.e164;
+
+    // Its own rows aren't at the new slot, so any confirmed booking there is
+    // another one. Same check as `add`.
+    if (slotChanged || phone !== reservation.phone) {
+      const existing = await ctx.db
+        .query("reservations")
+        .withIndex("by_phone_and_slot", (q) =>
+          q.eq("phone", phone).eq("date", args.date).eq("time", args.time),
+        )
+        .filter((q) => q.and(q.eq(q.field("orgId"), orgId), q.eq(q.field("status"), "confirmed")))
+        .first();
+      if (existing) {
+        reject({
+          kind: "invalid",
+          field: "phone",
+          message: "Este número ya tiene una reserva para ese día y horario.",
+        });
+      }
+    }
+
+    const latest = latestSubmission({ ...reservation, repeats });
+    for (const row of [reservation, ...repeats]) {
+      await ctx.db.patch(row._id, {
+        phone,
+        date: args.date,
+        time: args.time,
+        ...(row._id === latest._id
+          ? { name, people: args.people, notes: notes || undefined }
+          : {}),
+        ...(row._id === reservation._id ? { editedBy: userId, editedAt: Date.now() } : {}),
+      });
+    }
+    return { phone };
   },
 });
 

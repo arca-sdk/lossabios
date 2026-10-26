@@ -88,6 +88,12 @@ export default defineSchema({
     cancelledByCustomer: v.optional(v.boolean()),
     cancelledAt: v.optional(v.number()),
     /**
+     * Clerk user id of the staff member who last changed it in /admin
+     * (`reservations.update`), and when. Set on the booking, not its repeats.
+     */
+    editedBy: v.optional(v.string()),
+    editedAt: v.optional(v.number()),
+    /**
      * Ends the "Cancelar reserva" link in this row's WhatsApp confirmation
      * (`lib/cancelLink.ts`). Made when the confirmation is first sent, so
      * bookings that never got one have none.

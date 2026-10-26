@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
@@ -7,9 +7,10 @@ import type { FunctionReturnType } from "convex/server";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 
 import {
-  AddBookingForm,
-  type AddedBooking,
-} from "@/components/add-booking-form";
+  BookingForm,
+  type BookingToEdit,
+  type SavedBooking,
+} from "@/components/booking-form";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -40,6 +41,7 @@ import {
   formatClosureDay,
   type Service,
 } from "@/lib/booking-closures";
+import { cn } from "@/lib/utils";
 import { api } from "../../convex/_generated/api";
 import { formatWhatsappNumber } from "../../convex/lib/phone";
 import { latestSubmission } from "../../convex/lib/repeats";
@@ -84,19 +86,23 @@ const DELIVERY_ORDER: WhatsappStatus[] = [
   "skipped",
 ];
 
+/**
+ * Filled, without the outline of a button: they say what happened to the
+ * booking, and the buttons below it are what can be done.
+ */
 const DELIVERY_BADGES: Record<
   WhatsappStatus,
-  { label: string; variant: "secondary" | "outline" | "destructive" }
+  { label: string; variant: "secondary" | "destructive" }
 > = {
   read: { label: "Leída", variant: "secondary" },
   delivered: { label: "Entregada", variant: "secondary" },
-  sent: { label: "Enviada", variant: "outline" },
-  accepted: { label: "Enviando", variant: "outline" },
-  queued: { label: "Enviando", variant: "outline" },
+  sent: { label: "Enviada", variant: "secondary" },
+  accepted: { label: "Enviando", variant: "secondary" },
+  queued: { label: "Enviando", variant: "secondary" },
   failed: { label: "No le llegó", variant: "destructive" },
   not_configured: { label: "Sin enviar", variant: "destructive" },
   // Added in /admin with the box unticked: nothing was meant to be sent.
-  skipped: { label: "No enviada", variant: "outline" },
+  skipped: { label: "No enviada", variant: "secondary" },
 };
 
 const submittedAt = new Intl.DateTimeFormat("es-AR", {
@@ -160,12 +166,27 @@ function useRestaurantToday(): string {
   return today;
 }
 
+/** The form above the list: adding a booking, or changing one. */
+type OpenForm = { kind: "add" } | { kind: "edit"; booking: BookingToEdit };
+
 /** Bookings made on the website: everything ahead, or one day at a time. */
 function BookingsPage() {
   const { dia } = Route.useSearch();
   const today = useRestaurantToday();
-  const [adding, setAdding] = useState(false);
-  const [added, setAdded] = useState<AddedBooking>();
+  const [form, setForm] = useState<OpenForm>();
+  const [saved, setSaved] = useState<SavedBooking>();
+  const openForm = (next: OpenForm) => {
+    setSaved(undefined);
+    setForm(next);
+  };
+
+  // "Modificar reserva" is on a booking further down: bring the form up.
+  const formRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (form?.kind === "edit") {
+      formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [form]);
 
   return (
     <>
@@ -176,48 +197,36 @@ function BookingsPage() {
             Las reservas hechas en la página y las que agrega el equipo. Los
             clientes pueden cancelar con el botón de su confirmación por
             WhatsApp; si te piden cancelar por el chat, cancelala acá para que
-            no cuente en el día. Una reserva cancelada se puede restaurar, o
-            eliminar si no hace falta guardarla.
+            no cuente en el día, y si te piden un cambio, modificala. Una
+            reserva cancelada se puede restaurar, o eliminar si no hace falta
+            guardarla.
           </p>
         </div>
-        {!adding ? (
-          <Button
-            type="button"
-            onClick={() => {
-              setAdded(undefined);
-              setAdding(true);
-            }}
-          >
+        {!form ? (
+          <Button type="button" onClick={() => openForm({ kind: "add" })}>
             <Plus />
             Agregar reserva
           </Button>
         ) : null}
       </div>
 
-      {adding ? (
-        <AddBookingForm
-          // The day on screen, unless it's already past.
-          defaultDate={dia && dia >= today ? dia : today}
-          onAdded={(booking) => {
-            setAdded(booking);
-            setAdding(false);
-          }}
-          onClose={() => setAdding(false)}
-        />
+      {form ? (
+        <div ref={formRef} className="scroll-mt-4">
+          <BookingForm
+            key={form.kind === "edit" ? form.booking._id : "add"}
+            booking={form.kind === "edit" ? form.booking : undefined}
+            // The day on screen, unless it's already past.
+            defaultDate={dia && dia >= today ? dia : today}
+            onSaved={(booking) => {
+              setSaved(booking);
+              setForm(undefined);
+            }}
+            onClose={() => setForm(undefined)}
+          />
+        </div>
       ) : null}
 
-      {added ? (
-        <Alert>
-          <AlertTitle>Reserva agregada</AlertTitle>
-          <AlertDescription>
-            {added.name}, {formatLongDate(added.date)} a las {added.time} hs,{" "}
-            {formatPeople(added.people)}.{" "}
-            {added.sendConfirmation
-              ? "Le estamos mandando la confirmación por WhatsApp; la reserva en la lista muestra si le llegó."
-              : "No le mandamos nada por WhatsApp."}
-          </AlertDescription>
-        </Alert>
-      ) : null}
+      {saved ? <SavedAlert booking={saved} /> : null}
 
       <nav
         aria-label="Vista"
@@ -242,16 +251,75 @@ function BookingsPage() {
       </nav>
 
       {dia ? (
-        <DayView date={dia} today={today} />
+        <DayView
+          date={dia}
+          today={today}
+          onEdit={(booking) => openForm({ kind: "edit", booking })}
+        />
       ) : (
-        <UpcomingView today={today} />
+        <UpcomingView
+          today={today}
+          onEdit={(booking) => openForm({ kind: "edit", booking })}
+        />
       )}
     </>
   );
 }
 
+/** The booking just added or changed, and what the customer was told. */
+function SavedAlert({ booking }: { booking: SavedBooking }) {
+  const summary = `${formatLongDate(booking.date)} a las ${booking.time} hs, ${formatPeople(booking.people)}`;
+  if (booking.kind === "added") {
+    return (
+      <Alert>
+        <AlertTitle>Reserva agregada</AlertTitle>
+        <AlertDescription>
+          {booking.name}, {summary}.{" "}
+          {booking.sendConfirmation
+            ? "Le estamos mandando la confirmación por WhatsApp; la reserva en la lista muestra si le llegó."
+            : "No le mandamos nada por WhatsApp."}
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  return (
+    <Alert>
+      <AlertTitle>Reserva modificada</AlertTitle>
+      <AlertDescription>
+        {booking.name}, {summary}.
+        {booking.tellCustomer
+          ? " No le mandamos nada al cliente: avisale del cambio por WhatsApp."
+          : null}
+      </AlertDescription>
+      {booking.tellCustomer ? (
+        // Outside the description, which underlines its links.
+        <a
+          href={customerChatUrl(
+            booking.phone,
+            `¡Hola ${booking.name}! Te escribimos de ${RESTAURANT_NAME}: cambiamos tu reserva, ahora es para el ${summary}. ¡Te esperamos!`,
+          )}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={cn(
+            buttonVariants({ variant: "outline", size: "sm" }),
+            "mt-2 w-fit",
+          )}
+        >
+          Avisarle por WhatsApp
+        </a>
+      ) : null}
+    </Alert>
+  );
+}
+
 /** Every booking from today on: a summary of each day, then its bookings. */
-function UpcomingView({ today }: { today: string }) {
+function UpcomingView({
+  today,
+  onEdit,
+}: {
+  today: string;
+  onEdit: (booking: BookingToEdit) => void;
+}) {
   // See the closures page: wait for the Clerk token, and "skip" rather than
   // `enabled`, which the Convex adapter ignores.
   const { isAuthenticated } = useConvexAuth();
@@ -371,7 +439,11 @@ function UpcomingView({ today }: { today: string }) {
                       </h2>
                       <ul className="divide-y">
                         {list.map((booking) => (
-                          <BookingRow key={booking._id} booking={booking} />
+                          <BookingRow
+                            key={booking._id}
+                            booking={booking}
+                            onEdit={onEdit}
+                          />
                         ))}
                       </ul>
                     </section>
@@ -401,7 +473,15 @@ function TotalsCell({ totals }: { totals: ServiceTotals }) {
 }
 
 /** One day at a time, past days included. */
-function DayView({ date, today }: { date: string; today: string }) {
+function DayView({
+  date,
+  today,
+  onEdit,
+}: {
+  date: string;
+  today: string;
+  onEdit: (booking: BookingToEdit) => void;
+}) {
   const navigate = Route.useNavigate();
   const goTo = (next: string) =>
     navigate({ search: { dia: next }, replace: true });
@@ -486,7 +566,11 @@ function DayView({ date, today }: { date: string; today: string }) {
               <CardContent>
                 <ul className="divide-y">
                   {list.map((booking) => (
-                    <BookingRow key={booking._id} booking={booking} />
+                    <BookingRow
+                      key={booking._id}
+                      booking={booking}
+                      onEdit={onEdit}
+                    />
                   ))}
                 </ul>
               </CardContent>
@@ -552,9 +636,16 @@ function ListAlerts({
 
 /**
  * One booking and its actions. Each row has its own mutations, so changes on
- * several rows at once each keep their own pending state and error.
+ * several rows at once each keep their own pending state and error. Changing
+ * the booking happens in the page's form (`onEdit`).
  */
-function BookingRow({ booking }: { booking: Booking }) {
+function BookingRow({
+  booking,
+  onEdit,
+}: {
+  booking: Booking;
+  onEdit: (booking: BookingToEdit) => void;
+}) {
   const changeStatus = useConvexMutation(api.reservations.setStatus);
   const setStatus = useMutation({ mutationFn: changeStatus });
   const removeBooking = useConvexMutation(api.reservations.remove);
@@ -618,14 +709,17 @@ function BookingRow({ booking }: { booking: Booking }) {
         ) : null}
         <div className="flex flex-wrap gap-1.5">
           {cancelled ? (
-            <Badge variant="outline">
+            <Badge variant="secondary">
               {booking.cancelledByCustomer
                 ? "La canceló el cliente"
                 : "Cancelada"}
             </Badge>
           ) : null}
           {booking.addedByStaff ? (
-            <Badge variant="outline">La agregó el equipo</Badge>
+            <Badge variant="secondary">La agregó el equipo</Badge>
+          ) : null}
+          {booking.editedByStaff ? (
+            <Badge variant="secondary">La modificó el equipo</Badge>
           ) : null}
           <Badge
             variant={delivery.variant}
@@ -662,7 +756,9 @@ function BookingRow({ booking }: { booking: Booking }) {
             )}
             target="_blank"
             rel="noopener noreferrer"
-            className={buttonVariants({ variant: "outline", size: "sm" })}
+            // Through `cn`, like `Button`: the outline's border has to
+            // replace the base's `border-transparent`.
+            className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
           >
             Escribirle por WhatsApp
           </a>
@@ -686,7 +782,7 @@ function BookingRow({ booking }: { booking: Booking }) {
             </Button>
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               size="sm"
               onClick={() => setConfirmingRemove(false)}
             >
@@ -706,7 +802,7 @@ function BookingRow({ booking }: { booking: Booking }) {
             </Button>
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               size="sm"
               disabled={pending || removing}
               onClick={() => setConfirmingRemove(true)}
@@ -731,7 +827,7 @@ function BookingRow({ booking }: { booking: Booking }) {
             </Button>
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               size="sm"
               onClick={() => setConfirmingCancel(false)}
             >
@@ -739,15 +835,36 @@ function BookingRow({ booking }: { booking: Booking }) {
             </Button>
           </>
         ) : (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={pending}
-            onClick={() => setConfirmingCancel(true)}
-          >
-            {pending ? "Cancelando…" : "Cancelar reserva"}
-          </Button>
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pending}
+              onClick={() =>
+                onEdit({
+                  _id: booking._id,
+                  name: latest.name,
+                  phone: booking.phone,
+                  date: booking.date,
+                  time: booking.time,
+                  people: latest.people,
+                  notes: latest.notes,
+                })
+              }
+            >
+              Modificar reserva
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pending}
+              onClick={() => setConfirmingCancel(true)}
+            >
+              {pending ? "Cancelando…" : "Cancelar reserva"}
+            </Button>
+          </>
         )}
         {error ? (
           <p role="alert" className="text-sm text-destructive">
