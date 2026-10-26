@@ -87,6 +87,11 @@ Vite `PORT` and Convex ports, so several worktrees can run `pnpm dev` at once.
 Clerk only trusts the exact localhost origin, which is why the port is fixed
 per worktree (`strictPort`) instead of drifting to a free one.
 
+T3 Code runs it by itself for every worktree it creates: `t3.json` declares
+it as the project's setup script (import it once from the scripts menu, under
+"From t3.json"). The thread's agent waits for it to finish, so it never starts
+in a worktree that has no `node_modules` or `.env.local` yet.
+
 ### Deploy (Vercel)
 
 - Build command:
@@ -99,6 +104,24 @@ per worktree (`strictPort`) instead of drifting to a free one.
   `RESTAURANT_ORG_ID` (the production instance's organization id).
 - `/menu` and `/reserva` are prerendered to static HTML; `/admin` is rendered
   per request.
+
+### CI
+
+`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`:
+`pnpm install --frozen-lockfile` with pnpm 10 (the one Vercel installs with),
+then `pnpm typecheck` once package.json has that script, and `pnpm test`. It
+needs no secrets or env vars because `vite build` is left to Vercel, which
+builds every pull request.
+
+Those preview builds run `convex deploy` with a preview deploy key, which
+claims a Convex preview deployment named after the branch.
+`.github/workflows/convex-preview-cleanup.yml` deletes it as soon as the pull
+request closes, so merged branches do not sit on the team's deployment quota
+until Convex expires them. It needs the `CONVEX_TEAM_ACCESS_TOKEN` repository
+secret, a team access token (Convex dashboard → Team Settings → Access Tokens)
+of the team that owns the `lossabios` project. The same script runs by hand
+with `pnpm convex:delete-previews <branch ...> [--dry-run]`; it only ever
+deletes this project's previews.
 
 
 ## T3Env

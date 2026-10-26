@@ -9,6 +9,7 @@
     "dev": "concurrently -k -c blue,green pnpm:dev:convex pnpm:dev:app",
     "dev:app": "vite dev",
     "dev:convex": "convex dev",
+    "convex:delete-previews": "node scripts/delete-convex-previews.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",

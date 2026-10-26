@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One run per ref: a new push to the same branch cancels the previous run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Vercel installs with pnpm 10 (picked from the lockfile; the project
+      # does not use Corepack), so the lockfile is checked with the same one.
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # A no-op until package.json has a `typecheck` script: main still has
+      # the type errors that come out once `tsc` runs over the whole project,
+      # and the script lands together with their fix.
+      - run: pnpm run --if-present typecheck
+
+      # `vite build` is left to Vercel, which builds every pull request; it
+      # needs the Clerk keys and a Convex deployment, so CI needs no secrets.
+      - run: pnpm test
