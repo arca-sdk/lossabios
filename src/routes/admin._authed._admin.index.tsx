@@ -954,11 +954,15 @@ function BookingRow({
                 : "Hecha en la página"}{" "}
               {formatMoment(booking._creationTime)}.
             </Detail>
-            <Detail label="Confirmación">
-              <span title={undelivered ? booking.whatsappError : undefined}>
-                {CONFIRMATIONS[delivery].detail}
-              </span>
-            </Detail>
+            {/* Like the row, which shows who cancelled it instead: a failed
+                send's "escribile para confirmársela" would be wrong here. */}
+            {!cancelled ? (
+              <Detail label="Confirmación">
+                <span title={undelivered ? booking.whatsappError : undefined}>
+                  {CONFIRMATIONS[delivery].detail}
+                </span>
+              </Detail>
+            ) : null}
             {booking.editedAt !== undefined ? (
               <Detail label="Cambios">
                 La modificó el equipo {formatMoment(booking.editedAt)}.
