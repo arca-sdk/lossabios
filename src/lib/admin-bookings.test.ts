@@ -38,21 +38,25 @@ describe("serviceTotals", () => {
     expect(serviceTotals(bookings, "lunch")).toEqual({
       bookings: 2,
       people: 10,
+      cancelled: 0,
     });
     expect(serviceTotals(bookings, "dinner")).toEqual({
       bookings: 1,
       people: 10,
+      cancelled: 0,
     });
   });
 
-  it("leaves cancelled bookings out", () => {
+  it("leaves cancelled bookings out of the counts, and counts them apart", () => {
     const bookings = [
       booking("12:00", 4),
       booking("12:30", 8, { status: "cancelled" }),
+      booking("21:00", 6, { status: "cancelled" }),
     ];
     expect(serviceTotals(bookings, "lunch")).toEqual({
       bookings: 1,
       people: 4,
+      cancelled: 1,
     });
   });
 
@@ -63,6 +67,7 @@ describe("serviceTotals", () => {
     expect(serviceTotals(bookings, "dinner")).toEqual({
       bookings: 1,
       people: 6,
+      cancelled: 0,
     });
   });
 
@@ -70,6 +75,7 @@ describe("serviceTotals", () => {
     expect(serviceTotals([booking("12:00", 4)], "dinner")).toEqual({
       bookings: 0,
       people: 0,
+      cancelled: 0,
     });
   });
 });

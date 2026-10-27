@@ -1,10 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import {
+  Check,
+  CheckCheck,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  Clock,
+  Plus,
+  UserRound,
+  type LucideIcon,
+} from "lucide-react";
 
 import {
   BookingForm,
@@ -12,7 +23,6 @@ import {
   type SavedBooking,
 } from "@/components/booking-form";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Card,
@@ -87,31 +97,101 @@ const DELIVERY_ORDER: WhatsappStatus[] = [
 ];
 
 /**
- * Filled, without the outline of a button: they say what happened to the
- * booking, and the buttons below it are what can be done.
+ * What the WhatsApp confirmation did. It takes the place of the column where
+ * the staff's old spreadsheet said who confirmed the booking: the list shows
+ * `label` with WhatsApp's own ticks, and the booking's details `detail`.
  */
-const DELIVERY_BADGES: Record<
+const CONFIRMATIONS: Record<
   WhatsappStatus,
-  { label: string; variant: "secondary" | "destructive" }
+  {
+    label: string;
+    icon: LucideIcon;
+    tone: "read" | "pending" | "problem";
+    detail: string;
+  }
 > = {
-  read: { label: "Leída", variant: "secondary" },
-  delivered: { label: "Entregada", variant: "secondary" },
-  sent: { label: "Enviada", variant: "secondary" },
-  accepted: { label: "Enviando", variant: "secondary" },
-  queued: { label: "Enviando", variant: "secondary" },
-  failed: { label: "No le llegó", variant: "destructive" },
-  not_configured: { label: "Sin enviar", variant: "destructive" },
-  // Added in /admin with the box unticked: nothing was meant to be sent.
-  skipped: { label: "No enviada", variant: "secondary" },
+  read: {
+    label: "Leída",
+    icon: CheckCheck,
+    tone: "read",
+    detail: "Le llegó por WhatsApp y la leyó.",
+  },
+  delivered: {
+    label: "Entregada",
+    icon: CheckCheck,
+    tone: "pending",
+    detail: "Le llegó por WhatsApp; todavía no la leyó.",
+  },
+  sent: {
+    label: "Enviada",
+    icon: Check,
+    tone: "pending",
+    detail: "Se la mandamos por WhatsApp; todavía no figura como entregada.",
+  },
+  accepted: {
+    label: "Enviando",
+    icon: Clock,
+    tone: "pending",
+    detail: "Se la estamos mandando por WhatsApp.",
+  },
+  queued: {
+    label: "Enviando",
+    icon: Clock,
+    tone: "pending",
+    detail: "Se la estamos mandando por WhatsApp.",
+  },
+  failed: {
+    label: "No le llegó",
+    icon: CircleAlert,
+    tone: "problem",
+    detail:
+      "No le llegó el WhatsApp. La reserva está hecha igual: escribile para confirmársela.",
+  },
+  not_configured: {
+    label: "Sin enviar",
+    icon: CircleAlert,
+    tone: "problem",
+    detail:
+      "No se mandó el WhatsApp porque el envío no está configurado. La reserva está hecha igual: escribile para confirmársela.",
+  },
+  // Added in /admin with the box unticked: the staff confirmed it themselves.
+  skipped: {
+    label: "Por el equipo",
+    icon: UserRound,
+    tone: "pending",
+    detail:
+      "No se le mandó WhatsApp: el equipo la agregó sin enviar la confirmación.",
+  },
 };
 
+const TIME_ZONE = "America/Argentina/Buenos_Aires";
+
 const submittedAt = new Intl.DateTimeFormat("es-AR", {
-  timeZone: "America/Argentina/Buenos_Aires",
+  timeZone: TIME_ZONE,
   day: "2-digit",
   month: "2-digit",
   hour: "2-digit",
   minute: "2-digit",
+  hourCycle: "h23",
 });
+
+const momentDay = new Intl.DateTimeFormat("es-AR", {
+  timeZone: TIME_ZONE,
+  day: "2-digit",
+  month: "2-digit",
+});
+
+const momentTime = new Intl.DateTimeFormat("es-AR", {
+  timeZone: TIME_ZONE,
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+/** "el 24/10 a las 18:32", in the restaurant's time. */
+function formatMoment(ms: number): string {
+  return `el ${momentDay.format(ms)} a las ${momentTime.format(ms)}`;
+}
 
 /**
  * The confirmation that got furthest among the booking and its repeats.
@@ -131,10 +211,17 @@ function isUndelivered(booking: Booking): boolean {
   return status === "failed" || status === "not_configured";
 }
 
-/** "sin reservas", or "3 reservas · 14 personas". */
-function formatTotals({ bookings, people }: ServiceTotals): string {
-  if (bookings === 0) return "sin reservas";
-  return `${bookings} ${bookings === 1 ? "reserva" : "reservas"} · ${formatPeople(people)}`;
+/**
+ * "sin reservas", or "3 reservas · 14 personas", followed by the cancelled
+ * ones the list shows apart: "sin reservas (1 cancelada)".
+ */
+function formatTotals({ bookings, people, cancelled }: ServiceTotals): string {
+  const confirmed =
+    bookings === 0
+      ? "sin reservas"
+      : `${bookings} ${bookings === 1 ? "reserva" : "reservas"} · ${formatPeople(people)}`;
+  if (cancelled === 0) return confirmed;
+  return `${confirmed} (${cancelled} ${cancelled === 1 ? "cancelada" : "canceladas"})`;
 }
 
 /** "Hoy" for today, "Mañana" for tomorrow, nothing for later days. */
@@ -194,12 +281,11 @@ function BookingsPage() {
         <div className="min-w-0 flex-1">
           <h1 className="text-2xl font-semibold tracking-tight">Reservas</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Las reservas hechas en la página y las que agrega el equipo. Los
-            clientes pueden cancelar con el botón de su confirmación por
-            WhatsApp; si te piden cancelar por el chat, cancelala acá para que
-            no cuente en el día, y si te piden un cambio, modificala. Una
-            reserva cancelada se puede restaurar, o eliminar si no hace falta
-            guardarla.
+            Las reservas hechas en la página y las que agrega el equipo. Tocá
+            una para ver todos sus datos, modificarla o cancelarla: si un
+            cliente te pide un cambio o cancelar por el chat, hacelo acá. Los
+            clientes también pueden cancelar con el botón de su confirmación
+            por WhatsApp.
           </p>
         </div>
         {!form ? (
@@ -433,19 +519,11 @@ function UpcomingView({
                   );
                   if (list.length === 0) return null;
                   return (
-                    <section key={service}>
-                      <h2 className="text-sm font-semibold text-muted-foreground">
+                    <section key={service} className="flex flex-col gap-2">
+                      <h2 className="text-sm font-semibold">
                         {SERVICE_LABELS[service]}
                       </h2>
-                      <ul className="divide-y">
-                        {list.map((booking) => (
-                          <BookingRow
-                            key={booking._id}
-                            booking={booking}
-                            onEdit={onEdit}
-                          />
-                        ))}
-                      </ul>
+                      <ServiceBookings bookings={list} onEdit={onEdit} />
                     </section>
                   );
                 })}
@@ -554,25 +632,17 @@ function DayView({
           <Card key={service}>
             <CardHeader>
               <CardTitle>{SERVICE_LABELS[service]}</CardTitle>
-              <CardDescription>
+              <CardDescription className="first-letter:uppercase">
                 {bookings === undefined
                   ? "Cargando…"
-                  : totals.bookings === 0
+                  : list.length === 0
                     ? "Sin reservas."
                     : formatTotals(totals)}
               </CardDescription>
             </CardHeader>
             {list.length > 0 ? (
               <CardContent>
-                <ul className="divide-y">
-                  {list.map((booking) => (
-                    <BookingRow
-                      key={booking._id}
-                      booking={booking}
-                      onEdit={onEdit}
-                    />
-                  ))}
-                </ul>
+                <ServiceBookings bookings={list} onEdit={onEdit} />
               </CardContent>
             ) : null}
           </Card>
@@ -635,7 +705,128 @@ function ListAlerts({
 }
 
 /**
- * One booking and its actions. Each row has its own mutations, so changes on
+ * The columns of the spreadsheet the staff kept before: time, name, people
+ * and notes, then the confirmation where the sheet had who confirmed. On
+ * phones the notes and the confirmation go under the name.
+ */
+const ROW_COLUMNS =
+  "grid grid-cols-[2.75rem_minmax(0,1fr)_2.5rem_1rem] items-baseline gap-x-3 gap-y-1 px-2 sm:grid-cols-[2.75rem_minmax(0,1fr)_4.5rem_minmax(0,1.25fr)_7.5rem_1rem]";
+
+/**
+ * A service's bookings, a row each: the confirmed ones by time, then the
+ * cancelled ones apart, so the list adds up to the totals above it.
+ */
+function ServiceBookings({
+  bookings,
+  onEdit,
+}: {
+  bookings: Booking[];
+  onEdit: (booking: BookingToEdit) => void;
+}) {
+  const confirmed = bookings.filter((b) => b.status === "confirmed");
+  const cancelled = bookings.filter((b) => b.status === "cancelled");
+  // One flat list of keyed rows, so a row cancelled or restored moves to its
+  // place with its details still open.
+  const items = [
+    ...confirmed.map((booking) => (
+      <BookingRow key={booking._id} booking={booking} onEdit={onEdit} />
+    )),
+    ...(confirmed.length === 0
+      ? [
+          <li key="none" className="px-2 py-3 text-muted-foreground">
+            Sin reservas confirmadas.
+          </li>,
+        ]
+      : []),
+    ...(cancelled.length > 0
+      ? [
+          <li
+            key="cancelled"
+            className="px-2 pt-4 pb-1 text-xs font-medium text-muted-foreground"
+          >
+            Canceladas
+          </li>,
+        ]
+      : []),
+    ...cancelled.map((booking) => (
+      <BookingRow key={booking._id} booking={booking} onEdit={onEdit} />
+    )),
+  ];
+
+  return (
+    <div>
+      {/* Each row reads in full to a screen reader; the names are visual. */}
+      <div
+        aria-hidden
+        className={cn(
+          ROW_COLUMNS,
+          "border-b pb-1.5 text-xs font-medium text-muted-foreground",
+        )}
+      >
+        <span>Hora</span>
+        <span>Nombre</span>
+        <span className="text-center">
+          <span className="sm:hidden">Pers.</span>
+          <span className="hidden sm:inline">Personas</span>
+        </span>
+        <span className="hidden sm:col-start-4 sm:row-start-1 sm:block">
+          Notas
+        </span>
+        <span className="hidden sm:col-start-5 sm:row-start-1 sm:block">
+          Confirmación
+        </span>
+      </div>
+      <ul className="divide-y">{items}</ul>
+    </div>
+  );
+}
+
+/** The confirmation's column: WhatsApp's ticks, or what went wrong. */
+function ConfirmationMark({ status }: { status: WhatsappStatus }) {
+  const { label, icon: Icon, tone } = CONFIRMATIONS[status];
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 text-xs",
+        tone === "problem"
+          ? "font-medium text-destructive"
+          : "text-muted-foreground",
+      )}
+    >
+      <Icon
+        aria-hidden
+        className={cn(
+          "size-3.5 shrink-0",
+          // WhatsApp's blue ticks.
+          tone === "read" && "text-sky-600 dark:text-sky-400",
+        )}
+      />
+      {label}
+    </span>
+  );
+}
+
+/** One labelled fact in a booking's details. */
+function Detail({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="grid gap-0.5 sm:grid-cols-[6.5rem_minmax(0,1fr)] sm:gap-3">
+      <dt className="text-xs font-medium text-muted-foreground sm:text-sm sm:font-normal">
+        {label}
+      </dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+/**
+ * One booking: a row with what the sheet had, which opens to everything else
+ * about it and its actions. Each row has its own mutations, so changes on
  * several rows at once each keep their own pending state and error. Changing
  * the booking happens in the page's form (`onEdit`).
  */
@@ -657,8 +848,14 @@ function BookingRow({
     : remove.isError
       ? "No se pudo eliminar. Revisá la conexión y probá de nuevo."
       : undefined;
+  // Closed until tapped, except when the confirmation didn't arrive: the
+  // button to write to the customer is what the alert above points to.
+  const [open, setOpen] = useState<boolean>();
   const onSetStatus = (status: "confirmed" | "cancelled") => {
     remove.reset();
+    // Kept open as the row moves, so undoing it is right there, even when it
+    // was only open because the confirmation didn't arrive.
+    setOpen(true);
     setStatus.mutate({ id: booking._id, status });
   };
   const onRemove = () => {
@@ -669,8 +866,10 @@ function BookingRow({
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const cancelled = booking.status === "cancelled";
-  const delivery = DELIVERY_BADGES[deliveryOf(booking)];
+  const delivery = deliveryOf(booking);
   const undelivered = !cancelled && isUndelivered(booking);
+  const expanded = open ?? undelivered;
+  const detailsId = useId();
   // Show what the customer asked for last; earlier submissions go below.
   const latest = latestSubmission(booking);
   const earlier = [booking, ...booking.repeats]
@@ -679,199 +878,253 @@ function BookingRow({
   const summary = `${formatLongDate(booking.date)} a las ${booking.time} hs, ${formatPeople(latest.people)}`;
 
   return (
-    <li className="flex flex-col gap-2 py-3">
-      <div
-        className={
-          cancelled ? "flex flex-col gap-1 opacity-60" : "flex flex-col gap-1"
-        }
-      >
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          <span className="font-semibold tabular-nums">{booking.time}</span>
-          <span
-            className={cancelled ? "font-medium line-through" : "font-medium"}
-          >
-            {latest.name}
-          </span>
-          <span className="text-sm text-muted-foreground">
-            {formatPeople(latest.people)}
-          </span>
-        </div>
-        <a
-          href={customerChatUrl(booking.phone)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="w-fit text-sm text-muted-foreground underline-offset-4 hover:underline"
-        >
-          {formatWhatsappNumber(booking.phone)}
-        </a>
-        {latest.notes ? (
-          <p className="text-sm whitespace-pre-line">{latest.notes}</p>
-        ) : null}
-        <div className="flex flex-wrap gap-1.5">
-          {cancelled ? (
-            <Badge variant="secondary">
-              {booking.cancelledByCustomer
-                ? "La canceló el cliente"
-                : "Cancelada"}
-            </Badge>
-          ) : null}
-          {booking.addedByStaff ? (
-            <Badge variant="secondary">La agregó el equipo</Badge>
-          ) : null}
-          {booking.editedByStaff ? (
-            <Badge variant="secondary">La modificó el equipo</Badge>
-          ) : null}
-          <Badge
-            variant={delivery.variant}
-            title={undelivered ? booking.whatsappError : undefined}
-          >
-            WhatsApp: {delivery.label}
-          </Badge>
-        </div>
-        {earlier.length > 0 ? (
-          <div className="text-xs text-muted-foreground">
-            <p>
-              La envió {earlier.length + 1} veces; arriba está el último envío.
-              Los anteriores:
-            </p>
-            <ul>
-              {earlier.map((submission) => (
-                <li key={submission._id}>
-                  {submittedAt.format(submission._creationTime)} ·{" "}
-                  {submission.name} · {formatPeople(submission.people)}
-                  {submission.notes ? ` · ${submission.notes}` : ""}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        {undelivered ? (
-          <a
-            href={customerChatUrl(
-              booking.phone,
-              `¡Hola ${latest.name}! Te escribimos de ${RESTAURANT_NAME}: tu reserva para el ${summary} está confirmada. ¡Te esperamos!`,
-            )}
-            target="_blank"
-            rel="noopener noreferrer"
-            // Through `cn`, like `Button`: the outline's border has to
-            // replace the base's `border-transparent`.
-            className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-          >
-            Escribirle por WhatsApp
-          </a>
-        ) : null}
-        {cancelled && confirmingRemove ? (
-          <>
-            <span className="text-sm">
-              ¿Eliminarla? No se puede deshacer.
-            </span>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              disabled={removing}
-              onClick={() => {
-                onRemove();
-                setConfirmingRemove(false);
-              }}
-            >
-              Sí, eliminar
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setConfirmingRemove(false)}
-            >
-              No
-            </Button>
-          </>
-        ) : cancelled ? (
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={pending || removing}
-              onClick={() => onSetStatus("confirmed")}
-            >
-              {pending ? "Restaurando…" : "Restaurar"}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={pending || removing}
-              onClick={() => setConfirmingRemove(true)}
-            >
-              {removing ? "Eliminando…" : "Eliminar"}
-            </Button>
-          </>
-        ) : confirmingCancel ? (
-          <>
-            <span className="text-sm">¿Cancelar esta reserva?</span>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              disabled={pending}
-              onClick={() => {
-                onSetStatus("cancelled");
-                setConfirmingCancel(false);
-              }}
-            >
-              Sí, cancelar
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setConfirmingCancel(false)}
-            >
-              No
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={pending}
-              onClick={() =>
-                onEdit({
-                  _id: booking._id,
-                  name: latest.name,
-                  phone: booking.phone,
-                  date: booking.date,
-                  time: booking.time,
-                  people: latest.people,
-                  notes: latest.notes,
-                })
-              }
-            >
-              Modificar reserva
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={pending}
-              onClick={() => setConfirmingCancel(true)}
-            >
-              {pending ? "Cancelando…" : "Cancelar reserva"}
-            </Button>
-          </>
+    <li className={cn("py-1", cancelled && "text-muted-foreground")}>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={detailsId}
+        onClick={() => setOpen(!expanded)}
+        className={cn(
+          ROW_COLUMNS,
+          "w-full rounded-md py-2 text-left transition-colors outline-none hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50",
         )}
-        {error ? (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
+      >
+        <span className="font-medium tabular-nums">{booking.time}</span>
+        <span
+          className={cn("font-medium break-words", cancelled && "line-through")}
+        >
+          {latest.name}
+        </span>
+        <span className="text-center font-semibold tabular-nums">
+          {latest.people}
+          <span className="sr-only">
+            {latest.people === 1 ? " persona" : " personas"}
+          </span>
+        </span>
+        <ChevronDown
+          aria-hidden
+          className={cn(
+            "col-start-4 row-start-1 mt-0.5 size-4 self-start text-muted-foreground transition-transform sm:col-start-6",
+            expanded && "rotate-180",
+          )}
+        />
+        {latest.notes ? (
+          <span
+            className={cn(
+              "col-span-2 col-start-2 break-words whitespace-pre-line sm:col-span-1 sm:col-start-4 sm:row-start-1",
+              !expanded && "line-clamp-2",
+            )}
+          >
+            {latest.notes}
+          </span>
         ) : null}
-      </div>
+        <span className="col-span-2 col-start-2 sm:col-span-1 sm:col-start-5 sm:row-start-1">
+          {cancelled ? (
+            <span className="text-xs">
+              {booking.cancelledByCustomer
+                ? "Canceló el cliente"
+                : "Canceló el equipo"}
+            </span>
+          ) : (
+            <ConfirmationMark status={delivery} />
+          )}
+        </span>
+      </button>
+
+      {expanded ? (
+        <div
+          id={detailsId}
+          // Lined up with the name on wider screens.
+          className="mx-2 mt-1 mb-2 flex flex-col gap-3 rounded-lg bg-muted/50 p-3 text-foreground sm:ml-13"
+        >
+          <dl className="flex flex-col gap-2">
+            <Detail label="WhatsApp">
+              <a
+                href={customerChatUrl(booking.phone)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-4"
+              >
+                {formatWhatsappNumber(booking.phone)}
+              </a>
+            </Detail>
+            <Detail label="Reserva">
+              {booking.addedByStaff
+                ? "La agregó el equipo"
+                : "Hecha en la página"}{" "}
+              {formatMoment(booking._creationTime)}.
+            </Detail>
+            {/* Like the row, which shows who cancelled it instead: a failed
+                send's "escribile para confirmársela" would be wrong here. */}
+            {!cancelled ? (
+              <Detail label="Confirmación">
+                <span title={undelivered ? booking.whatsappError : undefined}>
+                  {CONFIRMATIONS[delivery].detail}
+                </span>
+              </Detail>
+            ) : null}
+            {booking.editedAt !== undefined ? (
+              <Detail label="Cambios">
+                La modificó el equipo {formatMoment(booking.editedAt)}.
+              </Detail>
+            ) : null}
+            {cancelled ? (
+              <Detail label="Cancelación">
+                {booking.cancelledByCustomer
+                  ? "La canceló el cliente con el botón de su WhatsApp"
+                  : "La canceló el equipo"}
+                {booking.cancelledAt !== undefined
+                  ? ` ${formatMoment(booking.cancelledAt)}`
+                  : ""}
+                .
+              </Detail>
+            ) : null}
+            {earlier.length > 0 ? (
+              <Detail label="Envíos">
+                <p>
+                  La envió {earlier.length + 1} veces; arriba está el último
+                  envío. Los anteriores:
+                </p>
+                <ul className="text-muted-foreground">
+                  {earlier.map((submission) => (
+                    <li key={submission._id}>
+                      {submittedAt.format(submission._creationTime)} ·{" "}
+                      {submission.name} · {formatPeople(submission.people)}
+                      {submission.notes ? ` · ${submission.notes}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </Detail>
+            ) : null}
+          </dl>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {undelivered ? (
+              <a
+                href={customerChatUrl(
+                  booking.phone,
+                  `¡Hola ${latest.name}! Te escribimos de ${RESTAURANT_NAME}: tu reserva para el ${summary} está confirmada. ¡Te esperamos!`,
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                // Through `cn`, like `Button`: the outline's border has to
+                // replace the base's `border-transparent`.
+                className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+              >
+                Escribirle por WhatsApp
+              </a>
+            ) : null}
+            {cancelled && confirmingRemove ? (
+              <>
+                <span className="text-sm">
+                  ¿Eliminarla? No se puede deshacer.
+                </span>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={removing}
+                  onClick={() => {
+                    onRemove();
+                    setConfirmingRemove(false);
+                  }}
+                >
+                  Sí, eliminar
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setConfirmingRemove(false)}
+                >
+                  No
+                </Button>
+              </>
+            ) : cancelled ? (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={pending || removing}
+                  onClick={() => onSetStatus("confirmed")}
+                >
+                  {pending ? "Restaurando…" : "Restaurar"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={pending || removing}
+                  onClick={() => setConfirmingRemove(true)}
+                >
+                  {removing ? "Eliminando…" : "Eliminar"}
+                </Button>
+              </>
+            ) : confirmingCancel ? (
+              <>
+                <span className="text-sm">¿Cancelar esta reserva?</span>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={pending}
+                  onClick={() => {
+                    onSetStatus("cancelled");
+                    setConfirmingCancel(false);
+                  }}
+                >
+                  Sí, cancelar
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setConfirmingCancel(false)}
+                >
+                  No
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={pending}
+                  onClick={() =>
+                    onEdit({
+                      _id: booking._id,
+                      name: latest.name,
+                      phone: booking.phone,
+                      date: booking.date,
+                      time: booking.time,
+                      people: latest.people,
+                      notes: latest.notes,
+                    })
+                  }
+                >
+                  Modificar reserva
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={pending}
+                  onClick={() => setConfirmingCancel(true)}
+                >
+                  {pending ? "Cancelando…" : "Cancelar reserva"}
+                </Button>
+              </>
+            )}
+            {error ? (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
     </li>
   );
 }
