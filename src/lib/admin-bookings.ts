@@ -14,7 +14,12 @@ type CountedBooking = {
   repeats: Array<{ _creationTime: number; people: number }>;
 };
 
-export type ServiceTotals = { bookings: number; people: number };
+export type ServiceTotals = {
+  bookings: number;
+  people: number;
+  /** Listed apart, so the page can say why they aren't in the counts. */
+  cancelled: number;
+};
 
 export function serviceOf(time: string): Service {
   return SERVICE_SLOTS.lunch.includes(time) ? "lunch" : "dinner";
@@ -23,18 +28,18 @@ export function serviceOf(time: string): Service {
 /**
  * Confirmed bookings of `service` and the people they bring, by the latest
  * submission of each (what the customer was told last). Cancelled bookings
- * don't count.
+ * don't count; `cancelled` says how many there are.
  */
 export function serviceTotals(
   bookings: readonly (CountedBooking & { time: string })[],
   service: Service,
 ): ServiceTotals {
-  const confirmed = bookings.filter(
-    (b) => b.status === "confirmed" && serviceOf(b.time) === service,
-  );
+  const ofService = bookings.filter((b) => serviceOf(b.time) === service);
+  const confirmed = ofService.filter((b) => b.status === "confirmed");
   return {
     bookings: confirmed.length,
     people: confirmed.reduce((sum, b) => sum + latestSubmission(b).people, 0),
+    cancelled: ofService.length - confirmed.length,
   };
 }
 
