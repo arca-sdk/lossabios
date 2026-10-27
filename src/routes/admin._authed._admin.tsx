@@ -9,7 +9,10 @@ export const Route = createFileRoute("/admin/_authed/_admin")({
   component: AdminShell,
 });
 
-const navLinks = [{ to: "/admin", label: "Cierres" }] as const;
+const navLinks = [
+  { to: "/admin", label: "Reservas" },
+  { to: "/admin/cierres", label: "Cierres" },
+] as const;
 
 /** Where the owner invites the staff; only admins see it. */
 const teamLink = { to: "/admin/members/$", label: "Equipo" } as const;
@@ -36,9 +39,13 @@ function AdminShell() {
               <Link
                 key={link.to}
                 to={link.to}
-                // "Cierres" is /admin itself; without `exact` it would stay
-                // highlighted on every admin page.
-                activeOptions={{ exact: link.to === "/admin" }}
+                // "Reservas" is /admin itself; without `exact` it would stay
+                // highlighted on every admin page. Its views differ only in
+                // the search (`?dia=`), which mustn't unhighlight it.
+                activeOptions={{
+                  exact: link.to === "/admin",
+                  includeSearch: false,
+                }}
                 className={navLinkClass}
               >
                 {link.label}

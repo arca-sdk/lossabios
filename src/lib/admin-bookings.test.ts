@@ -1,0 +1,102 @@
+import { describe, expect, it } from "vitest";
+import { groupByDate, serviceOf, serviceTotals } from "./admin-bookings";
+
+function booking(
+  time: string,
+  people: number,
+  extra: Partial<{
+    status: "confirmed" | "cancelled";
+    repeats: Array<{ _creationTime: number; people: number }>;
+  }> = {},
+) {
+  return {
+    _creationTime: 1,
+    time,
+    people,
+    status: "confirmed" as const,
+    repeats: [],
+    ...extra,
+  };
+}
+
+describe("serviceOf", () => {
+  it("puts lunch slots in lunch and the rest in dinner", () => {
+    expect(serviceOf("11:30")).toBe("lunch");
+    expect(serviceOf("13:30")).toBe("lunch");
+    expect(serviceOf("19:30")).toBe("dinner");
+    expect(serviceOf("21:30")).toBe("dinner");
+  });
+});
+
+describe("serviceTotals", () => {
+  it("counts the confirmed bookings of the service and their people", () => {
+    const bookings = [
+      booking("12:00", 4),
+      booking("13:00", 6),
+      booking("21:00", 10),
+    ];
+    expect(serviceTotals(bookings, "lunch")).toEqual({
+      bookings: 2,
+      people: 10,
+    });
+    expect(serviceTotals(bookings, "dinner")).toEqual({
+      bookings: 1,
+      people: 10,
+    });
+  });
+
+  it("leaves cancelled bookings out", () => {
+    const bookings = [
+      booking("12:00", 4),
+      booking("12:30", 8, { status: "cancelled" }),
+    ];
+    expect(serviceTotals(bookings, "lunch")).toEqual({
+      bookings: 1,
+      people: 4,
+    });
+  });
+
+  it("counts the people of the latest submission", () => {
+    const bookings = [
+      booking("21:00", 4, { repeats: [{ _creationTime: 2, people: 6 }] }),
+    ];
+    expect(serviceTotals(bookings, "dinner")).toEqual({
+      bookings: 1,
+      people: 6,
+    });
+  });
+
+  it("is zero for a service with no bookings", () => {
+    expect(serviceTotals([booking("12:00", 4)], "dinner")).toEqual({
+      bookings: 0,
+      people: 0,
+    });
+  });
+});
+
+describe("groupByDate", () => {
+  it("splits bookings by date, keeping their order", () => {
+    const rows = [
+      { _id: "a", date: "2026-10-24" },
+      { _id: "b", date: "2026-10-24" },
+      { _id: "c", date: "2026-10-25" },
+    ];
+    expect(groupByDate(rows)).toEqual([
+      { date: "2026-10-24", bookings: [rows[0], rows[1]] },
+      { date: "2026-10-25", bookings: [rows[2]] },
+    ]);
+  });
+
+  it("keeps one group per date even when the dates are interleaved", () => {
+    const rows = [
+      { _id: "a", date: "2026-10-24" },
+      { _id: "b", date: "2026-10-25" },
+      { _id: "c", date: "2026-10-24" },
+    ];
+    expect(groupByDate(rows).map((day) => day.bookings.length)).toEqual([2, 1]);
+  });
+
+  it("is empty for no bookings", () => {
+    expect(groupByDate([])).toEqual([]);
+  });
+});

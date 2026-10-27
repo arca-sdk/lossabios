@@ -19,6 +19,8 @@ import appCss from '../styles.css?url'
 import type { QueryClient } from '@tanstack/react-query'
 import { Analytics } from '@vercel/analytics/react'
 
+import { redactCancelToken } from '../lib/analytics'
+
 interface MyRouterContext {
   queryClient: QueryClient
   convexClient: ConvexReactClient
@@ -74,8 +76,8 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <HeadContent />
       </head>
       <body>
-        <Analytics />
-        <SpeedInsights />
+        <Analytics beforeSend={redactCancelToken} />
+        <SpeedInsights beforeSend={redactCancelToken} />
         {children}
         <TanStackDevtools
           config={{

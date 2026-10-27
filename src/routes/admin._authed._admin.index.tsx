@@ -1,15 +1,19 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
-import { es } from "react-day-picker/locale";
+import type { FunctionReturnType } from "convex/server";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 
-import { ClosureNotice } from "@/components/closure-notice";
+import {
+  BookingForm,
+  type BookingToEdit,
+  type SavedBooking,
+} from "@/components/booking-form";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Calendar } from "@/components/ui/calendar";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -17,367 +21,857 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import {
-  Field,
-  FieldDescription,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
-  CLOSED_WEEKDAYS,
-  parseLocalDate,
-  toLocalISODate,
-  todayISO,
-} from "@/lib/booking";
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import {
-  REASON_LABELS,
+  groupByDate,
+  serviceOf,
+  serviceTotals,
+  type ServiceTotals,
+} from "@/lib/admin-bookings";
+import {
+  SERVICE_LABELS,
   formatClosureDay,
-  formatServices,
-  type ClosureReason,
   type Service,
 } from "@/lib/booking-closures";
+import { cn } from "@/lib/utils";
 import { api } from "../../convex/_generated/api";
+import { formatWhatsappNumber } from "../../convex/lib/phone";
+import { latestSubmission } from "../../convex/lib/repeats";
+import {
+  RESTAURANT_NAME,
+  addDays,
+  formatLongDate,
+  formatPeople,
+  parseISODate,
+  restaurantNow,
+} from "../../convex/lib/reservationRules";
 
 export const Route = createFileRoute("/admin/_authed/_admin/")({
-  component: ClosuresPage,
+  // `?dia=YYYY-MM-DD` lists that day alone; without it, everything ahead.
+  validateSearch: (search: Record<string, unknown>): { dia?: string } =>
+    typeof search.dia === "string" && parseISODate(search.dia)
+      ? { dia: search.dia }
+      : {},
+  component: BookingsPage,
 });
 
-type ServiceChoice = "lunch" | "dinner" | "both";
+type Booking = FunctionReturnType<
+  typeof api.reservations.listUpcoming
+>["bookings"][number];
+type WhatsappStatus = Booking["whatsappStatus"];
 
-const SERVICE_CHOICES: Record<
-  ServiceChoice,
-  { label: string; services: Service[] }
+const SERVICES: Service[] = ["lunch", "dinner"];
+
+/**
+ * Best first: a booking counts as delivered if any of its sends arrived.
+ * "skipped" goes last: when a staff booking without a confirmation gets a
+ * repeat from /reserva, that repeat's send is the one to show.
+ */
+const DELIVERY_ORDER: WhatsappStatus[] = [
+  "read",
+  "delivered",
+  "sent",
+  "accepted",
+  "queued",
+  "failed",
+  "not_configured",
+  "skipped",
+];
+
+/**
+ * Filled, without the outline of a button: they say what happened to the
+ * booking, and the buttons below it are what can be done.
+ */
+const DELIVERY_BADGES: Record<
+  WhatsappStatus,
+  { label: string; variant: "secondary" | "destructive" }
 > = {
-  lunch: { label: "Almuerzo", services: ["lunch"] },
-  dinner: { label: "Cena", services: ["dinner"] },
-  both: { label: "Todo el día", services: ["lunch", "dinner"] },
+  read: { label: "Leída", variant: "secondary" },
+  delivered: { label: "Entregada", variant: "secondary" },
+  sent: { label: "Enviada", variant: "secondary" },
+  accepted: { label: "Enviando", variant: "secondary" },
+  queued: { label: "Enviando", variant: "secondary" },
+  failed: { label: "No le llegó", variant: "destructive" },
+  not_configured: { label: "Sin enviar", variant: "destructive" },
+  // Added in /admin with the box unticked: nothing was meant to be sent.
+  skipped: { label: "No enviada", variant: "secondary" },
 };
 
-const REASON_DESCRIPTIONS: Record<ClosureReason, string> = {
-  nearly_full: "Les pedimos que consulten por WhatsApp si queda lugar.",
-  private_event: "El restaurante está reservado para un evento.",
-  closed: "Feriado, vacaciones o cualquier otro cierre.",
-};
+const submittedAt = new Intl.DateTimeFormat("es-AR", {
+  timeZone: "America/Argentina/Buenos_Aires",
+  day: "2-digit",
+  month: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
 
-const MAX_NOTE_LENGTH = 200;
-
-function serviceChoiceOf(services: readonly Service[]): ServiceChoice {
-  if (services.includes("lunch") && services.includes("dinner")) return "both";
-  return services.includes("dinner") ? "dinner" : "lunch";
+/**
+ * The confirmation that got furthest among the booking and its repeats.
+ * Only those with the latest name and party size count: an earlier one for
+ * a different party doesn't confirm what the customer asked for last.
+ */
+function deliveryOf(booking: Booking): WhatsappStatus {
+  const latest = latestSubmission(booking);
+  const statuses = [booking, ...booking.repeats]
+    .filter((b) => b.name === latest.name && b.people === latest.people)
+    .map((b) => b.whatsappStatus);
+  return DELIVERY_ORDER.find((s) => statuses.includes(s)) ?? "queued";
 }
 
-/** Closes online booking for a lunch, a dinner or a whole day. */
-function ClosuresPage() {
-  const today = useMemo(todayISO, []);
-  const firstBookableDay = useMemo(() => parseLocalDate(today), [today]);
+function isUndelivered(booking: Booking): boolean {
+  const status = deliveryOf(booking);
+  return status === "failed" || status === "not_configured";
+}
 
-  // Wait for Convex to have the Clerk token: asked before, `list` would
-  // fail as signed out. "skip", not React Query's `enabled`: the Convex
-  // adapter subscribes to every query it sees, enabled or not.
-  const { isAuthenticated } = useConvexAuth();
-  const { data: closures, isError } = useQuery(
-    convexQuery(
-      api.bookingClosures.list,
-      isAuthenticated ? { from: today } : "skip",
-    ),
-  );
+/** "sin reservas", or "3 reservas · 14 personas". */
+function formatTotals({ bookings, people }: ServiceTotals): string {
+  if (bookings === 0) return "sin reservas";
+  return `${bookings} ${bookings === 1 ? "reserva" : "reservas"} · ${formatPeople(people)}`;
+}
 
-  const [date, setDate] = useState<string>();
-  const [serviceChoice, setServiceChoice] = useState<ServiceChoice>("lunch");
-  const [reason, setReason] = useState<ClosureReason>("nearly_full");
-  const [note, setNote] = useState("");
+/** "Hoy" for today, "Mañana" for tomorrow, nothing for later days. */
+function relativeDay(date: string, today: string): string | undefined {
+  if (date === today) return "Hoy";
+  if (date === addDays(today, 1)) return "Mañana";
+  return undefined;
+}
+
+/** Opens the chat with the customer, with `message` typed if given. */
+function customerChatUrl(phone: string, message?: string): string {
+  const base = `https://wa.me/${phone.replace(/^\+/, "")}`;
+  return message ? `${base}?text=${encodeURIComponent(message)}` : base;
+}
+
+const viewLinkClass =
+  "rounded-md px-3 py-1.5 text-muted-foreground transition-colors hover:text-foreground data-[status=active]:bg-background data-[status=active]:text-foreground data-[status=active]:shadow-sm";
+
+/**
+ * The restaurant's date, kept current while the page stays open (a tablet
+ * left on overnight), so "Hoy" and the upcoming list move on at midnight.
+ */
+function useRestaurantToday(): string {
+  const [today, setToday] = useState(() => restaurantNow().date);
+  useEffect(() => {
+    const id = setInterval(() => setToday(restaurantNow().date), 60_000);
+    return () => clearInterval(id);
+  }, []);
+  return today;
+}
+
+/** The form above the list: adding a booking, or changing one. */
+type OpenForm = { kind: "add" } | { kind: "edit"; booking: BookingToEdit };
+
+/** Bookings made on the website: everything ahead, or one day at a time. */
+function BookingsPage() {
+  const { dia } = Route.useSearch();
+  const today = useRestaurantToday();
+  const [form, setForm] = useState<OpenForm>();
+  const [saved, setSaved] = useState<SavedBooking>();
+  const openForm = (next: OpenForm) => {
+    setSaved(undefined);
+    setForm(next);
+  };
+
+  // "Modificar reserva" is on a booking further down: bring the form up.
   const formRef = useRef<HTMLDivElement>(null);
-
-  const existing = closures?.find((c) => c.date === date);
-
-  const saveClosure = useConvexMutation(api.bookingClosures.save);
-  const save = useMutation({ mutationFn: saveClosure });
-  const removeClosure = useConvexMutation(api.bookingClosures.remove);
-  const remove = useMutation({ mutationFn: removeClosure });
-
-  /** Picks `next` and loads its closure, if it has one, into the form. */
-  function selectDate(next: string) {
-    const closure = closures?.find((c) => c.date === next);
-    setDate(next);
-    setServiceChoice(closure ? serviceChoiceOf(closure.services) : "lunch");
-    setReason(closure?.reason ?? "nearly_full");
-    setNote(closure?.note ?? "");
-    save.reset();
-    remove.reset();
-  }
-
-  function onSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    if (!date || save.isPending) return;
-    remove.reset();
-    save.mutate({
-      date,
-      services: SERVICE_CHOICES[serviceChoice].services,
-      reason,
-      note: note.trim() || undefined,
-    });
-  }
-
-  function onRemove() {
-    if (!existing || remove.isPending) return;
-    save.reset();
-    remove.mutate({ id: existing._id });
-  }
-
-  const services = SERVICE_CHOICES[serviceChoice].services;
-  const closedDates = useMemo(
-    () =>
-      (closures ?? []).flatMap((c) => {
-        const d = parseLocalDate(c.date);
-        return d ? [d] : [];
-      }),
-    [closures],
-  );
+  useEffect(() => {
+    if (form?.kind === "edit") {
+      formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [form]);
 
   return (
     <>
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">
-          Cierres de reservas
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Dejá de tomar reservas online para un almuerzo, una cena o un día
-          entero. Quien elija esa fecha en la página de reservas ve el aviso;
-          el resto de los días sigue igual.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-2xl font-semibold tracking-tight">Reservas</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Las reservas hechas en la página y las que agrega el equipo. Los
+            clientes pueden cancelar con el botón de su confirmación por
+            WhatsApp; si te piden cancelar por el chat, cancelala acá para que
+            no cuente en el día, y si te piden un cambio, modificala. Una
+            reserva cancelada se puede restaurar, o eliminar si no hace falta
+            guardarla.
+          </p>
+        </div>
+        {!form ? (
+          <Button type="button" onClick={() => openForm({ kind: "add" })}>
+            <Plus />
+            Agregar reserva
+          </Button>
+        ) : null}
       </div>
 
+      {form ? (
+        <div ref={formRef} className="scroll-mt-4">
+          <BookingForm
+            key={form.kind === "edit" ? form.booking._id : "add"}
+            booking={form.kind === "edit" ? form.booking : undefined}
+            // The day on screen, unless it's already past.
+            defaultDate={dia && dia >= today ? dia : today}
+            onSaved={(booking) => {
+              setSaved(booking);
+              setForm(undefined);
+            }}
+            onClose={() => setForm(undefined)}
+          />
+        </div>
+      ) : null}
+
+      {saved ? <SavedAlert booking={saved} /> : null}
+
+      <nav
+        aria-label="Vista"
+        className="flex w-fit gap-1 rounded-lg bg-muted p-1 text-sm"
+      >
+        {/* `exact` compares the search too: active only on its own view. */}
+        <Link
+          to="/admin"
+          activeOptions={{ exact: true }}
+          className={viewLinkClass}
+        >
+          Próximas
+        </Link>
+        <Link
+          to="/admin"
+          search={{ dia: dia ?? today }}
+          activeOptions={{ exact: true }}
+          className={viewLinkClass}
+        >
+          Por día
+        </Link>
+      </nav>
+
+      {dia ? (
+        <DayView
+          date={dia}
+          today={today}
+          onEdit={(booking) => openForm({ kind: "edit", booking })}
+        />
+      ) : (
+        <UpcomingView
+          today={today}
+          onEdit={(booking) => openForm({ kind: "edit", booking })}
+        />
+      )}
+    </>
+  );
+}
+
+/** The booking just added or changed, and what the customer was told. */
+function SavedAlert({ booking }: { booking: SavedBooking }) {
+  const summary = `${formatLongDate(booking.date)} a las ${booking.time} hs, ${formatPeople(booking.people)}`;
+  if (booking.kind === "added") {
+    return (
+      <Alert>
+        <AlertTitle>Reserva agregada</AlertTitle>
+        <AlertDescription>
+          {booking.name}, {summary}.{" "}
+          {booking.sendConfirmation
+            ? "Le estamos mandando la confirmación por WhatsApp; la reserva en la lista muestra si le llegó."
+            : "No le mandamos nada por WhatsApp."}
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  return (
+    <Alert>
+      <AlertTitle>Reserva modificada</AlertTitle>
+      <AlertDescription>
+        {booking.name}, {summary}.
+        {booking.tellCustomer
+          ? " No le mandamos nada al cliente: avisale del cambio por WhatsApp."
+          : null}
+      </AlertDescription>
+      {booking.tellCustomer ? (
+        // Outside the description, which underlines its links.
+        <a
+          href={customerChatUrl(
+            booking.phone,
+            `¡Hola ${booking.name}! Te escribimos de ${RESTAURANT_NAME}: cambiamos tu reserva, ahora es para el ${summary}. ¡Te esperamos!`,
+          )}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={cn(
+            buttonVariants({ variant: "outline", size: "sm" }),
+            "mt-2 w-fit",
+          )}
+        >
+          Avisarle por WhatsApp
+        </a>
+      ) : null}
+    </Alert>
+  );
+}
+
+/** Every booking from today on: a summary of each day, then its bookings. */
+function UpcomingView({
+  today,
+  onEdit,
+}: {
+  today: string;
+  onEdit: (booking: BookingToEdit) => void;
+}) {
+  // See the closures page: wait for the Clerk token, and "skip" rather than
+  // `enabled`, which the Convex adapter ignores.
+  const { isAuthenticated } = useConvexAuth();
+  const { data, isError } = useQuery(
+    convexQuery(
+      api.reservations.listUpcoming,
+      isAuthenticated ? { from: today } : "skip",
+    ),
+  );
+  const days = groupByDate(data?.bookings ?? []);
+
+  return (
+    <>
+      <ListAlerts
+        isError={isError}
+        bookings={data?.bookings}
+        truncated={
+          data?.missingFrom
+            ? `Hay más reservas de las que la página puede mostrar juntas: faltan las del ${formatLongDate(data.missingFrom)} en adelante, y los totales y avisos de esta página cuentan solo los días que se ven. Para los demás, usá la vista por día. Avisale a quien mantiene la página.`
+            : undefined
+        }
+      />
+
+      {data === undefined ? (
+        isError ? null : (
+          <p className="text-sm text-muted-foreground">Cargando…</p>
+        )
+      ) : days.length === 0 ? (
+        <Card>
+          <CardContent>
+            <p className="text-sm text-muted-foreground">
+              No hay reservas de hoy en adelante.
+            </p>
+          </CardContent>
+        </Card>
+      ) : (
+        <>
+          <Card>
+            <CardHeader>
+              <CardTitle>Resumen</CardTitle>
+              <CardDescription>
+                Personas y reservas confirmadas de cada servicio. Tocá un día
+                para ir a sus reservas.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Día</TableHead>
+                    {SERVICES.map((service) => (
+                      <TableHead key={service}>
+                        {SERVICE_LABELS[service]}
+                      </TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {days.map((day) => (
+                    <TableRow key={day.date}>
+                      {/* Wraps on phones, so the three columns fit. */}
+                      <TableCell className="whitespace-normal">
+                        <a
+                          href={`#dia-${day.date}`}
+                          className="font-medium capitalize underline-offset-4 hover:underline"
+                        >
+                          {formatClosureDay(day.date)}
+                        </a>
+                        {relativeDay(day.date, today) ? (
+                          <span className="block text-xs text-muted-foreground">
+                            {relativeDay(day.date, today)}
+                          </span>
+                        ) : null}
+                      </TableCell>
+                      {SERVICES.map((service) => (
+                        <TotalsCell
+                          key={service}
+                          totals={serviceTotals(day.bookings, service)}
+                        />
+                      ))}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+
+          {days.map((day) => (
+            <Card
+              key={day.date}
+              id={`dia-${day.date}`}
+              className="scroll-mt-4"
+            >
+              <CardHeader>
+                <CardTitle className="capitalize">
+                  {[relativeDay(day.date, today), formatLongDate(day.date)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </CardTitle>
+                <CardDescription>
+                  {SERVICES.map(
+                    (service) =>
+                      `${SERVICE_LABELS[service]}: ${formatTotals(serviceTotals(day.bookings, service))}`,
+                  ).join(". ")}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-4">
+                {SERVICES.map((service) => {
+                  const list = day.bookings.filter(
+                    (b) => serviceOf(b.time) === service,
+                  );
+                  if (list.length === 0) return null;
+                  return (
+                    <section key={service}>
+                      <h2 className="text-sm font-semibold text-muted-foreground">
+                        {SERVICE_LABELS[service]}
+                      </h2>
+                      <ul className="divide-y">
+                        {list.map((booking) => (
+                          <BookingRow
+                            key={booking._id}
+                            booking={booking}
+                            onEdit={onEdit}
+                          />
+                        ))}
+                      </ul>
+                    </section>
+                  );
+                })}
+              </CardContent>
+            </Card>
+          ))}
+        </>
+      )}
+    </>
+  );
+}
+
+function TotalsCell({ totals }: { totals: ServiceTotals }) {
+  if (totals.bookings === 0) {
+    return <TableCell className="text-muted-foreground">—</TableCell>;
+  }
+  return (
+    <TableCell className="tabular-nums">
+      <span className="font-medium">{formatPeople(totals.people)}</span>
+      <span className="block text-xs text-muted-foreground">
+        {totals.bookings} {totals.bookings === 1 ? "reserva" : "reservas"}
+      </span>
+    </TableCell>
+  );
+}
+
+/** One day at a time, past days included. */
+function DayView({
+  date,
+  today,
+  onEdit,
+}: {
+  date: string;
+  today: string;
+  onEdit: (booking: BookingToEdit) => void;
+}) {
+  const navigate = Route.useNavigate();
+  const goTo = (next: string) =>
+    navigate({ search: { dia: next }, replace: true });
+
+  const { isAuthenticated } = useConvexAuth();
+  const { data, isError } = useQuery(
+    convexQuery(
+      api.reservations.listForDay,
+      isAuthenticated ? { date } : "skip",
+    ),
+  );
+  const bookings = data?.bookings;
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          aria-label="Día anterior"
+          onClick={() => goTo(addDays(date, -1))}
+        >
+          <ChevronLeft />
+        </Button>
+        <Input
+          type="date"
+          aria-label="Fecha"
+          value={date}
+          onChange={(event) => {
+            if (parseISODate(event.target.value)) goTo(event.target.value);
+          }}
+          className="w-auto"
+        />
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          aria-label="Día siguiente"
+          onClick={() => goTo(addDays(date, 1))}
+        >
+          <ChevronRight />
+        </Button>
+        {date !== today ? (
+          <Button type="button" variant="ghost" onClick={() => goTo(today)}>
+            Hoy
+          </Button>
+        ) : null}
+        <span className="text-sm font-medium capitalize">
+          {formatLongDate(date)}
+        </span>
+      </div>
+
+      <ListAlerts
+        isError={isError}
+        bookings={bookings}
+        truncated={
+          data?.truncated
+            ? "Este día recibió más envíos de los que la página puede mostrar, así que la lista y los totales están incompletos. Avisale a quien mantiene la página."
+            : undefined
+        }
+      />
+
+      {SERVICES.map((service) => {
+        const list = (bookings ?? []).filter(
+          (b) => serviceOf(b.time) === service,
+        );
+        const totals = serviceTotals(list, service);
+        return (
+          <Card key={service}>
+            <CardHeader>
+              <CardTitle>{SERVICE_LABELS[service]}</CardTitle>
+              <CardDescription>
+                {bookings === undefined
+                  ? "Cargando…"
+                  : totals.bookings === 0
+                    ? "Sin reservas."
+                    : formatTotals(totals)}
+              </CardDescription>
+            </CardHeader>
+            {list.length > 0 ? (
+              <CardContent>
+                <ul className="divide-y">
+                  {list.map((booking) => (
+                    <BookingRow
+                      key={booking._id}
+                      booking={booking}
+                      onEdit={onEdit}
+                    />
+                  ))}
+                </ul>
+              </CardContent>
+            ) : null}
+          </Card>
+        );
+      })}
+    </>
+  );
+}
+
+/**
+ * Why the list can't be trusted (it didn't load, or `truncated` says what's
+ * missing), and how many customers didn't get their confirmation.
+ */
+function ListAlerts({
+  isError,
+  bookings,
+  truncated,
+}: {
+  isError: boolean;
+  bookings: Booking[] | undefined;
+  truncated: string | undefined;
+}) {
+  const undelivered = (bookings ?? []).filter(
+    (b) => b.status === "confirmed" && isUndelivered(b),
+  ).length;
+
+  return (
+    <>
       {isError ? (
         <Alert variant="destructive">
-          <AlertTitle>No se pudieron cargar los cierres</AlertTitle>
-          <AlertDescription>Recargá la página para reintentar.</AlertDescription>
+          <AlertTitle>No se pudieron cargar las reservas</AlertTitle>
+          <AlertDescription>
+            Recargá la página para reintentar.
+          </AlertDescription>
         </Alert>
       ) : null}
 
-      <Card ref={formRef}>
-        <CardHeader>
-          <CardTitle>
-            {!date
-              ? "Cerrar una fecha"
-              : existing
-                ? `Cierre del ${formatClosureDay(date)}`
-                : `Cerrar el ${formatClosureDay(date)}`}
-          </CardTitle>
-          <CardDescription>
-            {existing
-              ? "Esta fecha ya tiene un cierre. Cambialo o quitalo para volver a tomar reservas."
-              : "Elegí la fecha y qué servicio deja de tomar reservas online. Las fechas en rojo ya tienen un cierre."}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={onSubmit} className="flex flex-col gap-6">
-            <Calendar
-              mode="single"
-              locale={es}
-              selected={date ? (parseLocalDate(date) ?? undefined) : undefined}
-              onSelect={(next) => {
-                if (next) selectDate(toLocalISODate(next));
-              }}
-              // Picked before the closures load, a date would open with the
-              // defaults and saving would overwrite its closure.
-              disabled={(day) =>
-                closures === undefined ||
-                (firstBookableDay !== null && day < firstBookableDay) ||
-                CLOSED_WEEKDAYS.has(day.getDay())
-              }
-              modifiers={{ closed: closedDates }}
-              modifiersClassNames={{
-                closed: "[&_button]:font-semibold [&_button]:text-destructive",
-              }}
-              // Day cells big enough for a thumb: staff use this on phones.
-              className="mx-auto rounded-lg border [--cell-size:--spacing(9)]"
-            />
+      {truncated ? (
+        <Alert variant="destructive">
+          <AlertTitle>Faltan reservas en esta lista</AlertTitle>
+          <AlertDescription>{truncated}</AlertDescription>
+        </Alert>
+      ) : null}
 
-            {date ? (
-              <>
-                <FieldSet>
-                  <FieldLegend variant="label">Servicio</FieldLegend>
-                  <RadioGroup
-                    value={serviceChoice}
-                    onValueChange={(value) =>
-                      setServiceChoice(value as ServiceChoice)
-                    }
-                    className="flex flex-wrap gap-x-6 gap-y-3"
-                  >
-                    {(
-                      Object.entries(SERVICE_CHOICES) as [
-                        ServiceChoice,
-                        (typeof SERVICE_CHOICES)[ServiceChoice],
-                      ][]
-                    ).map(([value, choice]) => (
-                      <Field
-                        key={value}
-                        orientation="horizontal"
-                        className="w-auto"
-                      >
-                        <RadioGroupItem value={value} id={`service-${value}`} />
-                        <FieldLabel
-                          htmlFor={`service-${value}`}
-                          className="font-normal"
-                        >
-                          {choice.label}
-                        </FieldLabel>
-                      </Field>
-                    ))}
-                  </RadioGroup>
-                </FieldSet>
+      {undelivered > 0 ? (
+        <Alert variant="destructive">
+          <AlertTitle>
+            {undelivered === 1
+              ? "A un cliente no le llegó la confirmación"
+              : `A ${undelivered} clientes no les llegó la confirmación`}
+          </AlertTitle>
+          <AlertDescription>
+            Su reserva está hecha igual. Escribiles desde el WhatsApp del
+            restaurante con el botón de cada reserva.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+    </>
+  );
+}
 
-                <FieldSet>
-                  <FieldLegend variant="label">Motivo</FieldLegend>
-                  <RadioGroup
-                    value={reason}
-                    onValueChange={(value) => setReason(value as ClosureReason)}
-                  >
-                    {(Object.keys(REASON_LABELS) as ClosureReason[]).map(
-                      (value) => (
-                        <Field key={value} orientation="horizontal">
-                          <RadioGroupItem
-                            value={value}
-                            id={`reason-${value}`}
-                          />
-                          <div className="flex flex-col gap-0.5">
-                            <FieldLabel
-                              htmlFor={`reason-${value}`}
-                              className="font-normal"
-                            >
-                              {REASON_LABELS[value]}
-                            </FieldLabel>
-                            <FieldDescription className="text-xs">
-                              {REASON_DESCRIPTIONS[value]}
-                            </FieldDescription>
-                          </div>
-                        </Field>
-                      ),
-                    )}
-                  </RadioGroup>
-                </FieldSet>
+/**
+ * One booking and its actions. Each row has its own mutations, so changes on
+ * several rows at once each keep their own pending state and error. Changing
+ * the booking happens in the page's form (`onEdit`).
+ */
+function BookingRow({
+  booking,
+  onEdit,
+}: {
+  booking: Booking;
+  onEdit: (booking: BookingToEdit) => void;
+}) {
+  const changeStatus = useConvexMutation(api.reservations.setStatus);
+  const setStatus = useMutation({ mutationFn: changeStatus });
+  const removeBooking = useConvexMutation(api.reservations.remove);
+  const remove = useMutation({ mutationFn: removeBooking });
+  const pending = setStatus.isPending;
+  const removing = remove.isPending;
+  const error = setStatus.isError
+    ? "No se pudo guardar. Revisá la conexión y probá de nuevo."
+    : remove.isError
+      ? "No se pudo eliminar. Revisá la conexión y probá de nuevo."
+      : undefined;
+  const onSetStatus = (status: "confirmed" | "cancelled") => {
+    remove.reset();
+    setStatus.mutate({ id: booking._id, status });
+  };
+  const onRemove = () => {
+    setStatus.reset();
+    remove.mutate({ id: booking._id });
+  };
 
-                <Field>
-                  <FieldLabel htmlFor="closure-note">
-                    Nota interna (opcional)
-                  </FieldLabel>
-                  <Input
-                    id="closure-note"
-                    value={note}
-                    maxLength={MAX_NOTE_LENGTH}
-                    placeholder="Ej.: casamiento de los Pérez"
-                    onChange={(event) => setNote(event.target.value)}
-                  />
-                  <FieldDescription className="text-xs">
-                    Solo la ve el equipo, no los clientes.
-                  </FieldDescription>
-                </Field>
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const cancelled = booking.status === "cancelled";
+  const delivery = DELIVERY_BADGES[deliveryOf(booking)];
+  const undelivered = !cancelled && isUndelivered(booking);
+  // Show what the customer asked for last; earlier submissions go below.
+  const latest = latestSubmission(booking);
+  const earlier = [booking, ...booking.repeats]
+    .filter((submission) => submission !== latest)
+    .sort((a, b) => a._creationTime - b._creationTime);
+  const summary = `${formatLongDate(booking.date)} a las ${booking.time} hs, ${formatPeople(latest.people)}`;
 
-                <div className="flex flex-col gap-2">
-                  <p className="text-sm font-medium">
-                    Así lo ven los clientes
-                  </p>
-                  <p className="rounded-md border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-3 text-sm leading-relaxed text-[#7c6344] [&_a]:underline [&_a]:underline-offset-4">
-                    <ClosureNotice closure={{ date, services, reason }} />
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button type="submit" disabled={save.isPending}>
-                    {save.isPending
-                      ? "Guardando…"
-                      : existing
-                        ? "Guardar cambios"
-                        : "Guardar cierre"}
-                  </Button>
-                  {existing ? (
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      disabled={remove.isPending}
-                      onClick={onRemove}
-                    >
-                      {remove.isPending ? "Quitando…" : "Quitar cierre"}
-                    </Button>
-                  ) : null}
-                  <p role="status" className="text-sm text-muted-foreground">
-                    {save.isSuccess
-                      ? "Guardado. La página de reservas ya lo muestra."
-                      : remove.isSuccess
-                        ? "Cierre quitado. Esa fecha vuelve a tomar reservas."
-                        : null}
-                  </p>
-                  {save.isError || remove.isError ? (
-                    <p role="alert" className="text-sm text-destructive">
-                      {save.isError
-                        ? "No se pudo guardar. Revisá la conexión y probá de nuevo."
-                        : "No se pudo quitar. Revisá la conexión y probá de nuevo."}
-                    </p>
-                  ) : null}
-                </div>
-              </>
-            ) : null}
-          </form>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Próximos cierres</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {closures === undefined ? (
-            <p className="text-sm text-muted-foreground">Cargando…</p>
-          ) : closures.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No hay cierres: la reserva online está abierta todos los días
-              (salvo los martes).
+  return (
+    <li className="flex flex-col gap-2 py-3">
+      <div
+        className={
+          cancelled ? "flex flex-col gap-1 opacity-60" : "flex flex-col gap-1"
+        }
+      >
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-semibold tabular-nums">{booking.time}</span>
+          <span
+            className={cancelled ? "font-medium line-through" : "font-medium"}
+          >
+            {latest.name}
+          </span>
+          <span className="text-sm text-muted-foreground">
+            {formatPeople(latest.people)}
+          </span>
+        </div>
+        <a
+          href={customerChatUrl(booking.phone)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="w-fit text-sm text-muted-foreground underline-offset-4 hover:underline"
+        >
+          {formatWhatsappNumber(booking.phone)}
+        </a>
+        {latest.notes ? (
+          <p className="text-sm whitespace-pre-line">{latest.notes}</p>
+        ) : null}
+        <div className="flex flex-wrap gap-1.5">
+          {cancelled ? (
+            <Badge variant="secondary">
+              {booking.cancelledByCustomer
+                ? "La canceló el cliente"
+                : "Cancelada"}
+            </Badge>
+          ) : null}
+          {booking.addedByStaff ? (
+            <Badge variant="secondary">La agregó el equipo</Badge>
+          ) : null}
+          {booking.editedByStaff ? (
+            <Badge variant="secondary">La modificó el equipo</Badge>
+          ) : null}
+          <Badge
+            variant={delivery.variant}
+            title={undelivered ? booking.whatsappError : undefined}
+          >
+            WhatsApp: {delivery.label}
+          </Badge>
+        </div>
+        {earlier.length > 0 ? (
+          <div className="text-xs text-muted-foreground">
+            <p>
+              La envió {earlier.length + 1} veces; arriba está el último envío.
+              Los anteriores:
             </p>
-          ) : (
-            <ul className="divide-y">
-              {closures.map((closure) => (
-                <li
-                  key={closure._id}
-                  className="flex items-center justify-between gap-3 py-3"
-                >
-                  <div className="flex min-w-0 flex-col gap-1">
-                    <span className="font-medium capitalize">
-                      {formatClosureDay(closure.date)}
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      <Badge variant="secondary">
-                        {formatServices(closure.services)}
-                      </Badge>
-                      <Badge variant="outline">
-                        {REASON_LABELS[closure.reason]}
-                      </Badge>
-                    </div>
-                    {closure.note ? (
-                      <span className="truncate text-sm text-muted-foreground">
-                        {closure.note}
-                      </span>
-                    ) : null}
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      selectDate(closure.date);
-                      formRef.current?.scrollIntoView({ behavior: "smooth" });
-                    }}
-                  >
-                    Editar
-                  </Button>
+            <ul>
+              {earlier.map((submission) => (
+                <li key={submission._id}>
+                  {submittedAt.format(submission._creationTime)} ·{" "}
+                  {submission.name} · {formatPeople(submission.people)}
+                  {submission.notes ? ` · ${submission.notes}` : ""}
                 </li>
               ))}
             </ul>
-          )}
-        </CardContent>
-      </Card>
-    </>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {undelivered ? (
+          <a
+            href={customerChatUrl(
+              booking.phone,
+              `¡Hola ${latest.name}! Te escribimos de ${RESTAURANT_NAME}: tu reserva para el ${summary} está confirmada. ¡Te esperamos!`,
+            )}
+            target="_blank"
+            rel="noopener noreferrer"
+            // Through `cn`, like `Button`: the outline's border has to
+            // replace the base's `border-transparent`.
+            className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+          >
+            Escribirle por WhatsApp
+          </a>
+        ) : null}
+        {cancelled && confirmingRemove ? (
+          <>
+            <span className="text-sm">
+              ¿Eliminarla? No se puede deshacer.
+            </span>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={removing}
+              onClick={() => {
+                onRemove();
+                setConfirmingRemove(false);
+              }}
+            >
+              Sí, eliminar
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmingRemove(false)}
+            >
+              No
+            </Button>
+          </>
+        ) : cancelled ? (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pending || removing}
+              onClick={() => onSetStatus("confirmed")}
+            >
+              {pending ? "Restaurando…" : "Restaurar"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pending || removing}
+              onClick={() => setConfirmingRemove(true)}
+            >
+              {removing ? "Eliminando…" : "Eliminar"}
+            </Button>
+          </>
+        ) : confirmingCancel ? (
+          <>
+            <span className="text-sm">¿Cancelar esta reserva?</span>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={pending}
+              onClick={() => {
+                onSetStatus("cancelled");
+                setConfirmingCancel(false);
+              }}
+            >
+              Sí, cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmingCancel(false)}
+            >
+              No
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pending}
+              onClick={() =>
+                onEdit({
+                  _id: booking._id,
+                  name: latest.name,
+                  phone: booking.phone,
+                  date: booking.date,
+                  time: booking.time,
+                  people: latest.people,
+                  notes: latest.notes,
+                })
+              }
+            >
+              Modificar reserva
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pending}
+              onClick={() => setConfirmingCancel(true)}
+            >
+              {pending ? "Cancelando…" : "Cancelar reserva"}
+            </Button>
+          </>
+        )}
+        {error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    </li>
   );
 }
