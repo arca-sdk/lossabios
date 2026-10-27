@@ -223,6 +223,12 @@ it as the project's setup script (import it once from the scripts menu, under
 "From t3.json"). The thread's agent waits for it to finish, so it never starts
 in a worktree that has no `node_modules` or `.env.local` yet.
 
+### Branches
+
+- `dev` is the default branch and holds the nightly builds. Every pull
+  request targets `dev`.
+- `main` is production: it only moves when `dev` is merged into it.
+
 ### Deploy (Vercel)
 
 - Build command:
@@ -238,11 +244,11 @@ in a worktree that has no `node_modules` or `.env.local` yet.
 
 ### CI
 
-`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`:
-`pnpm install --frozen-lockfile` with pnpm 10 (the one Vercel installs with),
-then `pnpm typecheck` once package.json has that script, and `pnpm test`. It
-needs no secrets or env vars because `vite build` is left to Vercel, which
-builds every pull request.
+`.github/workflows/ci.yml` runs on every pull request and on pushes to `dev`
+and `main`: `pnpm install --frozen-lockfile` with pnpm 10 (the one Vercel
+installs with), then `pnpm typecheck` once package.json has that script, and
+`pnpm test`. It needs no secrets or env vars because `vite build` is left to
+Vercel, which builds every pull request.
 
 Those preview builds run `convex deploy` with a preview deploy key, which
 claims a Convex preview deployment named after the branch.
