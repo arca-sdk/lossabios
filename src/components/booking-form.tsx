@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useConvexMutation } from "@convex-dev/react-query";
+import { useForm, useStore } from "@tanstack/react-form";
 import { useMutation } from "@tanstack/react-query";
 import { ConvexError } from "convex/values";
 
@@ -40,7 +41,10 @@ import {
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import type { CreateReservationError } from "../../convex/reservations";
-import { formatWhatsappNumber } from "../../convex/lib/phone";
+import {
+  formatWhatsappNumber,
+  normalizeWhatsappNumber,
+} from "../../convex/lib/phone";
 import {
   NAME_MAX_LENGTH,
   NOTES_MAX_LENGTH,
@@ -50,6 +54,11 @@ import {
   formatPeople,
   isPastSlot,
   restaurantNow,
+  validateName,
+  validateNotes,
+  validateStaffDate,
+  validateStaffPeople,
+  validateTime,
 } from "../../convex/lib/reservationRules";
 
 type FieldName = NonNullable<CreateReservationError["field"]>;
@@ -209,6 +218,11 @@ function EditedNotice({
   );
 }
 
+/**
+ * The form's own checks are the backend's (`reservations.add` and
+ * `reservations.update`), so most mistakes show before saving; what only the
+ * backend can know (a booking already at that slot) shows after.
+ */
 function BookingForm({
   booking,
   defaultDate,
@@ -222,16 +236,6 @@ function BookingForm({
   onSaved: (booking: SavedBooking) => void;
   onClose: () => void;
 }) {
-  const [name, setName] = useState(booking?.name ?? "");
-  const [phone, setPhone] = useState(
-    booking ? formatWhatsappNumber(booking.phone) : "",
-  );
-  const [date, setDate] = useState(booking?.date ?? defaultDate);
-  const [time, setTime] = useState(booking?.time ?? "");
-  const [people, setPeople] = useState(booking ? String(booking.people) : "");
-  const [notes, setNotes] = useState(booking?.notes ?? "");
-  const [sendConfirmation, setSendConfirmation] = useState(true);
-
   const addReservation = useConvexMutation(api.reservations.add);
   const updateReservation = useConvexMutation(api.reservations.update);
   const save = useMutation({
@@ -265,26 +269,48 @@ function BookingForm({
       };
     },
   });
-  const error = saveErrorOf(
+  const saveError = saveErrorOf(
     save.error,
     booking
       ? "No se pudieron guardar los cambios. Revisá la conexión y probá de nuevo."
       : "No se pudo agregar la reserva. Revisá la conexión y probá de nuevo.",
   );
-  const idPrefix = booking ? "edit" : "add";
-  const errorFor = (field: FieldName) =>
-    error?.field === field ? [{ message: error.message }] : undefined;
-  const errorId = (field: FieldName) => `${idPrefix}-${field}-error`;
-  /** Points a field at its error, so screen readers read it on focus. */
-  const describedBy = (field: FieldName) =>
-    errorFor(field) ? errorId(field) : undefined;
-  /** Applies an edit, clearing the last error: it was about the old values. */
-  const edited =
-    <T,>(set: (value: T) => void) =>
-    (value: T) => {
-      if (save.isError) save.reset();
-      set(value);
-    };
+
+  const form = useForm({
+    defaultValues: {
+      name: booking?.name ?? "",
+      phone: booking ? formatWhatsappNumber(booking.phone) : "",
+      date: booking?.date ?? defaultDate,
+      time: booking?.time ?? "",
+      people: booking ? String(booking.people) : "",
+      notes: booking?.notes ?? "",
+      sendConfirmation: true,
+    },
+    listeners: {
+      // The last save's error was about the old values.
+      onChange: () => {
+        if (save.isError) save.reset();
+      },
+    },
+    onSubmit: ({ value }) => {
+      if (save.isPending) return;
+      // Now, not from the effect after the next render: a close request in
+      // between would get past the dialog's guard.
+      onSavingChange(true);
+      save.mutate(
+        {
+          name: value.name,
+          phone: value.phone,
+          date: value.date,
+          time: value.time,
+          people: Number(value.people),
+          notes: value.notes.trim() || undefined,
+          sendConfirmation: value.sendConfirmation,
+        },
+        { onSuccess: onSaved },
+      );
+    },
+  });
 
   // Also cleared on unmount: a save that ends by swapping the form for
   // `EditedNotice` unmounts it before it could report the new `isPending`.
@@ -293,33 +319,34 @@ function BookingForm({
     return () => onSavingChange(false);
   }, [save.isPending, onSavingChange]);
 
+  const date = useStore(form.store, (state) => state.values.date);
   const clock = restaurantNow();
-  // A booking whose time has passed keeps it (the backend only checks a new
-  // date or time against the clock).
-  const isOwnSlot = (slot: string) =>
-    booking?.date === date && booking.time === slot;
+  // A booking keeps its date and time even once they've passed: the backend
+  // checks them against the clock only when one of them changes.
+  const isOwnSlot = (slotDate: string, slot: string) =>
+    booking?.date === slotDate && booking.time === slot;
   const minDate =
     booking && booking.date < clock.date ? booking.date : clock.date;
 
-  function onSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    if (save.isPending) return;
-    // Now, not from the effect after the next render: a close request in
-    // between would get past the dialog's guard.
-    onSavingChange(true);
-    save.mutate(
-      {
-        name,
-        phone,
-        date,
-        time,
-        people: Number(people),
-        notes: notes.trim() || undefined,
-        sendConfirmation,
-      },
-      { onSuccess: onSaved },
-    );
-  }
+  /**
+   * Re-checks the date or the time when the other one changes, once it has
+   * a value. Not `onChangeListenTo`: it would leave the field's error from
+   * the last submit (TanStack clears that only when the field itself is
+   * validated), and flag an empty time as soon as the date changes.
+   */
+  const recheck = (name: "date" | "time") => {
+    const meta = form.getFieldMeta(name);
+    if (meta?.isTouched || form.getFieldValue(name)) {
+      void form.validateField(name, "change");
+    }
+  };
+
+  const idPrefix = booking ? "edit" : "add";
+  const errorId = (field: FieldName) => `${idPrefix}-${field}-error`;
+  /** The form's own error for `field`, or else the last save's. */
+  const errorOf = (field: FieldName, errors: unknown[]) =>
+    errorMessage(errors) ??
+    (saveError?.field === field ? saveError.message : undefined);
 
   return (
     <>
@@ -333,159 +360,277 @@ function BookingForm({
             : "Para las reservas que tomás por teléfono o por WhatsApp. Podés reservar aunque el servicio esté cerrado online, y para menos de 4 personas."}
         </DialogDescription>
       </DialogHeader>
-      <form onSubmit={onSubmit} className="flex flex-col gap-5">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          void form.handleSubmit();
+        }}
+        noValidate
+        className="flex flex-col gap-5"
+      >
         <div className="grid gap-5 sm:grid-cols-2">
-          <Field data-invalid={Boolean(errorFor("name"))}>
-            <FieldLabel htmlFor={`${idPrefix}-name`}>Nombre</FieldLabel>
-            <Input
-              id={`${idPrefix}-name`}
-              required
-              autoComplete="off"
-              maxLength={NAME_MAX_LENGTH}
-              value={name}
-              aria-invalid={Boolean(errorFor("name"))}
-              aria-describedby={describedBy("name")}
-              onChange={(event) => edited(setName)(event.target.value)}
-            />
-            <FieldError id={errorId("name")} errors={errorFor("name")} />
-          </Field>
-          <Field data-invalid={Boolean(errorFor("phone"))}>
-            <FieldLabel htmlFor={`${idPrefix}-phone`}>WhatsApp</FieldLabel>
-            <Input
-              id={`${idPrefix}-phone`}
-              type="tel"
-              required
-              autoComplete="off"
-              placeholder="11 2884-5383"
-              value={phone}
-              aria-invalid={Boolean(errorFor("phone"))}
-              aria-describedby={describedBy("phone")}
-              onChange={(event) => edited(setPhone)(event.target.value)}
-            />
-            <FieldError id={errorId("phone")} errors={errorFor("phone")} />
-          </Field>
+          <form.Field
+            name="name"
+            validators={{
+              onChange: ({ value }) => validateName(value),
+              onSubmit: ({ value }) => validateName(value),
+            }}
+          >
+            {(field) => {
+              const error = errorOf("name", field.state.meta.errors);
+              return (
+                <Field data-invalid={Boolean(error)}>
+                  <FieldLabel htmlFor={`${idPrefix}-name`}>Nombre</FieldLabel>
+                  <Input
+                    id={`${idPrefix}-name`}
+                    required
+                    autoComplete="off"
+                    maxLength={NAME_MAX_LENGTH}
+                    value={field.state.value}
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={error ? errorId("name") : undefined}
+                    onBlur={field.handleBlur}
+                    onChange={(event) => field.handleChange(event.target.value)}
+                  />
+                  <FieldError id={errorId("name")} errors={toFieldErrors(error)} />
+                </Field>
+              );
+            }}
+          </form.Field>
+          <form.Field
+            name="phone"
+            validators={{
+              // Don't flag a half-typed number; check once the staff leave
+              // the field, then live while they fix it.
+              onChange: ({ value, fieldApi }) =>
+                fieldApi.state.meta.isBlurred ? validatePhone(value) : undefined,
+              onSubmit: ({ value }) => validatePhone(value),
+            }}
+            // Leaving the field runs the change check (now past `isBlurred`)
+            // instead of an `onBlur` validator: a change only re-runs
+            // `onChange`, so an `onBlur` error would stay after the fix.
+            listeners={{
+              onBlur: ({ fieldApi }) => {
+                void fieldApi.validate("change");
+              },
+            }}
+          >
+            {(field) => {
+              const error = errorOf("phone", field.state.meta.errors);
+              return (
+                <Field data-invalid={Boolean(error)}>
+                  <FieldLabel htmlFor={`${idPrefix}-phone`}>WhatsApp</FieldLabel>
+                  <Input
+                    id={`${idPrefix}-phone`}
+                    type="tel"
+                    required
+                    autoComplete="off"
+                    placeholder="11 2884-5383"
+                    value={field.state.value}
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={error ? errorId("phone") : undefined}
+                    onBlur={field.handleBlur}
+                    onChange={(event) => field.handleChange(event.target.value)}
+                  />
+                  <FieldError id={errorId("phone")} errors={toFieldErrors(error)} />
+                </Field>
+              );
+            }}
+          </form.Field>
         </div>
 
         <div className="grid gap-5 sm:grid-cols-3">
-          <Field data-invalid={Boolean(errorFor("date"))}>
-            <FieldLabel htmlFor={`${idPrefix}-date`}>Fecha</FieldLabel>
-            <Input
-              id={`${idPrefix}-date`}
-              type="date"
-              required
-              min={minDate}
-              value={date}
-              aria-invalid={Boolean(errorFor("date"))}
-              aria-describedby={describedBy("date")}
-              onChange={(event) => edited(setDate)(event.target.value)}
-            />
-            <FieldError id={errorId("date")} errors={errorFor("date")} />
-          </Field>
-          <Field data-invalid={Boolean(errorFor("time"))}>
-            <FieldLabel htmlFor={`${idPrefix}-time`}>Hora</FieldLabel>
-            <Select
-              value={time}
-              onValueChange={(value) => {
-                if (value !== null) edited(setTime)(value);
-              }}
-            >
-              <SelectTrigger
-                id={`${idPrefix}-time`}
-                aria-invalid={Boolean(errorFor("time"))}
-                aria-describedby={describedBy("time")}
-                className="w-full"
-              >
-                <SelectValue>{time || "Elegí un horario"}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {SERVICES.map((service) => (
-                  <SelectGroup key={service}>
-                    <SelectLabel>{SERVICE_LABELS[service]}</SelectLabel>
-                    {SERVICE_SLOTS[service].map((slot) => (
-                      <SelectItem
-                        key={slot}
-                        value={slot}
-                        disabled={
-                          isPastSlot(date, slot, clock) && !isOwnSlot(slot)
-                        }
-                      >
-                        {slot}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                ))}
-              </SelectContent>
-            </Select>
-            <FieldError id={errorId("time")} errors={errorFor("time")} />
-          </Field>
-          <Field data-invalid={Boolean(errorFor("people"))}>
-            <FieldLabel htmlFor={`${idPrefix}-people`}>Personas</FieldLabel>
-            <Input
-              id={`${idPrefix}-people`}
-              type="number"
-              inputMode="numeric"
-              required
-              min={1}
-              max={STAFF_MAX_PARTY_SIZE}
-              value={people}
-              aria-invalid={Boolean(errorFor("people"))}
-              aria-describedby={describedBy("people")}
-              onChange={(event) => edited(setPeople)(event.target.value)}
-            />
-            <FieldError id={errorId("people")} errors={errorFor("people")} />
-          </Field>
+          <form.Field
+            name="date"
+            listeners={{ onChange: () => recheck("time") }}
+            validators={{
+              onChange: ({ value, fieldApi }) =>
+                validateDateOf(value, fieldApi.form.getFieldValue("time")),
+              onSubmit: ({ value, fieldApi }) =>
+                validateDateOf(value, fieldApi.form.getFieldValue("time")),
+            }}
+          >
+            {(field) => {
+              const error = errorOf("date", field.state.meta.errors);
+              return (
+                <Field data-invalid={Boolean(error)}>
+                  <FieldLabel htmlFor={`${idPrefix}-date`}>Fecha</FieldLabel>
+                  <Input
+                    id={`${idPrefix}-date`}
+                    type="date"
+                    required
+                    min={minDate}
+                    value={field.state.value}
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={error ? errorId("date") : undefined}
+                    onBlur={field.handleBlur}
+                    onChange={(event) => field.handleChange(event.target.value)}
+                  />
+                  <FieldError id={errorId("date")} errors={toFieldErrors(error)} />
+                </Field>
+              );
+            }}
+          </form.Field>
+          <form.Field
+            name="time"
+            listeners={{ onChange: () => recheck("date") }}
+            validators={{
+              onChange: ({ value, fieldApi }) =>
+                validateTimeOf(value, fieldApi.form.getFieldValue("date")),
+              onSubmit: ({ value, fieldApi }) =>
+                validateTimeOf(value, fieldApi.form.getFieldValue("date")),
+            }}
+          >
+            {(field) => {
+              const error = errorOf("time", field.state.meta.errors);
+              return (
+                <Field data-invalid={Boolean(error)}>
+                  <FieldLabel htmlFor={`${idPrefix}-time`}>Hora</FieldLabel>
+                  <Select
+                    value={field.state.value}
+                    onValueChange={(value) => {
+                      if (value !== null) field.handleChange(value);
+                    }}
+                  >
+                    <SelectTrigger
+                      id={`${idPrefix}-time`}
+                      aria-invalid={Boolean(error)}
+                      aria-describedby={error ? errorId("time") : undefined}
+                      className="w-full"
+                      onBlur={field.handleBlur}
+                    >
+                      <SelectValue>
+                        {field.state.value || "Elegí un horario"}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {SERVICES.map((service) => (
+                        <SelectGroup key={service}>
+                          <SelectLabel>{SERVICE_LABELS[service]}</SelectLabel>
+                          {SERVICE_SLOTS[service].map((slot) => (
+                            <SelectItem
+                              key={slot}
+                              value={slot}
+                              disabled={
+                                isPastSlot(date, slot, clock) &&
+                                !isOwnSlot(date, slot)
+                              }
+                            >
+                              {slot}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <FieldError id={errorId("time")} errors={toFieldErrors(error)} />
+                </Field>
+              );
+            }}
+          </form.Field>
+          <form.Field
+            name="people"
+            validators={{
+              onChange: ({ value }) => validatePeopleInput(value),
+              onSubmit: ({ value }) => validatePeopleInput(value),
+            }}
+          >
+            {(field) => {
+              const error = errorOf("people", field.state.meta.errors);
+              return (
+                <Field data-invalid={Boolean(error)}>
+                  <FieldLabel htmlFor={`${idPrefix}-people`}>Personas</FieldLabel>
+                  <Input
+                    id={`${idPrefix}-people`}
+                    type="number"
+                    inputMode="numeric"
+                    required
+                    min={1}
+                    max={STAFF_MAX_PARTY_SIZE}
+                    value={field.state.value}
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={error ? errorId("people") : undefined}
+                    onBlur={field.handleBlur}
+                    onChange={(event) => field.handleChange(event.target.value)}
+                  />
+                  <FieldError id={errorId("people")} errors={toFieldErrors(error)} />
+                </Field>
+              );
+            }}
+          </form.Field>
         </div>
 
-        <Field data-invalid={Boolean(errorFor("notes"))}>
-          <FieldLabel htmlFor={`${idPrefix}-notes`}>Notas (opcional)</FieldLabel>
-          <Textarea
-            id={`${idPrefix}-notes`}
-            maxLength={NOTES_MAX_LENGTH}
-            placeholder="Ej.: cumpleaños, llegan con un cochecito"
-            value={notes}
-            aria-invalid={Boolean(errorFor("notes"))}
-            aria-describedby={
-              [
-                booking ? undefined : `${idPrefix}-notes-description`,
-                describedBy("notes"),
-              ]
-                .filter(Boolean)
-                .join(" ") || undefined
-            }
-            onChange={(event) => edited(setNotes)(event.target.value)}
-          />
-          {/* An edited booking's notes may be the customer's, sent in its
-              confirmation. */}
-          {booking ? null : (
-            <FieldDescription
-              id={`${idPrefix}-notes-description`}
-              className="text-xs"
-            >
-              Solo las ve el equipo; no van en el WhatsApp.
-            </FieldDescription>
-          )}
-          <FieldError id={errorId("notes")} errors={errorFor("notes")} />
-        </Field>
+        <form.Field
+          name="notes"
+          validators={{
+            onChange: ({ value }) => validateNotes(value),
+            onSubmit: ({ value }) => validateNotes(value),
+          }}
+        >
+          {(field) => {
+            const error = errorOf("notes", field.state.meta.errors);
+            return (
+              <Field data-invalid={Boolean(error)}>
+                <FieldLabel htmlFor={`${idPrefix}-notes`}>
+                  Notas (opcional)
+                </FieldLabel>
+                <Textarea
+                  id={`${idPrefix}-notes`}
+                  maxLength={NOTES_MAX_LENGTH}
+                  placeholder="Ej.: cumpleaños, llegan con un cochecito"
+                  value={field.state.value}
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={
+                    [
+                      booking ? undefined : `${idPrefix}-notes-description`,
+                      error ? errorId("notes") : undefined,
+                    ]
+                      .filter(Boolean)
+                      .join(" ") || undefined
+                  }
+                  onBlur={field.handleBlur}
+                  onChange={(event) => field.handleChange(event.target.value)}
+                />
+                {/* An edited booking's notes may be the customer's, sent in
+                    its confirmation. */}
+                {booking ? null : (
+                  <FieldDescription
+                    id={`${idPrefix}-notes-description`}
+                    className="text-xs"
+                  >
+                    Solo las ve el equipo; no van en el WhatsApp.
+                  </FieldDescription>
+                )}
+                <FieldError id={errorId("notes")} errors={toFieldErrors(error)} />
+              </Field>
+            );
+          }}
+        </form.Field>
 
         {booking ? null : (
-          <Field orientation="horizontal">
-            <Checkbox
-              id="add-send-confirmation"
-              checked={sendConfirmation}
-              onCheckedChange={(checked) => setSendConfirmation(checked)}
-            />
-            <FieldContent>
-              <FieldLabel
-                htmlFor="add-send-confirmation"
-                className="font-normal"
-              >
-                Mandarle la confirmación por WhatsApp
-              </FieldLabel>
-              <FieldDescription className="text-xs">
-                El mismo mensaje que reciben quienes reservan en la página.
-              </FieldDescription>
-            </FieldContent>
-          </Field>
+          <form.Field name="sendConfirmation">
+            {(field) => (
+              <Field orientation="horizontal">
+                <Checkbox
+                  id="add-send-confirmation"
+                  checked={field.state.value}
+                  onCheckedChange={(checked) => field.handleChange(checked)}
+                />
+                <FieldContent>
+                  <FieldLabel
+                    htmlFor="add-send-confirmation"
+                    className="font-normal"
+                  >
+                    Mandarle la confirmación por WhatsApp
+                  </FieldLabel>
+                  <FieldDescription className="text-xs">
+                    El mismo mensaje que reciben quienes reservan en la página.
+                  </FieldDescription>
+                </FieldContent>
+              </Field>
+            )}
+          </form.Field>
         )}
 
         <div className="flex flex-wrap items-center gap-3">
@@ -508,15 +653,46 @@ function BookingForm({
             {/* Not "Cancelar", which could read as cancelling the booking. */}
             {booking ? "Descartar cambios" : "Cancelar"}
           </Button>
-          {error && !error.field ? (
+          {saveError && !saveError.field ? (
             <p role="alert" className="text-sm text-destructive">
-              {error.message}
+              {saveError.message}
             </p>
           ) : null}
         </div>
       </form>
     </>
   );
+
+  /** Like the backend: a booking's own date and time are kept as they are. */
+  function validateDateOf(value: string, time: string): string | undefined {
+    if (isOwnSlot(value, time)) return undefined;
+    return validateStaffDate(value, restaurantNow());
+  }
+
+  function validateTimeOf(value: string, date: string): string | undefined {
+    if (isOwnSlot(date, value)) return undefined;
+    // No closure: the staff can book a service closed online.
+    return validateTime(value, date, restaurantNow(), undefined);
+  }
+}
+
+function validatePhone(value: string): string | undefined {
+  const result = normalizeWhatsappNumber(value);
+  return result.ok ? undefined : result.error;
+}
+
+function validatePeopleInput(value: string): string | undefined {
+  return validateStaffPeople(value.trim() ? Number(value) : Number.NaN);
+}
+
+/** The first of a field's errors: the validators above return strings. */
+function errorMessage(errors: unknown[]): string | undefined {
+  const [first] = errors;
+  return typeof first === "string" ? first : undefined;
+}
+
+function toFieldErrors(error: string | undefined) {
+  return error ? [{ message: error }] : undefined;
 }
 
 /** The backend's message for a failed save, and the field it's about. */
