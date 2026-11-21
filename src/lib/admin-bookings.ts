@@ -58,3 +58,9 @@ export function groupByDate<T extends { date: string }>(
   }
   return [...days].map(([date, list]) => ({ date, bookings: list }));
 }
+
+/** Opens the chat with the customer, with `message` typed if given. */
+export function customerChatUrl(phone: string, message?: string): string {
+  const base = `https://wa.me/${phone.replace(/^\+/, "")}`;
+  return message ? `${base}?text=${encodeURIComponent(message)}` : base;
+}

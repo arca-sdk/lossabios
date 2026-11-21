@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
@@ -18,9 +18,9 @@ import {
 } from "lucide-react";
 
 import {
-  BookingForm,
+  BookingDialog,
+  type AddedBooking,
   type BookingToEdit,
-  type SavedBooking,
 } from "@/components/booking-form";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -41,6 +41,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  customerChatUrl,
   groupByDate,
   serviceOf,
   serviceTotals,
@@ -231,12 +232,6 @@ function relativeDay(date: string, today: string): string | undefined {
   return undefined;
 }
 
-/** Opens the chat with the customer, with `message` typed if given. */
-function customerChatUrl(phone: string, message?: string): string {
-  const base = `https://wa.me/${phone.replace(/^\+/, "")}`;
-  return message ? `${base}?text=${encodeURIComponent(message)}` : base;
-}
-
 const viewLinkClass =
   "rounded-md px-3 py-1.5 text-muted-foreground transition-colors hover:text-foreground data-[status=active]:bg-background data-[status=active]:text-foreground data-[status=active]:shadow-sm";
 
@@ -253,27 +248,25 @@ function useRestaurantToday(): string {
   return today;
 }
 
-/** The form above the list: adding a booking, or changing one. */
+/** The booking dialog: adding a booking, or changing one. */
 type OpenForm = { kind: "add" } | { kind: "edit"; booking: BookingToEdit };
 
 /** Bookings made on the website: everything ahead, or one day at a time. */
 function BookingsPage() {
   const { dia } = Route.useSearch();
   const today = useRestaurantToday();
+  // `form` outlives `formOpen` while the dialog animates out; each opening
+  // gets a new `formKey`, so it starts from a blank (or the booking's) form.
   const [form, setForm] = useState<OpenForm>();
-  const [saved, setSaved] = useState<SavedBooking>();
+  const [formOpen, setFormOpen] = useState(false);
+  const [formKey, setFormKey] = useState(0);
+  const [added, setAdded] = useState<AddedBooking>();
   const openForm = (next: OpenForm) => {
-    setSaved(undefined);
+    setAdded(undefined);
     setForm(next);
+    setFormOpen(true);
+    setFormKey((key) => key + 1);
   };
-
-  // "Modificar reserva" is on a booking further down: bring the form up.
-  const formRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (form?.kind === "edit") {
-      formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  }, [form]);
 
   return (
     <>
@@ -288,31 +281,29 @@ function BookingsPage() {
             por WhatsApp.
           </p>
         </div>
-        {!form ? (
-          <Button type="button" onClick={() => openForm({ kind: "add" })}>
-            <Plus />
-            Agregar reserva
-          </Button>
-        ) : null}
+        <Button type="button" onClick={() => openForm({ kind: "add" })}>
+          <Plus />
+          Agregar reserva
+        </Button>
       </div>
 
       {form ? (
-        <div ref={formRef} className="scroll-mt-4">
-          <BookingForm
-            key={form.kind === "edit" ? form.booking._id : "add"}
-            booking={form.kind === "edit" ? form.booking : undefined}
-            // The day on screen, unless it's already past.
-            defaultDate={dia && dia >= today ? dia : today}
-            onSaved={(booking) => {
-              setSaved(booking);
-              setForm(undefined);
-            }}
-            onClose={() => setForm(undefined)}
-          />
-        </div>
+        <BookingDialog
+          key={formKey}
+          open={formOpen}
+          booking={form.kind === "edit" ? form.booking : undefined}
+          // The day on screen, unless it's already past.
+          defaultDate={dia && dia >= today ? dia : today}
+          onAdded={(booking) => {
+            setAdded(booking);
+            setFormOpen(false);
+          }}
+          onClose={() => setFormOpen(false)}
+          onClosed={() => setForm(undefined)}
+        />
       ) : null}
 
-      {saved ? <SavedAlert booking={saved} /> : null}
+      {added ? <AddedAlert booking={added} /> : null}
 
       <nav
         aria-label="Vista"
@@ -352,48 +343,22 @@ function BookingsPage() {
   );
 }
 
-/** The booking just added or changed, and what the customer was told. */
-function SavedAlert({ booking }: { booking: SavedBooking }) {
-  const summary = `${formatLongDate(booking.date)} a las ${booking.time} hs, ${formatPeople(booking.people)}`;
-  if (booking.kind === "added") {
-    return (
-      <Alert>
-        <AlertTitle>Reserva agregada</AlertTitle>
-        <AlertDescription>
-          {booking.name}, {summary}.{" "}
-          {booking.sendConfirmation
-            ? "Le estamos mandando la confirmación por WhatsApp; la reserva en la lista muestra si le llegó."
-            : "No le mandamos nada por WhatsApp."}
-        </AlertDescription>
-      </Alert>
-    );
-  }
+/**
+ * The booking just added, and what the customer was told. It shows where
+ * "Agregar reserva" is, above the list; a changed booking's dialog says
+ * what's next itself, where the booking is.
+ */
+function AddedAlert({ booking }: { booking: AddedBooking }) {
   return (
     <Alert>
-      <AlertTitle>Reserva modificada</AlertTitle>
+      <AlertTitle>Reserva agregada</AlertTitle>
       <AlertDescription>
-        {booking.name}, {summary}.
-        {booking.tellCustomer
-          ? " No le mandamos nada al cliente: avisale del cambio por WhatsApp."
-          : null}
+        {booking.name}, {formatLongDate(booking.date)} a las {booking.time} hs,{" "}
+        {formatPeople(booking.people)}.{" "}
+        {booking.sendConfirmation
+          ? "Le estamos mandando la confirmación por WhatsApp; la reserva en la lista muestra si le llegó."
+          : "No le mandamos nada por WhatsApp."}
       </AlertDescription>
-      {booking.tellCustomer ? (
-        // Outside the description, which underlines its links.
-        <a
-          href={customerChatUrl(
-            booking.phone,
-            `¡Hola ${booking.name}! Te escribimos de ${RESTAURANT_NAME}: cambiamos tu reserva, ahora es para el ${summary}. ¡Te esperamos!`,
-          )}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={cn(
-            buttonVariants({ variant: "outline", size: "sm" }),
-            "mt-2 w-fit",
-          )}
-        >
-          Avisarle por WhatsApp
-        </a>
-      ) : null}
     </Alert>
   );
 }
@@ -828,7 +793,7 @@ function Detail({
  * One booking: a row with what the sheet had, which opens to everything else
  * about it and its actions. Each row has its own mutations, so changes on
  * several rows at once each keep their own pending state and error. Changing
- * the booking happens in the page's form (`onEdit`).
+ * the booking happens in the page's booking dialog (`onEdit`).
  */
 function BookingRow({
   booking,
