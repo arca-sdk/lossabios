@@ -124,15 +124,17 @@ function WaitingToBeAdded({ onCheck }: { onCheck: () => Promise<void> }) {
   const { user } = useUser();
   const email = user?.primaryEmailAddress?.emailAddress;
   const [checking, setChecking] = useState(false);
-  // Set after a check that found no membership (a found one leaves this page).
-  const [notYet, setNotYet] = useState(false);
+  // How the last check went; one that finds the membership leaves this page.
+  const [outcome, setOutcome] = useState<"not_yet" | "failed" | null>(null);
 
   async function check() {
     setChecking(true);
-    setNotYet(false);
+    setOutcome(null);
     try {
       await onCheck();
-      setNotYet(true);
+      setOutcome("not_yet");
+    } catch {
+      setOutcome("failed");
     } finally {
       setChecking(false);
     }
@@ -161,9 +163,13 @@ function WaitingToBeAdded({ onCheck }: { onCheck: () => Promise<void> }) {
           <Button variant="outline">Entrar con otra cuenta</Button>
         </SignOutButton>
       </div>
-      {notYet ? (
+      {outcome === "not_yet" ? (
         <p role="status" className="text-sm text-muted-foreground">
           Todavía no te agregaron. Avisale y probá de nuevo en un rato.
+        </p>
+      ) : outcome === "failed" ? (
+        <p role="alert" className="text-sm text-destructive">
+          No se pudo revisar. Revisá la conexión y probá de nuevo.
         </p>
       ) : null}
     </div>

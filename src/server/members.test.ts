@@ -54,10 +54,12 @@ function fakeClerk({
   users = [ana],
   pending,
   createError,
+  updateError,
 }: {
   users?: FakeUser[];
   pending?: Record<string, unknown>;
   createError?: unknown;
+  updateError?: unknown;
 } = {}) {
   let metadata: Record<string, unknown> = {
     unrelated: "kept",
@@ -84,6 +86,7 @@ function fakeClerk({
     organizations: {
       getOrganization: vi.fn(async () => ({ privateMetadata: metadata })),
       updateOrganizationMetadata: vi.fn(async (_id, { privateMetadata }) => {
+        if (updateError) throw updateError;
         metadata = mergePatch(metadata, privateMetadata) as Record<string, unknown>;
         return {};
       }),
@@ -171,6 +174,17 @@ describe("addMemberByEmail", () => {
     });
     await addMemberByEmail(clerk, { organizationId: ORG, email: "ana@gmail.com" });
     expect(metadata().pendingMembers).toEqual({ "otro@gmail.com": { addedAt: 2 } });
+  });
+
+  it("adds nobody whose pending address couldn't be cleared", async () => {
+    const { clerk, createOrganizationMembership } = fakeClerk({
+      pending: { "ana@gmail.com": { addedAt: 1 } },
+      updateError: new TypeError("Failed to fetch"),
+    });
+    await expect(
+      addMemberByEmail(clerk, { organizationId: ORG, email: "ana@gmail.com" }),
+    ).rejects.toThrow("Failed to fetch");
+    expect(createOrganizationMembership).not.toHaveBeenCalled();
   });
 
   it("asks Clerk nothing for an invalid address", async () => {
@@ -301,6 +315,31 @@ describe("claimPendingMembership", () => {
       claimPendingMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
     ).resolves.toEqual({ joined: false });
     expect(metadata().pendingMembers).toEqual({ "nueva@gmail.com": { addedAt: 1 } });
+  });
+
+  it("joins nobody whose pending address couldn't be cleared", async () => {
+    // Otherwise a member removed later could rejoin by signing in again.
+    const { clerk, createOrganizationMembership } = fakeClerk({
+      users: [nueva],
+      pending: { "nueva@gmail.com": { addedAt: 1 } },
+      updateError: new TypeError("Failed to fetch"),
+    });
+    await expect(
+      claimPendingMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
+    ).rejects.toThrow("Failed to fetch");
+    expect(createOrganizationMembership).not.toHaveBeenCalled();
+  });
+
+  it("leaves them out, not pending, when joining fails", async () => {
+    const { clerk, metadata } = fakeClerk({
+      users: [nueva],
+      pending: { "nueva@gmail.com": { addedAt: 1 } },
+      createError: new TypeError("Failed to fetch"),
+    });
+    await expect(
+      claimPendingMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
+    ).rejects.toThrow("Failed to fetch");
+    expect(metadata().pendingMembers).toEqual({});
   });
 
   it("counts someone added meanwhile as joined", async () => {

@@ -108,10 +108,11 @@ export async function addMemberByEmail(
 
   const name =
     [user.firstName, user.lastName].filter(Boolean).join(" ") || email;
+  // They may have been left pending before their account existed. Cleared
+  // before joining, as in claimPendingMembership.
+  await forgetPending(clerk, organizationId, [email]);
   const result = await join(clerk, organizationId, user.id);
   if (result === "limit_reached") return { status: "limit_reached" };
-  // They may have been left pending before their account existed.
-  await forgetPending(clerk, organizationId, [email]);
   return { status: result, name };
 }
 
@@ -148,17 +149,28 @@ export async function claimPendingMembership(
   const verified = user.emailAddresses
     .filter((e) => e.verification?.status === "verified")
     .map((e) => e.emailAddress.toLowerCase());
-  const matched = verified.filter((email) =>
-    pending.some((p) => p.email === email),
-  );
+  const matched = pending.filter((p) => verified.includes(p.email));
   if (matched.length === 0) return { joined: false };
 
-  // Over the cap, they stay pending: the owner sees them in the list and
-  // the next visit tries again once there is room.
+  // Taken off the list before joining, never after: a cleanup failing after
+  // the join would leave the address pending, and once the owner removed
+  // them from the team they could come back just by signing in again. A
+  // failure here leaves them out instead, and the owner can add them again.
+  await writePending(
+    clerk,
+    organizationId,
+    Object.fromEntries(matched.map((p) => [p.email, null])),
+  );
   if ((await join(clerk, organizationId, userId)) === "limit_reached") {
+    // Over the cap, they go back on the list: the owner sees them there and
+    // their next visit tries again once there is room.
+    await writePending(
+      clerk,
+      organizationId,
+      Object.fromEntries(matched.map((p) => [p.email, { addedAt: p.addedAt }])),
+    );
     return { joined: false };
   }
-  await forgetPending(clerk, organizationId, matched);
   return { joined: true };
 }
 
