@@ -1,8 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
-import { auth } from "@clerk/tanstack-react-start/server";
+import { auth, clerkClient } from "@clerk/tanstack-react-start/server";
 import { ConvexHttpClient } from "convex/browser";
 
 import { api } from "../../convex/_generated/api";
+import * as members from "./members";
 
 /**
  * The auth + membership state, read on the server so the admin's route
@@ -20,6 +21,88 @@ export const getAuthState = createServerFn({ method: "GET" }).handler(
     };
   },
 );
+
+/** An email address from the client; anything else counts as invalid. */
+const emailInput = (input: { email: string }) => ({
+  email: typeof input?.email === "string" ? input.email : "",
+});
+
+/**
+ * Adds a staff member to the restaurant by the email of their Google account,
+ * or leaves them pending until they first sign in (see ./members.ts).
+ */
+export const addMemberByEmail = createServerFn({ method: "POST" })
+  .validator(emailInput)
+  .handler(async ({ data }) => {
+    const organizationId = await requireRestaurantAdmin();
+    return members.addMemberByEmail(clerkClient(), {
+      organizationId,
+      email: data.email,
+    });
+  });
+
+/** The addresses the owner added that haven't signed in yet. */
+export const listPendingMembers = createServerFn({ method: "GET" }).handler(
+  async () => {
+    const organizationId = await requireRestaurantAdmin();
+    return members.listPendingMembers(clerkClient(), organizationId);
+  },
+);
+
+export const removePendingMember = createServerFn({ method: "POST" })
+  .validator(emailInput)
+  .handler(async ({ data }) => {
+    const organizationId = await requireRestaurantAdmin();
+    await members.removePendingMember(clerkClient(), {
+      organizationId,
+      email: data.email,
+    });
+  });
+
+/**
+ * Joins the signed-in user to the restaurant if the owner added their
+ * address before they had an account, then says whether they are in it: the
+ * restaurant's organization id if so, for the browser to make it the
+ * session's active one. Asked by /admin/business, where a session without an
+ * organization lands.
+ */
+export const checkMembership = createServerFn({ method: "POST" }).handler(
+  async (): Promise<{ organizationId: string | null }> => {
+    const { userId } = await auth();
+    if (!userId) return { organizationId: null };
+    const organizationId = await restaurantOrganization();
+    if (!organizationId) return { organizationId: null };
+    const isMember = await members.checkMembership(clerkClient(), {
+      organizationId,
+      userId,
+    });
+    return { organizationId: isMember ? organizationId : null };
+  },
+);
+
+/**
+ * The organization of the caller's session, provided they are an owner
+ * (`org:admin`) of the restaurant. Staff are always managed in it, never in
+ * an organization named by the client.
+ */
+async function requireRestaurantAdmin(): Promise<string> {
+  const { userId, orgId, orgRole, getToken } = await auth();
+  if (
+    !userId ||
+    !orgId ||
+    orgRole !== "org:admin" ||
+    !(await canUseAdmin(await getToken()))
+  ) {
+    throw new Error("Solo un administrador del restaurante puede hacer esto.");
+  }
+  return orgId;
+}
+
+/** `RESTAURANT_ORG_ID`, which only the Convex deployment holds. */
+async function restaurantOrganization(): Promise<string | null> {
+  const convex = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
+  return convex.query(api.access.restaurantOrganization, {});
+}
 
 /**
  * Asks Convex, which holds `RESTAURANT_ORG_ID`, whether the session's
