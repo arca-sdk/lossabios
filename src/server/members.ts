@@ -48,6 +48,11 @@ export interface MembersApi {
       userId: string;
       role: "org:member";
     }): Promise<unknown>;
+    getOrganizationMembershipList(params: {
+      organizationId: string;
+      userId: string[];
+      limit: number;
+    }): Promise<{ data: unknown[] }>;
   };
 }
 
@@ -93,9 +98,11 @@ export async function addMemberByEmail(
 
   const { data: users } = await clerk.users.getUserList({
     emailAddress: [email],
-    limit: 1,
+    limit: 10,
   });
-  const user = users[0];
+  // Only an account that verified the address, as when claiming: Clerk's
+  // filter also matches an address someone added without verifying it.
+  const user = users.find((u) => verifiedEmails(u).includes(email));
   if (!user) {
     const pending = await readPending(clerk, organizationId);
     if (!pending.some((p) => p.email === email)) {
@@ -108,10 +115,11 @@ export async function addMemberByEmail(
 
   const name =
     [user.firstName, user.lastName].filter(Boolean).join(" ") || email;
-  // They may have been left pending before their account existed. Cleared
-  // before joining, as in claimPendingMembership.
-  await forgetPending(clerk, organizationId, [email]);
-  const result = await join(clerk, organizationId, user.id);
+  // They may have been left pending before their account existed.
+  const pending = (await readPending(clerk, organizationId)).filter(
+    (p) => p.email === email,
+  );
+  const result = await joinTakingPending(clerk, organizationId, user.id, pending);
   if (result === "limit_reached") return { status: "limit_reached" };
   return { status: result, name };
 }
@@ -145,33 +153,72 @@ export async function claimPendingMembership(
   const pending = await readPending(clerk, organizationId);
   if (pending.length === 0) return { joined: false };
 
-  const user = await clerk.users.getUser(userId);
-  const verified = user.emailAddresses
-    .filter((e) => e.verification?.status === "verified")
-    .map((e) => e.emailAddress.toLowerCase());
+  const verified = verifiedEmails(await clerk.users.getUser(userId));
   const matched = pending.filter((p) => verified.includes(p.email));
   if (matched.length === 0) return { joined: false };
 
-  // Taken off the list before joining, never after: a cleanup failing after
-  // the join would leave the address pending, and once the owner removed
-  // them from the team they could come back just by signing in again. A
-  // failure here leaves them out instead, and the owner can add them again.
-  await writePending(
-    clerk,
+  const result = await joinTakingPending(clerk, organizationId, userId, matched);
+  return { joined: result !== "limit_reached" };
+}
+
+/**
+ * Whether `userId` is in `organizationId`, after joining it if their address
+ * was pending: what "Ya me agregaron" asks, answered by Clerk itself rather
+ * than by the browser's cached list of memberships.
+ */
+export async function checkMembership(
+  clerk: MembersApi,
+  { organizationId, userId }: { organizationId: string; userId: string },
+): Promise<boolean> {
+  if ((await claimPendingMembership(clerk, { organizationId, userId })).joined) {
+    return true;
+  }
+  const { data } = await clerk.organizations.getOrganizationMembershipList({
     organizationId,
-    Object.fromEntries(matched.map((p) => [p.email, null])),
-  );
-  if ((await join(clerk, organizationId, userId)) === "limit_reached") {
-    // Over the cap, they go back on the list: the owner sees them there and
-    // their next visit tries again once there is room.
+    userId: [userId],
+    limit: 1,
+  });
+  return data.length > 0;
+}
+
+/** A user's verified addresses, lowercased. Google's are verified. */
+function verifiedEmails(user: ClerkUser): string[] {
+  return user.emailAddresses
+    .filter((e) => e.verification?.status === "verified")
+    .map((e) => e.emailAddress.toLowerCase());
+}
+
+/**
+ * Joins `userId`, taking their `pending` entries off the list first, never
+ * after: a cleanup failing after the join would leave an address pending,
+ * and once the owner removed them from the team they could come back just by
+ * signing in again. A failure leaves them out instead, and the owner can add
+ * them again. Over the members cap, the entries go back as they were, so
+ * the owner still sees them and the next sign-in tries again once there is
+ * room.
+ */
+async function joinTakingPending(
+  clerk: MembersApi,
+  organizationId: string,
+  userId: string,
+  pending: PendingMember[],
+) {
+  if (pending.length > 0) {
     await writePending(
       clerk,
       organizationId,
-      Object.fromEntries(matched.map((p) => [p.email, { addedAt: p.addedAt }])),
+      Object.fromEntries(pending.map((p) => [p.email, null])),
     );
-    return { joined: false };
   }
-  return { joined: true };
+  const result = await join(clerk, organizationId, userId);
+  if (result === "limit_reached" && pending.length > 0) {
+    await writePending(
+      clerk,
+      organizationId,
+      Object.fromEntries(pending.map((p) => [p.email, { addedAt: p.addedAt }])),
+    );
+  }
+  return result;
 }
 
 async function join(

@@ -8,7 +8,7 @@ import {
 import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 
 import { Button } from "@/components/ui/button";
-import { claimPendingMembership, getAuthState } from "#/server/functions";
+import { checkMembership, getAuthState } from "#/server/functions";
 
 /**
  * Where a signed-in staff member without an active restaurant lands. Every
@@ -26,20 +26,16 @@ export const Route = createFileRoute("/admin/business")({
     }
     // Someone the owner added before they had an account joins here, on
     // their first visit; the page below then finds the membership and
-    // enters the restaurant.
-    await claimMembership();
+    // enters the restaurant. A failure only means they see the waiting page,
+    // where "Ya me agregaron" asks again and says if it fails.
+    try {
+      await checkMembership();
+    } catch (error) {
+      console.error("Could not check for a pending membership:", error);
+    }
   },
   component: BusinessPage,
 });
-
-/** A failure only means they wait to be added, as if nobody listed them. */
-async function claimMembership() {
-  try {
-    await claimPendingMembership();
-  } catch (error) {
-    console.error("Could not check for a pending membership:", error);
-  }
-}
 
 /**
  * The staff all belong to Los Sabios alone, so whoever belongs to exactly
@@ -88,12 +84,15 @@ function BusinessPage() {
   if (userMemberships.count === 0 && userInvitations.count === 0) {
     return (
       <WaitingToBeAdded
-        // Once the owner has added them, the membership shows up and the
-        // effect above enters the restaurant. Claiming again first covers an
-        // addition that came out pending because their account was brand new.
+        // Asks Clerk on the server (joining them if their address is
+        // pending) rather than re-reading `userMemberships`, whose refresh
+        // resolves the same whether it worked or failed.
         onCheck={async () => {
-          await claimMembership();
-          await userMemberships.revalidate();
+          const { organizationId } = await checkMembership();
+          if (!organizationId) return false;
+          await setActive({ organization: organizationId });
+          await router.navigate({ to: "/admin" });
+          return true;
         }}
       />
     );
@@ -118,9 +117,11 @@ function BusinessPage() {
 
 /**
  * A Google account that signed in but isn't in the team yet: either staff
- * about to be added, or someone who shouldn't be here at all.
+ * about to be added, or someone who shouldn't be here at all. `onCheck`
+ * enters the restaurant and resolves `true` once they are in the team,
+ * resolves `false` while they aren't, and rejects when it can't tell.
  */
-function WaitingToBeAdded({ onCheck }: { onCheck: () => Promise<void> }) {
+function WaitingToBeAdded({ onCheck }: { onCheck: () => Promise<boolean> }) {
   const { user } = useUser();
   const email = user?.primaryEmailAddress?.emailAddress;
   const [checking, setChecking] = useState(false);
@@ -131,8 +132,7 @@ function WaitingToBeAdded({ onCheck }: { onCheck: () => Promise<void> }) {
     setChecking(true);
     setOutcome(null);
     try {
-      await onCheck();
-      setOutcome("not_yet");
+      if (!(await onCheck())) setOutcome("not_yet");
     } catch {
       setOutcome("failed");
     } finally {

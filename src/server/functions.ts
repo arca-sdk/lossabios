@@ -61,19 +61,22 @@ export const removePendingMember = createServerFn({ method: "POST" })
 
 /**
  * Joins the signed-in user to the restaurant if the owner added their
- * address before they had an account. Asked by /admin/business, where a
- * session without an organization lands.
+ * address before they had an account, then says whether they are in it: the
+ * restaurant's organization id if so, for the browser to make it the
+ * session's active one. Asked by /admin/business, where a session without an
+ * organization lands.
  */
-export const claimPendingMembership = createServerFn({ method: "POST" }).handler(
-  async () => {
+export const checkMembership = createServerFn({ method: "POST" }).handler(
+  async (): Promise<{ organizationId: string | null }> => {
     const { userId } = await auth();
-    if (!userId) return { joined: false };
+    if (!userId) return { organizationId: null };
     const organizationId = await restaurantOrganization();
-    if (!organizationId) return { joined: false };
-    return members.claimPendingMembership(clerkClient(), {
+    if (!organizationId) return { organizationId: null };
+    const isMember = await members.checkMembership(clerkClient(), {
       organizationId,
       userId,
     });
+    return { organizationId: isMember ? organizationId : null };
   },
 );
 

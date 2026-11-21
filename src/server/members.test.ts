@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   addMemberByEmail,
+  checkMembership,
   claimPendingMembership,
   listPendingMembers,
   normalizeEmail,
@@ -53,14 +54,18 @@ const clerkError = (code: string) =>
 function fakeClerk({
   users = [ana],
   pending,
+  members = [],
   createError,
   updateError,
 }: {
   users?: FakeUser[];
   pending?: Record<string, unknown>;
+  /** Ids of the users already in the organization. */
+  members?: string[];
   createError?: unknown;
   updateError?: unknown;
 } = {}) {
+  const memberIds = new Set(members);
   let metadata: Record<string, unknown> = {
     unrelated: "kept",
     ...(pending ? { pendingMembers: pending } : {}),
@@ -70,15 +75,20 @@ function fakeClerk({
     if (!found) throw new Error("not found");
     return found;
   });
-  const createOrganizationMembership = vi.fn(async () => {
-    if (createError) throw createError;
-    return {};
-  });
+  const createOrganizationMembership = vi.fn(
+    async ({ userId }: { userId: string }) => {
+      if (createError) throw createError;
+      memberIds.add(userId);
+      return {};
+    },
+  );
   const clerk: MembersApi = {
     users: {
       getUserList: vi.fn(async ({ emailAddress }) => ({
         data: users.filter((u) =>
-          u.emailAddresses.some((e) => emailAddress.includes(e.emailAddress)),
+          u.emailAddresses.some((e) =>
+            emailAddress.includes(e.emailAddress.toLowerCase()),
+          ),
         ),
       })),
       getUser,
@@ -91,6 +101,9 @@ function fakeClerk({
         return {};
       }),
       createOrganizationMembership,
+      getOrganizationMembershipList: vi.fn(async ({ userId }) => ({
+        data: userId.filter((id: string) => memberIds.has(id)),
+      })),
     },
   };
   return {
@@ -174,6 +187,27 @@ describe("addMemberByEmail", () => {
     });
     await addMemberByEmail(clerk, { organizationId: ORG, email: "ana@gmail.com" });
     expect(metadata().pendingMembers).toEqual({ "otro@gmail.com": { addedAt: 2 } });
+  });
+
+  it("leaves the address pending when only an unverified account has it", async () => {
+    const { clerk, createOrganizationMembership } = fakeClerk({
+      users: [user("user_x", "ana@gmail.com", { verified: false })],
+    });
+    await expect(
+      addMemberByEmail(clerk, { organizationId: ORG, email: "ana@gmail.com" }),
+    ).resolves.toEqual({ status: "pending", email: "ana@gmail.com" });
+    expect(createOrganizationMembership).not.toHaveBeenCalled();
+  });
+
+  it("keeps a pending address as it was when the team is full", async () => {
+    const { clerk, metadata } = fakeClerk({
+      pending: { "ana@gmail.com": { addedAt: 1 } },
+      createError: clerkError("organization_membership_quota_exceeded"),
+    });
+    await expect(
+      addMemberByEmail(clerk, { organizationId: ORG, email: "ana@gmail.com" }),
+    ).resolves.toEqual({ status: "limit_reached" });
+    expect(metadata().pendingMembers).toEqual({ "ana@gmail.com": { addedAt: 1 } });
   });
 
   it("adds nobody whose pending address couldn't be cleared", async () => {
@@ -352,5 +386,43 @@ describe("claimPendingMembership", () => {
       claimPendingMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
     ).resolves.toEqual({ joined: true });
     expect(metadata().pendingMembers).toEqual({});
+  });
+});
+
+describe("checkMembership", () => {
+  const nueva = user("user_nueva", "nueva@gmail.com");
+
+  it("joins someone pending and says they are in", async () => {
+    const { clerk } = fakeClerk({
+      users: [nueva],
+      pending: { "nueva@gmail.com": { addedAt: 1 } },
+    });
+    await expect(
+      checkMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
+    ).resolves.toBe(true);
+  });
+
+  it("recognizes someone the owner added directly", async () => {
+    const { clerk } = fakeClerk({ users: [nueva], members: ["user_nueva"] });
+    await expect(
+      checkMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
+    ).resolves.toBe(true);
+  });
+
+  it("says no for someone neither pending nor added", async () => {
+    const { clerk } = fakeClerk({ users: [nueva] });
+    await expect(
+      checkMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
+    ).resolves.toBe(false);
+  });
+
+  it("lets a failure through instead of saying no", async () => {
+    const { clerk } = fakeClerk({ users: [nueva] });
+    vi.mocked(clerk.organizations.getOrganizationMembershipList).mockRejectedValue(
+      new TypeError("Failed to fetch"),
+    );
+    await expect(
+      checkMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
+    ).rejects.toThrow("Failed to fetch");
   });
 });
