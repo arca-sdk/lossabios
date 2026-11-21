@@ -286,10 +286,12 @@ function BookingForm({
       set(value);
     };
 
-  useEffect(
-    () => onSavingChange(save.isPending),
-    [save.isPending, onSavingChange],
-  );
+  // Also cleared on unmount: a save that ends by swapping the form for
+  // `EditedNotice` unmounts it before it could report the new `isPending`.
+  useEffect(() => {
+    onSavingChange(save.isPending);
+    return () => onSavingChange(false);
+  }, [save.isPending, onSavingChange]);
 
   const clock = restaurantNow();
   // A booking whose time has passed keeps it (the backend only checks a new
