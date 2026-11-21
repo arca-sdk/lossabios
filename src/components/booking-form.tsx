@@ -328,6 +328,19 @@ function BookingForm({
   const minDate =
     booking && booking.date < clock.date ? booking.date : clock.date;
 
+  /**
+   * Re-checks the date or the time when the other one changes, once it has
+   * a value. Not `onChangeListenTo`: it would leave the field's error from
+   * the last submit (TanStack clears that only when the field itself is
+   * validated), and flag an empty time as soon as the date changes.
+   */
+  const recheck = (name: "date" | "time") => {
+    const meta = form.getFieldMeta(name);
+    if (meta?.isTouched || form.getFieldValue(name)) {
+      void form.validateField(name, "change");
+    }
+  };
+
   const idPrefix = booking ? "edit" : "add";
   const errorId = (field: FieldName) => `${idPrefix}-${field}-error`;
   /** The form's own error for `field`, or else the last save's. */
@@ -430,8 +443,8 @@ function BookingForm({
         <div className="grid gap-5 sm:grid-cols-3">
           <form.Field
             name="date"
+            listeners={{ onChange: () => recheck("time") }}
             validators={{
-              onChangeListenTo: ["time"],
               onChange: ({ value, fieldApi }) =>
                 validateDateOf(value, fieldApi.form.getFieldValue("time")),
               onSubmit: ({ value, fieldApi }) =>
@@ -461,8 +474,8 @@ function BookingForm({
           </form.Field>
           <form.Field
             name="time"
+            listeners={{ onChange: () => recheck("date") }}
             validators={{
-              onChangeListenTo: ["date"],
               onChange: ({ value, fieldApi }) =>
                 validateTimeOf(value, fieldApi.form.getFieldValue("date")),
               onSubmit: ({ value, fieldApi }) =>
