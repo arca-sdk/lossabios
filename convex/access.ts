@@ -1,5 +1,5 @@
 import { query } from "./_generated/server";
-import { requireOrg } from "./auth";
+import { requireOrg, restaurantOrgId } from "./auth";
 
 /**
  * Whether the caller may use the admin at all. Asked by the admin's route
@@ -17,4 +17,15 @@ export const canUseAdmin = query({
       return false;
     }
   },
+});
+
+/**
+ * The restaurant's Clerk organization id, for the app server: someone the
+ * owner added before they had an account joins on their first sign-in, when
+ * they have no organization yet to read it from (src/server/members.ts). Not
+ * a secret: it travels in every staff member's token.
+ */
+export const restaurantOrganization = query({
+  args: {},
+  handler: async () => restaurantOrgId() ?? null,
 });

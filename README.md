@@ -186,14 +186,36 @@ new-arca-sdk's `apps/pos`.
    - Enable **Organizations** (membership optional: the app sends a session
      without an active organization to `/admin/business`) and turn off
      organization creation by users.
-   - Set sign-up to **Restricted** (invite-only).
+   - Sign-in is **Google** alone; Email, phone and username stay off.
+   - Leave sign-up **Open**: staff create their account by signing in with
+     Google (see below). Anyone the owner didn't add only gets "Todavía no
+     estás en el equipo", and Convex refuses them anyway.
    - Set the paths: sign-in `/admin/sign-in`, sign-up `/admin/sign-up`.
-   - Create the "Los Sabios" organization and invite the owner as `admin`.
+   - Create the "Los Sabios" organization. Once the owner has signed in with
+     Google, add them to it as `admin` from the organization's **Members**
+     page in the dashboard.
 
 ### Who can do what
 
-- The organization's `admin` (owner) invites and removes staff in **Equipo**
-  (`/admin/members`, Clerk's `<OrganizationProfile>`); they join as `member`.
+- The organization's `admin` (owner) adds and removes staff in **Equipo**
+  (`/admin/members`); they join as `member`. The owner types the email of the
+  person's Google account in **Agregar al equipo**, before or after they first
+  sign in (`src/server/members.ts`, called from `src/server/functions.ts`):
+  - If they already signed in, they are in at once. Clerk keeps the Google
+    address on the account even with Email off, which is what the lookup
+    uses. If they are waiting on "Todavía no estás en el equipo", **Ya me
+    agregaron** takes them in.
+  - If not, the address is listed under **Pendientes**, stored in the
+    organization's private metadata (`pendingMembers`, only readable with
+    the secret key). The first time they sign in with Google, `/admin/business`
+    finds their verified address there, adds them and takes them in. The app
+    server learns the restaurant's organization from Convex
+    (`access.restaurantOrganization`), since they have none yet.
+
+  Clerk's own **Invite** button is hidden: its invitations are emailed, and
+  Clerk refuses them while Email is off ("This organization doesn't support
+  email invitations"). Removing people and making someone an `admin` is
+  Clerk's member list below the form.
 - Every member sees, adds, cancels and deletes bookings in **Reservas**
   (`/admin`, the page the admin opens on).
 - Customers, without signing in, can only cancel their own booking, with the

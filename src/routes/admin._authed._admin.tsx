@@ -14,7 +14,7 @@ const navLinks = [
   { to: "/admin/cierres", label: "Cierres" },
 ] as const;
 
-/** Where the owner invites the staff; only admins see it. */
+/** Where the owner adds and removes the staff; only admins see it. */
 const teamLink = { to: "/admin/members/$", label: "Equipo" } as const;
 
 const navLinkClass =
