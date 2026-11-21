@@ -304,6 +304,9 @@ function BookingForm({
   function onSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (save.isPending) return;
+    // Now, not from the effect after the next render: a close request in
+    // between would get past the dialog's guard.
+    onSavingChange(true);
     save.mutate(
       {
         name,
