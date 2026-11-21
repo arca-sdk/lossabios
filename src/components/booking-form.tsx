@@ -392,8 +392,15 @@ function BookingForm({
               // the field, then live while they fix it.
               onChange: ({ value, fieldApi }) =>
                 fieldApi.state.meta.isBlurred ? validatePhone(value) : undefined,
-              onBlur: ({ value }) => validatePhone(value),
               onSubmit: ({ value }) => validatePhone(value),
+            }}
+            // Leaving the field runs the change check (now past `isBlurred`)
+            // instead of an `onBlur` validator: a change only re-runs
+            // `onChange`, so an `onBlur` error would stay after the fix.
+            listeners={{
+              onBlur: ({ fieldApi }) => {
+                void fieldApi.validate("change");
+              },
             }}
           >
             {(field) => {
