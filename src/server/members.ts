@@ -115,9 +115,12 @@ export async function addMemberByEmail(
 
   const name =
     [user.firstName, user.lastName].filter(Boolean).join(" ") || email;
-  // They may have been left pending before their account existed.
-  const pending = (await readPending(clerk, organizationId)).filter(
-    (p) => p.email === email,
+  // They may have been left pending before their account existed, under
+  // this address or another one of theirs; any left behind would let them
+  // back in after the owner removed them.
+  const verified = verifiedEmails(user);
+  const pending = (await readPending(clerk, organizationId)).filter((p) =>
+    verified.includes(p.email),
   );
   const result = await joinTakingPending(clerk, organizationId, user.id, pending);
   if (result === "limit_reached") return { status: "limit_reached" };

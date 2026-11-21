@@ -221,6 +221,26 @@ describe("addMemberByEmail", () => {
     expect(createOrganizationMembership).not.toHaveBeenCalled();
   });
 
+  it("clears every pending address the account has verified", async () => {
+    const both: FakeUser = {
+      ...ana,
+      emailAddresses: [
+        { emailAddress: "ana@gmail.com", verification: { status: "verified" } },
+        { emailAddress: "ana@trabajo.com", verification: { status: "verified" } },
+      ],
+    };
+    const { clerk, metadata } = fakeClerk({
+      users: [both],
+      pending: {
+        "ana@gmail.com": { addedAt: 1 },
+        "ana@trabajo.com": { addedAt: 2 },
+        "otro@gmail.com": { addedAt: 3 },
+      },
+    });
+    await addMemberByEmail(clerk, { organizationId: ORG, email: "ana@gmail.com" });
+    expect(metadata().pendingMembers).toEqual({ "otro@gmail.com": { addedAt: 3 } });
+  });
+
   it("asks Clerk nothing for an invalid address", async () => {
     const { clerk } = fakeClerk();
     await expect(
