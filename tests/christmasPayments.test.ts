@@ -34,6 +34,15 @@ describe("mercadoPagoStatus", () => {
     expect(mercadoPagoStatus([payment("1", "in_mediation")], TOTAL)).toBe("review");
   });
 
+  it("asks for a look at a partly refunded payment, which Mercado Pago keeps approved", () => {
+    expect(
+      mercadoPagoStatus([payment("1", "approved", { statusDetail: "partially_refunded" })], TOTAL),
+    ).toBe("review");
+    expect(
+      mercadoPagoStatus([payment("1", "approved", { statusDetail: "accredited" })], TOTAL),
+    ).toBe("paid");
+  });
+
   it("waits for payments in process", () => {
     expect(mercadoPagoStatus([payment("1", "rejected"), payment("2", "in_process")], TOTAL)).toBe(
       "in_process",

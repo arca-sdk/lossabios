@@ -159,40 +159,44 @@ customer who comes back (and deployments Mercado Pago can't notify, like a
 local dev server); the webhook covers the one who closes the tab, payments
 approved later and refunds.
 
-Each order has at most one live Mercado Pago checkout, expiring at its
-pickup. Switching it to a transfer (the customer on the order's page, or the
-staff with "Pasar a transferencia" when the customer asks on WhatsApp),
-cancelling it, or moving its pickup ends that checkout in Mercado Pago, so a
-tab left open can't pay it twice or past its pickup; paying online again
-makes a new one. A checkout made while the order changed (two tabs, or a
+Each order keeps one Mercado Pago checkout, expiring at its pickup.
+Switching it to a transfer (the customer on the order's page, or the staff
+with "Pasar a transferencia" when the customer asks on WhatsApp), cancelling
+it, or moving its pickup drops it from the order and ends it in Mercado Pago
+right after, from a background action, so a tab left open soon can't pay it
+twice or past its pickup; paying online again makes a new one. Until that
+call goes through, the old link still works. A checkout made while the order changed (two tabs, or a
 cancellation mid-way) is ended instead of stored. "Recibí la transferencia"
 only appears on transfer orders. If ending a checkout fails (Mercado Pago
 down, after retries), a payment made there still reaches the order and
 /admin says it was paid twice. That's also why orders are only cancelled,
-never deleted: a payment made just before its checkout ended can arrive
-later, and needs its order to be returned.
+never deleted: a payment made before its checkout ended can arrive later,
+and needs its order to be returned.
 
-Sending the form again after a timeout doesn't place a second order: each
-submission carries an id, and the backend answers a repeat with the order it
-already saved.
+Sending the form again after a timeout, unchanged and without reloading the
+page, doesn't place a second order: the form gives each order as typed an
+id, and the backend answers a repeat (for 24 h) with the order it already
+saved. Reloading, or changing anything, makes it a new order.
 
 | File | What it does |
 | --- | --- |
 | `convex/lib/christmasMenu.ts` | The combos, prices and contents, and what an order may contain. |
 | `convex/lib/christmasPickup.ts` | Pickup days and slots, the 24 h notice, the last day, and the staff's rules. Closures from /admin that close the restaurant (`closed`, `private_event`) also stop pickups; `nearly_full` doesn't. |
-| `convex/lib/christmasPayments.ts` | Whether an order is paid, from every Mercado Pago payment and the transfer. |
+| `convex/lib/christmasPayments.ts` | Whether an order is paid, from the transfer and the Mercado Pago payments it keeps (past 20, the oldest failed attempts are dropped; it isn't a full log of attempts). |
 | `convex/lib/mercadoPago.ts` | Mercado Pago's REST API: the checkout, fetching a payment, the webhook signature. |
 | `convex/christmasOrders.ts` | `place`, the order page's `byToken` / `checkout` / `payByTransfer` / `confirmReturn`, payments, and the admin's functions. |
 | `convex/lib/orderTemplates.ts` | Text of the WhatsApp templates `pedido_navidad_recibido` and `pedido_navidad_confirmado`, each also in a `_notas` version that repeats the customer's notes, all with a "Ver pedido" button to the order's page. |
 | `convex/christmasWhatsapp.ts` | Sends them (each at most once per order), retries, and applies YCloud's delivery updates, which arrive through the bookings' webhook. |
 | `src/routes/navidad.tsx` | The order form. |
-| `src/routes/navidad_.pedido.$token.tsx` | The order's page: its status, paying again or switching to a transfer, and the WhatsApp chat. Its token (256 random bits) is the key; the page is kept out of search engines, the `Referer` and Vercel Analytics. |
+| `src/routes/navidad_.pedido.$token.tsx` | The order's page: its status, paying again or switching to a transfer, and the WhatsApp chat. Its token (256 random bits) is the key. The page is kept out of search engines and the `Referer`; Vercel Analytics and Speed Insights record its address with the token replaced by `[token]`. |
 | `src/routes/admin._authed._admin.navidad.tsx` | /admin/navidad. |
 
 Like the bookings, orders get WhatsApp messages from the restaurant's
-number, one paid message per order: "Pedido recibido" when a transfer order
-is placed (the customer replies to it to get the transfer details), and
-"Pedido confirmado" when Mercado Pago approves the payment. A transfer order
+number, usually one paid message per order: "Pedido recibido" when a
+transfer order is placed (the customer replies to it to get the transfer
+details), and "Pedido confirmado" when Mercado Pago approves the payment.
+Each is sent at most once, so a transfer order that later pays with Mercado
+Pago gets both: the second is the one that says it's paid. A transfer order
 gets no confirmation template: by then the staff are in the chat where the
 transfer was agreed, and "Recibí la transferencia" offers that chat with the
 confirmation typed, which costs nothing (Meta charges every template,
@@ -237,9 +241,13 @@ saved, the order's page says so and offers to retry or pay by transfer. The
 public pages stop waiting for the backend after 15–20 s and say so, instead
 of spinning: Convex holds calls while it can't connect and sends them when
 it can, so an order may still be saved later, and the form then opens it.
-Mercado Pago only sends customers back to `https` addresses, so on a local
-dev server they stay on Mercado Pago's page after paying; open the order's
-page again to see the result.
+Mercado Pago only sends customers back to `https` addresses. On a dev
+server reached over plain `http` they stay on Mercado Pago's page after
+paying, and reopening the order's page doesn't show the payment: only the
+return (which carries the payment's id) or the webhook bring it, and Mercado
+Pago can't notify a local backend. To see a test payment land, set
+`SITE_URL` to an `https` address for the dev server (`tailscale serve`, for
+instance), or test on a deployment Mercado Pago can reach.
 
 | Convex env var | Required | Default |
 | --- | --- | --- |

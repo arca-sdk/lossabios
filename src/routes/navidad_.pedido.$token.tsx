@@ -601,7 +601,8 @@ function WhatsappNote({
   phone: string;
   sentText: string;
 }) {
-  if (!status) return null;
+  // Not sent yet: it goes out in a moment, and this updates when it does.
+  if (!status || status === "queued") return null;
   if (undelivered(status)) {
     return (
       <p role="status" className="text-center text-sm text-[#a13d2a]">

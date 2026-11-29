@@ -19,7 +19,7 @@ export type PaymentMethod = "mercadopago" | "transfer";
  * - rejected: every Mercado Pago attempt failed; the customer can retry.
  * - refunded: the payment was returned.
  * - review: someone has to look at it in Mercado Pago (an approved payment
- *   for another amount, a dispute or a chargeback).
+ *   for another amount or partly refunded, a dispute or a chargeback).
  */
 export type PaymentStatus = "unpaid" | "in_process" | "paid" | "rejected" | "refunded" | "review";
 
@@ -46,9 +46,14 @@ export function mercadoPagoStatus(
   total: number,
 ): PaymentStatus {
   const any = (...statuses: string[]) => payments.some((p) => statuses.includes(p.status));
-  if (payments.some((p) => p.status === "approved" && p.currency === "ARS" && p.amount === total)) {
-    return "paid";
-  }
+  // A partial refund keeps the payment "approved", with that detail: no
+  // longer the whole order, so it goes to review.
+  const paidInFull = (p: MercadoPagoPayment) =>
+    p.status === "approved" &&
+    p.statusDetail !== "partially_refunded" &&
+    p.currency === "ARS" &&
+    p.amount === total;
+  if (payments.some(paidInFull)) return "paid";
   if (any("approved", "in_mediation", "charged_back")) return "review";
   if (any("pending", "in_process", "authorized")) return "in_process";
   if (any("refunded")) return "refunded";

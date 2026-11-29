@@ -403,6 +403,15 @@ async function openCheckout(
   const stored = order.mercadoPago;
   let { preferenceId, checkoutUrl } = stored;
   if (!checkoutUrl) {
+    // A new checkout charges today's prices (`preferenceRequest`): if they
+    // changed since the order was placed, the staff agree the difference.
+    if (orderTotal(order.lines) !== order.total) {
+      console.error(`Order ${order.number}'s prices changed since it was placed; no checkout.`);
+      return {
+        kind: "error",
+        message: "Los precios cambiaron desde que hiciste el pedido. Escribinos por WhatsApp.",
+      };
+    }
     const config = readMercadoPagoConfig();
     if (!config) {
       console.warn("MERCADOPAGO_ACCESS_TOKEN is not set; online payment is off.");
@@ -427,6 +436,7 @@ async function openCheckout(
     orderId,
     preferenceId,
     checkoutUrl,
+    expiresAtMs,
     read: { paymentMethod: order.paymentMethod, preferenceId: stored.preferenceId },
   });
   return url ? { kind: "ok", url } : { kind: "error", message: CHECKOUT_CHANGED };
@@ -435,8 +445,8 @@ async function openCheckout(
 /**
  * Keeps the checkout on the order and records that it's paid with Mercado
  * Pago, unless the order changed since `openCheckout` read it (`read`): it
- * was cancelled, paid, switched to a transfer, or another tab stored its own
- * checkout first. Then the checkout made meanwhile is ended, since nothing
+ * was cancelled, paid, switched to a transfer, its pickup moved past the
+ * checkout's `expiresAtMs`, or another tab stored its own checkout first. Then the checkout made meanwhile is ended, since nothing
  * would find it, and the customer gets the stored one if it can still be
  * paid. Returns where to send the customer, or null.
  */
@@ -445,19 +455,24 @@ export const useMercadoPago = internalMutation({
     orderId: v.id("christmasOrders"),
     preferenceId: v.optional(v.string()),
     checkoutUrl: v.string(),
+    expiresAtMs: v.number(),
     read: v.object({
       paymentMethod: paymentMethodValidator,
       preferenceId: v.optional(v.string()),
     }),
   },
-  handler: async (ctx, { orderId, preferenceId, checkoutUrl, read }): Promise<string | null> => {
+  handler: async (
+    ctx,
+    { orderId, preferenceId, checkoutUrl, expiresAtMs, read },
+  ): Promise<string | null> => {
     const order = await ctx.db.get(orderId);
     if (!order) return null;
     const payable = order.status === "active" && canChangePaymentMethod(order.paymentStatus);
     if (
       payable &&
       order.paymentMethod === read.paymentMethod &&
-      order.mercadoPago.preferenceId === read.preferenceId
+      order.mercadoPago.preferenceId === read.preferenceId &&
+      checkoutDeadline(order.pickup) === expiresAtMs
     ) {
       await ctx.db.patch(
         orderId,
@@ -683,13 +698,22 @@ export const setTransferPaid = mutation({
         message: "Este pedido se paga con Mercado Pago. Pasalo a transferencia primero.",
       });
     }
+    // Undoing a mistaken receipt: a Mercado Pago payment that arrived after
+    // it (`applyPayment` kept the transfer) is now how the order is paid.
+    const online = mercadoPagoStatus(order.mercadoPago.payments, order.total);
     await ctx.db.patch(
       id,
       withStatus(
         order,
         paid
           ? { transferPaidAt: Date.now(), transferPaidBy: userId }
-          : { transferPaidAt: undefined, transferPaidBy: undefined },
+          : {
+              transferPaidAt: undefined,
+              transferPaidBy: undefined,
+              ...(online !== "unpaid" && online !== "rejected"
+                ? { paymentMethod: "mercadopago" as const }
+                : {}),
+            },
       ),
     );
     // No "confirmed" WhatsApp: the staff are already in the chat where the

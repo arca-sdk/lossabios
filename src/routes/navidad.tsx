@@ -440,9 +440,10 @@ function OrderForm({
         notes: value.notes || undefined,
         paymentMethod: value.paymentMethod || "mercadopago",
       } as const;
+      const requestId = requestIdFor(order);
       const request = convexClient.action(api.christmasOrders.place, {
         ...order,
-        requestId: requestIdFor(order),
+        requestId,
       });
       try {
         const result = await withTimeout(request, SUBMIT_TIMEOUT_MS);
@@ -452,11 +453,13 @@ function OrderForm({
         if (error instanceof TimeoutError) {
           // The call goes on, and the order may still be saved once the
           // connection is back: then show it, without jumping to Mercado
-          // Pago (its page has the button).
+          // Pago (its page has the button). Unless the customer has since
+          // sent a different order: that's the one to show.
           request
-            .then((result) =>
-              openOrder(result, value.paymentMethod, { checkout: false }),
-            )
+            .then((result) => {
+              if (lastRequest.current?.id !== requestId) return;
+              return openOrder(result, value.paymentMethod, { checkout: false });
+            })
             .catch(() => {});
           setSubmitError(NO_ANSWER_MESSAGE);
         } else {
