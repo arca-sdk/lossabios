@@ -38,6 +38,9 @@ export type MercadoPagoPayment = {
 /** Plenty for the retries of one checkout. */
 const MAX_PAYMENTS_KEPT = 20;
 
+/** Mercado Pago statuses of attempts that moved no money. */
+const FAILED_STATUSES = ["rejected", "cancelled"];
+
 export function mercadoPagoStatus(
   payments: readonly MercadoPagoPayment[],
   total: number,
@@ -77,6 +80,9 @@ export function canChangePaymentMethod(status: PaymentStatus): boolean {
  * when `next` is older than what is stored: Mercado Pago's notifications can
  * be answered out of order, and an older "pending" must not undo an
  * "approved".
+ *
+ * Past `MAX_PAYMENTS_KEPT`, the oldest failed attempts go first: a payment
+ * that moved money, or still may, is always kept.
  */
 export function withPayment(
   payments: readonly MercadoPagoPayment[],
@@ -84,8 +90,13 @@ export function withPayment(
 ): MercadoPagoPayment[] | null {
   const current = payments.find((p) => p.id === next.id);
   if (current && current.lastUpdated > next.lastUpdated) return null;
-  const others = payments.filter((p) => p.id !== next.id);
-  return [...others, next].slice(-MAX_PAYMENTS_KEPT);
+  const kept = [...payments.filter((p) => p.id !== next.id), next];
+  while (kept.length > MAX_PAYMENTS_KEPT) {
+    const oldestFailed = kept.findIndex((p) => FAILED_STATUSES.includes(p.status));
+    if (oldestFailed === -1) break;
+    kept.splice(oldestFailed, 1);
+  }
+  return kept;
 }
 
 /**

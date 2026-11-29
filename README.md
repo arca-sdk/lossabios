@@ -159,14 +159,22 @@ customer who comes back (and deployments Mercado Pago can't notify, like a
 local dev server); the webhook covers the one who closes the tab, payments
 approved later and refunds.
 
-Each order has at most one live Mercado Pago checkout. Switching it to a
-transfer (the customer on the order's page, or the staff with "Pasar a
-transferencia" when the customer asks on WhatsApp) or cancelling it ends that
-checkout in Mercado Pago, so a tab left open can't pay it twice; paying online
-again makes a new one. "Recibí la transferencia" only appears on transfer
-orders. If ending a checkout fails (Mercado Pago down, after retries), a
-payment made there still reaches the order and /admin says it was paid
-twice.
+Each order has at most one live Mercado Pago checkout, expiring at its
+pickup. Switching it to a transfer (the customer on the order's page, or the
+staff with "Pasar a transferencia" when the customer asks on WhatsApp),
+cancelling it, or moving its pickup ends that checkout in Mercado Pago, so a
+tab left open can't pay it twice or past its pickup; paying online again
+makes a new one. A checkout made while the order changed (two tabs, or a
+cancellation mid-way) is ended instead of stored. "Recibí la transferencia"
+only appears on transfer orders. If ending a checkout fails (Mercado Pago
+down, after retries), a payment made there still reaches the order and
+/admin says it was paid twice. That's also why orders are only cancelled,
+never deleted: a payment made just before its checkout ended can arrive
+later, and needs its order to be returned.
+
+Sending the form again after a timeout doesn't place a second order: each
+submission carries an id, and the backend answers a repeat with the order it
+already saved.
 
 | File | What it does |
 | --- | --- |

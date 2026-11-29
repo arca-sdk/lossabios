@@ -73,6 +73,11 @@ const ONLINE_PAYMENT_UNAVAILABLE =
   "No pudimos abrir Mercado Pago. Probá de nuevo en un rato o pagá por transferencia.";
 const ONLINE_PAYMENT_OFF =
   "En este momento no podemos cobrar con Mercado Pago. Elegí transferencia, o probá de nuevo más tarde.";
+const CHECKOUT_CHANGED =
+  "Este pedido cambió mientras abríamos Mercado Pago. Recargá la página para ver cómo quedó.";
+
+/** The form's id for one submission (`src/routes/navidad.tsx`): 128 random bits, hex. */
+const REQUEST_ID = /^[0-9a-f]{32}$/;
 
 /**
  * Shape of `ConvexError.data` thrown to the order form; it shows `message`,
@@ -101,9 +106,14 @@ function reject(error: ChristmasOrderError): never {
  * With online payment off on this deployment, a Mercado Pago order is
  * refused before it's saved, so the customer can pick a transfer on the
  * form instead of finding an unpayable order.
+ *
+ * `requestId` names the submission: sent again (the form retries after a
+ * timeout, and Convex resends calls queued while offline), it returns the
+ * order it already saved instead of placing a second one.
  */
 export const place = action({
   args: {
+    requestId: v.optional(v.string()),
     name: v.string(),
     phone: v.string(),
     lines: v.array(orderLineValidator),
@@ -116,20 +126,18 @@ export const place = action({
       console.warn("MERCADOPAGO_ACCESS_TOKEN is not set; refusing a Mercado Pago order.");
       reject({ kind: "unavailable", field: "payment", message: ONLINE_PAYMENT_OFF });
     }
-    const token = newOrderToken();
-    const orderId: Id<"christmasOrders"> = await ctx.runMutation(internal.christmasOrders.insert, {
-      ...args,
-      token,
-    });
-    if (args.paymentMethod === "transfer") return { token };
-    const checkout = await openCheckout(ctx, orderId);
-    return { token, checkoutUrl: checkout.kind === "ok" ? checkout.url : undefined };
+    const order: { orderId: Id<"christmasOrders">; token: string; paymentMethod: string } =
+      await ctx.runMutation(internal.christmasOrders.insert, { ...args, token: newOrderToken() });
+    if (order.paymentMethod === "transfer") return { token: order.token };
+    const checkout = await openCheckout(ctx, order.orderId);
+    return { token: order.token, checkoutUrl: checkout.kind === "ok" ? checkout.url : undefined };
   },
 });
 
 export const insert = internalMutation({
   args: {
     token: v.string(),
+    requestId: v.optional(v.string()),
     name: v.string(),
     phone: v.string(),
     lines: v.array(orderLineValidator),
@@ -137,7 +145,10 @@ export const insert = internalMutation({
     notes: v.optional(v.string()),
     paymentMethod: paymentMethodValidator,
   },
-  handler: async (ctx, args): Promise<Id<"christmasOrders">> => {
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{ orderId: Id<"christmasOrders">; token: string; paymentMethod: string }> => {
     const orgId = restaurantOrgId();
     if (!orgId) {
       console.error("RESTAURANT_ORG_ID is not set; refusing the order.");
@@ -149,6 +160,21 @@ export const insert = internalMutation({
     const nowMs = Date.now();
     const name = args.name.replace(/\s+/g, " ").trim();
     const notes = (args.notes ?? "").trim();
+    const phoneResult = normalizeWhatsappNumber(args.phone);
+    const requestId = args.requestId && REQUEST_ID.test(args.requestId) ? args.requestId : undefined;
+
+    // The same submission again: the order it saved (see `place`). Mutations
+    // are serializable, so a retry racing the first call still sees it.
+    if (requestId && phoneResult.ok) {
+      const recent = await ctx.db
+        .query("christmasOrders")
+        .withIndex("by_phone", (q) =>
+          q.eq("phone", phoneResult.e164).gt("_creationTime", nowMs - 24 * HOUR_MS),
+        )
+        .collect();
+      const saved = recent.find((order) => order.requestId === requestId);
+      if (saved) return { orderId: saved._id, token: saved.token, paymentMethod: saved.paymentMethod };
+    }
 
     // The staff's closures from /admin; the page hides closed slots, but a
     // stale page or a direct call must not get one.
@@ -178,7 +204,6 @@ export const insert = internalMutation({
     for (const [field, message] of checks) {
       if (message) reject({ kind: "invalid", field, message });
     }
-    const phoneResult = normalizeWhatsappNumber(args.phone);
     if (!phoneResult.ok) {
       reject({ kind: "invalid", field: "phone", message: phoneResult.error });
     }
@@ -216,6 +241,7 @@ export const insert = internalMutation({
       orgId,
       number: (last?.number ?? 0) + 1,
       token: args.token,
+      requestId,
       name,
       phone,
       lines: args.lines,
@@ -229,7 +255,7 @@ export const insert = internalMutation({
     });
     // Mercado Pago orders get their message once paid (`applyPayment`).
     if (args.paymentMethod === "transfer") await queueOrderMessage(ctx, orderId, "received");
-    return orderId;
+    return { orderId, token: args.token, paymentMethod: args.paymentMethod };
   },
 });
 
@@ -374,7 +400,8 @@ async function openCheckout(
     };
   }
 
-  let { preferenceId, checkoutUrl } = order.mercadoPago;
+  const stored = order.mercadoPago;
+  let { preferenceId, checkoutUrl } = stored;
   if (!checkoutUrl) {
     const config = readMercadoPagoConfig();
     if (!config) {
@@ -396,31 +423,59 @@ async function openCheckout(
     }
     ({ id: preferenceId, checkoutUrl } = result.value);
   }
-  await ctx.runMutation(internal.christmasOrders.useMercadoPago, {
+  const url = await ctx.runMutation(internal.christmasOrders.useMercadoPago, {
     orderId,
     preferenceId,
     checkoutUrl,
+    read: { paymentMethod: order.paymentMethod, preferenceId: stored.preferenceId },
   });
-  return { kind: "ok", url: checkoutUrl };
+  return url ? { kind: "ok", url } : { kind: "error", message: CHECKOUT_CHANGED };
 }
 
-/** Keeps the checkout on the order and records that it's paid with Mercado Pago. */
+/**
+ * Keeps the checkout on the order and records that it's paid with Mercado
+ * Pago, unless the order changed since `openCheckout` read it (`read`): it
+ * was cancelled, paid, switched to a transfer, or another tab stored its own
+ * checkout first. Then the checkout made meanwhile is ended, since nothing
+ * would find it, and the customer gets the stored one if it can still be
+ * paid. Returns where to send the customer, or null.
+ */
 export const useMercadoPago = internalMutation({
   args: {
     orderId: v.id("christmasOrders"),
     preferenceId: v.optional(v.string()),
     checkoutUrl: v.string(),
+    read: v.object({
+      paymentMethod: paymentMethodValidator,
+      preferenceId: v.optional(v.string()),
+    }),
   },
-  handler: async (ctx, { orderId, preferenceId, checkoutUrl }) => {
+  handler: async (ctx, { orderId, preferenceId, checkoutUrl, read }): Promise<string | null> => {
     const order = await ctx.db.get(orderId);
-    if (!order) return;
-    await ctx.db.patch(
-      orderId,
-      withStatus(order, {
-        paymentMethod: "mercadopago",
-        mercadoPago: { ...order.mercadoPago, preferenceId, checkoutUrl },
-      }),
-    );
+    if (!order) return null;
+    const payable = order.status === "active" && canChangePaymentMethod(order.paymentStatus);
+    if (
+      payable &&
+      order.paymentMethod === read.paymentMethod &&
+      order.mercadoPago.preferenceId === read.preferenceId
+    ) {
+      await ctx.db.patch(
+        orderId,
+        withStatus(order, {
+          paymentMethod: "mercadopago",
+          mercadoPago: { ...order.mercadoPago, preferenceId, checkoutUrl },
+        }),
+      );
+      return checkoutUrl;
+    }
+    if (preferenceId && preferenceId !== read.preferenceId) {
+      await ctx.scheduler.runAfter(0, internal.christmasOrders.expireCheckout, {
+        preferenceId,
+        attempt: 1,
+      });
+    }
+    const current = order.mercadoPago.checkoutUrl;
+    return payable && order.paymentMethod === "mercadopago" && current ? current : null;
   },
 });
 
@@ -457,8 +512,10 @@ export async function syncMercadoPagoPayment(
 /**
  * Records a payment as Mercado Pago reported it. A payment under way or
  * approved also makes Mercado Pago the order's method, even if the customer
- * had switched to a transfer in another tab: that's how they paid. Payments
- * for cancelled orders are recorded too, so the staff see what to return.
+ * had switched to a transfer in another tab: that's how they paid. Not once
+ * the staff received the transfer, though: then it was paid twice, which
+ * /admin shows. Payments for cancelled orders are recorded too, so the staff
+ * see what to return.
  */
 export const applyPayment = internalMutation({
   args: {
@@ -474,13 +531,17 @@ export const applyPayment = internalMutation({
     const payments = withPayment(order.mercadoPago.payments, payment);
     if (!payments) return true; // Older than what we have.
     const onlineStatus = mercadoPagoStatus(payments, order.total);
-    const paidOnline = onlineStatus !== "unpaid" && onlineStatus !== "rejected";
+    const paidOnline =
+      order.transferPaidAt === undefined && onlineStatus !== "unpaid" && onlineStatus !== "rejected";
     const change = withStatus(order, {
       paymentMethod: paidOnline ? "mercadopago" : order.paymentMethod,
       mercadoPago: { ...order.mercadoPago, payments },
     });
     await ctx.db.patch(orderId, change);
-    if (change.paymentStatus === "paid") await queueOrderMessage(ctx, orderId, "confirmed");
+    // Only when this payment is what paid it, not a transfer received before.
+    if (change.paymentStatus === "paid" && order.paymentStatus !== "paid") {
+      await queueOrderMessage(ctx, orderId, "confirmed");
+    }
     return true;
   },
 });
@@ -703,38 +764,34 @@ export const switchToTransfer = mutation({
   },
 });
 
-/** The pickup the staff agreed with the customer on WhatsApp. */
+/**
+ * The pickup the staff agreed with the customer on WhatsApp. Closures don't
+ * apply, as for the bookings the staff add (`reservations.add`): they
+ * agreed it with the customer.
+ *
+ * Orders are never deleted, only cancelled: a payment made just before its
+ * checkout ended can still arrive, and needs its order to be returned.
+ */
 export const setPickup = mutation({
   args: { id: v.id("christmasOrders"), pickup: pickupValidator },
   handler: async (ctx, { id, pickup }) => {
     const { orgId, userId } = await requireOrg(ctx);
-    await staffOrder(ctx, id, orgId);
+    const order = await staffOrder(ctx, id, orgId);
     if (pickup.kind === "scheduled") {
       const error = validateStaffPickup(pickup.date, pickup.time, restaurantNow());
       if (error) throw new ConvexError(error);
     }
+    const next: Pickup = pickup.kind === "scheduled" ? pickup : { kind: "coordinate" };
+    // Its checkout expires at the old pickup; paying again makes one that
+    // expires at the new one.
+    const newDeadline =
+      order.mercadoPago.checkoutUrl !== undefined &&
+      checkoutDeadline(next) !== checkoutDeadline(order.pickup);
     await ctx.db.patch(id, {
-      pickup: pickup.kind === "scheduled" ? pickup : { kind: "coordinate" },
+      pickup: next,
+      ...(newDeadline ? { mercadoPago: await withoutCheckout(ctx, order) } : {}),
       editedBy: userId,
       editedAt: Date.now(),
     });
-  },
-});
-
-/**
- * Deletes a cancelled order for good (a test, or a checkout nobody paid).
- * Never one with money on it, whose record the staff need until it's
- * returned.
- */
-export const remove = mutation({
-  args: { id: v.id("christmasOrders") },
-  handler: async (ctx, { id }) => {
-    const orgId = await requireOrgId(ctx);
-    const order = await staffOrder(ctx, id, orgId);
-    if (order.status !== "cancelled") throw new Error("Cancelá el pedido antes de eliminarlo.");
-    if (!["unpaid", "rejected", "refunded"].includes(order.paymentStatus)) {
-      throw new Error("Este pedido tiene un pago. Devolvelo antes de eliminarlo.");
-    }
-    await ctx.db.delete(id);
   },
 });

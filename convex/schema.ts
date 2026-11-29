@@ -196,6 +196,11 @@ export default defineSchema({
      * links of bookings; never sent to /admin.
      */
     token: v.string(),
+    /**
+     * The form's id for the submission that placed it, so sending it again
+     * (a retry after a timeout) finds this order instead of placing another.
+     */
+    requestId: v.optional(v.string()),
     name: v.string(),
     /** WhatsApp number in E.164, e.g. "+5491128845383". */
     phone: v.string(),

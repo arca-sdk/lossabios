@@ -121,7 +121,10 @@ function OrderPage() {
     search.payment_id === undefined ? undefined : String(search.payment_id);
   const [checking, setChecking] = useState(Boolean(paymentId));
   useEffect(() => {
-    if (!paymentId) return;
+    if (!paymentId) {
+      setChecking(false);
+      return;
+    }
     let active = true;
     setChecking(true);
     withTimeout(
@@ -387,7 +390,7 @@ function TransferPending({
         title="Falta la transferencia"
         text={
           messageStatus && !undelivered(messageStatus)
-            ? `Tu pedido está guardado. Te mandamos un WhatsApp al ${phone}: respondelo y te pasamos los datos para transferir. Queda confirmado cuando recibimos la transferencia.`
+            ? `Tu pedido está guardado. ${messageStatus === "queued" ? "Te estamos mandando" : "Te mandamos"} un WhatsApp al ${phone}: respondelo y te pasamos los datos para transferir. Queda confirmado cuando recibimos la transferencia.`
             : "Tu pedido está guardado. Escribinos por WhatsApp y te pasamos los datos para transferir; queda confirmado cuando la recibimos."
         }
       />

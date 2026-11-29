@@ -227,18 +227,12 @@ function OrderRow({
   const switchToTransfer = useConvexMutation(api.christmasOrders.switchToTransfer);
   const setPickedUp = useConvexMutation(api.christmasOrders.setPickedUp);
   const setStatus = useConvexMutation(api.christmasOrders.setStatus);
-  const remove = useConvexMutation(api.christmasOrders.remove);
 
   const active = order.status === "active";
   const paid = order.paymentStatus === "paid";
   /** Nothing paid or under way: the payment method can still change. */
   const unpaid = canChangePaymentMethod(order.paymentStatus);
   const pickedUp = order.pickedUpAt !== undefined;
-  const canDelete =
-    !active &&
-    (order.paymentStatus === "unpaid" ||
-      order.paymentStatus === "rejected" ||
-      order.paymentStatus === "refunded");
 
   return (
     <li className="flex flex-col gap-2 py-4">
@@ -379,20 +373,6 @@ function OrderRow({
             Restaurar
           </Button>
         )}
-        {canDelete ? (
-          <Button
-            size="sm"
-            variant="destructive"
-            disabled={run.isPending}
-            onClick={() => {
-              if (window.confirm(`¿Eliminar el pedido #${order.number} para siempre?`)) {
-                run.mutate(() => remove({ id: order._id }));
-              }
-            }}
-          >
-            Eliminar
-          </Button>
-        ) : null}
       </div>
       {confirmTransfer && paid && order.paymentMethod === "transfer" ? (
         <div
@@ -490,6 +470,11 @@ function OrderWarnings({ order }: { order: Order }) {
   }
   if (order.status === "cancelled" && order.paymentStatus === "paid") {
     warnings.push("Está cancelado pero pagado: devolvé el pago.");
+  }
+  // Kept with the orders to prepare until the staff decide: a full refund
+  // usually means it's off, but only they know.
+  if (order.status === "active" && order.paymentStatus === "refunded") {
+    warnings.push("Mercado Pago devolvió el pago. Si no lo van a retirar, cancelá el pedido.");
   }
   if (order.paymentStatus === "review") {
     warnings.push(

@@ -99,6 +99,17 @@ describe("withPayment", () => {
       "2",
     ]);
   });
+
+  it("drops the oldest failed attempts first, never a payment that moved money", () => {
+    let payments = withPayment([], payment("paid", "approved"))!;
+    for (let i = 0; i < 30; i++) {
+      payments = withPayment(payments, payment(`r${i}`, "rejected"))!;
+    }
+    expect(payments).toHaveLength(20);
+    expect(payments[0].id).toBe("paid");
+    expect(payments.at(-1)?.id).toBe("r29");
+    expect(mercadoPagoStatus(payments, TOTAL)).toBe("paid");
+  });
 });
 
 describe("timesPaid", () => {

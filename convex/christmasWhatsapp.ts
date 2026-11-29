@@ -57,7 +57,13 @@ export const send = internalAction({
     const message = order?.whatsapp?.[kind];
     // Only queued messages still need sending (guards against re-runs).
     if (!order || !message || message.status !== "queued") return;
-    if (order.status !== "active") {
+    // "received" asks for a transfer: not for an order now paid, or paying
+    // with Mercado Pago (a retry can run minutes after the customer switched).
+    const stale =
+      order.status !== "active" ||
+      (kind === "received" &&
+        (order.paymentMethod !== "transfer" || order.paymentStatus === "paid"));
+    if (stale) {
       await ctx.runMutation(internal.christmasWhatsapp.recordSendResult, {
         orderId,
         kind,

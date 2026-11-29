@@ -284,7 +284,7 @@ function Navidad() {
 
   // Closures staff set in /admin. While they load (or if Convex can't be
   // reached) every slot is offered; `christmasOrders.place` checks them
-  // again and the form shows its message on the time field.
+  // again and the form shows its message by the submit button.
   const { data: closures } = useQuery(
     convexQuery(api.bookingClosures.listUpcoming, { from: today }),
   );
@@ -386,6 +386,20 @@ function OrderForm({
   // saved late (see below) doesn't take them away from a newer one.
   const leaving = useRef(false);
 
+  // One id per order as typed. Sent again (a retry after the timeout), the
+  // backend answers with the order it already saved instead of a second one;
+  // changing anything makes it a new order.
+  const lastRequest = useRef<{ order: string; id: string } | null>(null);
+  function requestIdFor(order: object): string {
+    const typed = JSON.stringify(order);
+    if (lastRequest.current?.order !== typed) {
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      const id = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      lastRequest.current = { order: typed, id };
+    }
+    return lastRequest.current.id;
+  }
+
   /**
    * Opens the saved order's page, then Mercado Pago's checkout when there is
    * one. The order's page takes this page's place in the history, so going
@@ -418,13 +432,17 @@ function OrderForm({
     onSubmit: async ({ value }) => {
       setSubmitted(value);
       setSubmitError(null);
-      const request = convexClient.action(api.christmasOrders.place, {
+      const order = {
         name: value.name,
         phone: value.phone,
         lines: linesOf(value),
         pickup: pickupOf(value),
         notes: value.notes || undefined,
         paymentMethod: value.paymentMethod || "mercadopago",
+      } as const;
+      const request = convexClient.action(api.christmasOrders.place, {
+        ...order,
+        requestId: requestIdFor(order),
       });
       try {
         const result = await withTimeout(request, SUBMIT_TIMEOUT_MS);
