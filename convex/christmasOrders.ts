@@ -64,8 +64,6 @@ import { restaurantNow, validateName, validateNotes } from "./lib/reservationRul
 const MAX_ORDERS_PER_PHONE_PER_DAY = 3;
 const MAX_ORDERS_PER_HOUR = 30;
 const HOUR_MS = 60 * 60 * 1000;
-/** Far more orders than one Christmas brings. */
-const MAX_ADMIN_ORDERS = 500;
 /** Don't open a checkout that would expire before it can be paid. */
 const MIN_CHECKOUT_MS = 10 * 60 * 1000;
 
@@ -635,7 +633,12 @@ function withStatus(
  * Admin (/admin/navidad)
  * ------------------------------------------------------------------------ */
 
-/** Every order of the restaurant, newest first, with what /admin shows. */
+/**
+ * Every order of the restaurant, newest first, with what /admin shows. All
+ * of them, uncapped: a cap would silently drop orders still to prepare from
+ * the list and the kitchen totals. A season brings dozens, and the hourly
+ * limit keeps it far below what one query can read.
+ */
 export const list = query({
   args: {},
   handler: async (ctx) => {
@@ -644,7 +647,7 @@ export const list = query({
       .query("christmasOrders")
       .withIndex("by_org_and_number", (q) => q.eq("orgId", orgId))
       .order("desc")
-      .take(MAX_ADMIN_ORDERS);
+      .collect();
     return rows.map((row) => ({
       _id: row._id,
       _creationTime: row._creationTime,
