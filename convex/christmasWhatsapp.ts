@@ -20,9 +20,11 @@ const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
 
 /**
  * Queues the order's `kind` message unless it already has one, so a
- * customer switching payment methods back and forth gets it once. Only
- * active orders get messages. Call it after the change that warrants the
- * message is written.
+ * customer switching payment methods back and forth gets it once. One that
+ * was skipped never reached YCloud, so it can be queued again (a switch to
+ * Mercado Pago skipped it, then the customer came back to the transfer).
+ * Only active orders get messages. Call it after the change that warrants
+ * the message is written.
  */
 export async function queueOrderMessage(
   ctx: MutationCtx,
@@ -30,7 +32,8 @@ export async function queueOrderMessage(
   kind: OrderMessageKind,
 ): Promise<void> {
   const order = await ctx.db.get(orderId);
-  if (!order || order.status !== "active" || order.whatsapp?.[kind]) return;
+  const existing = order?.whatsapp?.[kind];
+  if (!order || order.status !== "active" || (existing && existing.status !== "skipped")) return;
   await ctx.db.patch(orderId, {
     whatsapp: {
       ...order.whatsapp,
@@ -57,12 +60,15 @@ export const send = internalAction({
     const message = order?.whatsapp?.[kind];
     // Only queued messages still need sending (guards against re-runs).
     if (!order || !message || message.status !== "queued") return;
-    // "received" asks for a transfer: not for an order now paid, or paying
-    // with Mercado Pago (a retry can run minutes after the customer switched).
+    // What the message says must still be true, as a retry can run minutes
+    // later: "received" asks for a transfer, so not for an order now paid or
+    // paying with Mercado Pago; "confirmed" says it's paid, so not once the
+    // payment was refunded or went to review.
     const stale =
       order.status !== "active" ||
-      (kind === "received" &&
-        (order.paymentMethod !== "transfer" || order.paymentStatus === "paid"));
+      (kind === "received"
+        ? order.paymentMethod !== "transfer" || order.paymentStatus === "paid"
+        : order.paymentStatus !== "paid");
     if (stale) {
       await ctx.runMutation(internal.christmasWhatsapp.recordSendResult, {
         orderId,

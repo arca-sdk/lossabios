@@ -423,7 +423,8 @@ const WHATSAPP_STATUS_LABELS: Record<WhatsappStatus, string> = {
   read: "leído",
   failed: "no le llegó",
   not_configured: "sin enviar (WhatsApp no configurado)",
-  // Cancelled, paid or switched to Mercado Pago before it went out.
+  // No longer true when it was due to go out: the order was cancelled,
+  // paid or switched to Mercado Pago, or its payment was refunded.
   skipped: "no enviado",
 };
 
