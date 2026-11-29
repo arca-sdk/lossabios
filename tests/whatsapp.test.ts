@@ -264,7 +264,7 @@ describe("sendTemplateMessage", () => {
     externalId: "reservation_1",
     templateName: "confirmacion_reserva_notas_v2",
     parameters: ["Ana", "sábado 24/10/2026", "20:00", "4 personas", "Sin TACC"],
-    cancelToken: "x7Qk3J9vTq2LwP0mZr5sYb8NcHd4UeFg6AiKoBtVnMa",
+    buttonParameter: "x7Qk3J9vTq2LwP0mZr5sYb8NcHd4UeFg6AiKoBtVnMa",
   };
 
   afterEach(() => vi.unstubAllGlobals());
@@ -307,7 +307,7 @@ describe("sendTemplateMessage", () => {
             type: "button",
             sub_type: "url",
             index: 0,
-            parameters: [{ type: "text", text: message.cancelToken }],
+            parameters: [{ type: "text", text: message.buttonParameter }],
           },
         ],
       },

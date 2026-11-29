@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { applyOrderMessageStatus } from "./christmasWhatsapp";
 import { whatsappStatus } from "./schema";
 import { newCancelToken } from "./lib/cancelLink";
 import { confirmationMessage } from "./lib/confirmationTemplate";
@@ -56,7 +57,7 @@ export const sendConfirmation = internalAction({
       externalId: reservationId,
       templateName: message.withNotes ? config.notesTemplateName : config.templateName,
       parameters: message.parameters,
-      cancelToken,
+      buttonParameter: cancelToken,
     });
 
     if (result.kind === "ok") {
@@ -143,7 +144,10 @@ export const recordSendResult = internalMutation({
   },
 });
 
-/** Applies a `whatsapp.message.updated` webhook from YCloud (see http.ts). */
+/**
+ * Applies a `whatsapp.message.updated` webhook from YCloud (see http.ts) to
+ * the booking or Christmas order whose message it is.
+ */
 export const applyStatusUpdate = internalMutation({
   args: {
     messageId: v.string(),
@@ -164,7 +168,17 @@ export const applyStatusUpdate = internalMutation({
       const id = ctx.db.normalizeId("reservations", args.externalId);
       reservation = id ? await ctx.db.get(id) : null;
     }
-    if (!reservation) return; // A message this app didn't send (e.g. from the phone).
+    if (!reservation) {
+      // A Christmas order's message, or one this app didn't send (e.g. from
+      // the phone), which is ignored.
+      await applyOrderMessageStatus(ctx, {
+        messageId: args.messageId,
+        externalId: args.externalId,
+        status: next,
+        error: args.error,
+      });
+      return;
+    }
 
     const current = reservation.whatsapp;
     const status: WhatsappStatus = mergeWhatsappStatus(current.status, next);

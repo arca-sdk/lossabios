@@ -43,6 +43,67 @@ export const whatsappStatus = v.union(
  */
 export const reservationStatusValidator = v.union(v.literal("confirmed"), v.literal("cancelled"));
 
+/* --------------------------------------------------------------------------
+ * Christmas take-away orders (/navidad). The types they mirror, and what each
+ * value means, are in `lib/christmasMenu.ts`, `lib/christmasPickup.ts` and
+ * `lib/christmasPayments.ts`.
+ * ------------------------------------------------------------------------ */
+
+export const orderLineValidator = v.object({
+  combo: v.union(
+    v.literal("sushi"),
+    v.literal("chino"),
+    v.literal("bombay"),
+    v.literal("cartagena"),
+  ),
+  vegan: v.boolean(),
+  quantity: v.number(),
+  dessert: v.optional(v.union(v.literal("gelatina"), v.literal("frutas"))),
+});
+
+/** A day and slot to pick it up, or "we'll agree it on WhatsApp". */
+export const pickupValidator = v.union(
+  v.object({ kind: v.literal("scheduled"), date: v.string(), time: v.string() }),
+  v.object({ kind: v.literal("coordinate") }),
+);
+
+export const paymentMethodValidator = v.union(v.literal("mercadopago"), v.literal("transfer"));
+
+export const paymentStatusValidator = v.union(
+  v.literal("unpaid"),
+  v.literal("in_process"),
+  v.literal("paid"),
+  v.literal("rejected"),
+  v.literal("refunded"),
+  v.literal("review"),
+);
+
+export const mercadoPagoPaymentValidator = v.object({
+  id: v.string(),
+  status: v.string(),
+  statusDetail: v.optional(v.string()),
+  amount: v.number(),
+  currency: v.string(),
+  lastUpdated: v.number(),
+});
+
+/** Staff cancel an order in /admin; customers ask in the WhatsApp chat. */
+export const orderStatusValidator = v.union(v.literal("active"), v.literal("cancelled"));
+
+/** The two WhatsApp messages of an order (`lib/orderTemplates.ts`). */
+export const orderMessageKindValidator = v.union(v.literal("received"), v.literal("confirmed"));
+
+/** One WhatsApp message and how its delivery went, as on `reservations`. */
+export const whatsappSendValidator = v.object({
+  status: whatsappStatus,
+  /** YCloud message id, used to match status webhooks. */
+  messageId: v.optional(v.string()),
+  attempts: v.number(),
+  /** Last error from YCloud or WhatsApp, for the Convex dashboard. */
+  error: v.optional(v.string()),
+  updatedAt: v.number(),
+});
+
 export default defineSchema({
   /**
    * Services of a specific day that can't be booked online. One row per
@@ -119,4 +180,67 @@ export default defineSchema({
     .index("by_org_and_date_and_time", ["orgId", "date", "time"])
     .index("by_whatsapp_message", ["whatsapp.messageId"])
     .index("by_cancel_token", ["cancelToken"]),
+
+  /** Christmas take-away orders from /navidad (`christmasOrders.ts`). */
+  christmasOrders: defineTable({
+    /** The restaurant's Clerk organization (`RESTAURANT_ORG_ID`). */
+    orgId: v.string(),
+    /**
+     * 1, 2, 3…: what the staff call the order in /admin. Never shown to
+     * customers, since it would tell them how many orders there are.
+     */
+    number: v.number(),
+    /**
+     * Ends the address of the order's page (`/navidad/pedido/<token>`), where
+     * the customer pays and follows it. 256 random bits, like the cancel
+     * links of bookings; never sent to /admin.
+     */
+    token: v.string(),
+    name: v.string(),
+    /** WhatsApp number in E.164, e.g. "+5491128845383". */
+    phone: v.string(),
+    lines: v.array(orderLineValidator),
+    /** Pesos, from the prices when it was placed. */
+    total: v.number(),
+    pickup: pickupValidator,
+    notes: v.optional(v.string()),
+    paymentMethod: paymentMethodValidator,
+    /** Derived from the fields below (`paymentStatusOf`); kept for /admin. */
+    paymentStatus: paymentStatusValidator,
+    /** Set by the staff in /admin when the transfer arrives. */
+    transferPaidAt: v.optional(v.number()),
+    transferPaidBy: v.optional(v.string()),
+    mercadoPago: v.object({
+      /** The checkout made for this order, reused while it is unpaid. */
+      preferenceId: v.optional(v.string()),
+      checkoutUrl: v.optional(v.string()),
+      /** Every payment Mercado Pago reported for it, as last fetched. */
+      payments: v.array(mercadoPagoPaymentValidator),
+    }),
+    status: orderStatusValidator,
+    cancelledBy: v.optional(v.string()),
+    cancelledAt: v.optional(v.number()),
+    /** Set in /admin when the customer takes the order away. */
+    pickedUpAt: v.optional(v.number()),
+    pickedUpBy: v.optional(v.string()),
+    /** Clerk user id of whoever last changed the pickup in /admin, and when. */
+    editedBy: v.optional(v.string()),
+    editedAt: v.optional(v.number()),
+    /**
+     * Its WhatsApp messages, each sent at most once (`christmasWhatsapp.ts`):
+     * "received" when it's placed as a transfer, "confirmed" once paid with
+     * Mercado Pago.
+     */
+    whatsapp: v.optional(
+      v.object({
+        received: v.optional(whatsappSendValidator),
+        confirmed: v.optional(whatsappSendValidator),
+      }),
+    ),
+  })
+    .index("by_org_and_number", ["orgId", "number"])
+    .index("by_token", ["token"])
+    .index("by_phone", ["phone"])
+    .index("by_received_message", ["whatsapp.received.messageId"])
+    .index("by_confirmed_message", ["whatsapp.confirmed.messageId"]),
 });

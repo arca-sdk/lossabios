@@ -128,7 +128,7 @@ export function confirmationMessage(reservation: {
  * make it longer than what the customer typed. That keeps the whole message
  * within WhatsApp's 1024-character body.
  */
-function flattenNotes(notes: string): string {
+export function flattenNotes(notes: string): string {
   const lines = notes
     .split(/[\r\n]+/)
     .map((line) => line.replace(/\s+/g, " ").trim())

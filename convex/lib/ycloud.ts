@@ -132,7 +132,7 @@ function errorMessage(error: unknown): string {
  * YCloud's queued endpoint (`POST /whatsapp/messages`) suits bulk sends:
  * it absorbs bursts and applies unsubscribe/block lists. Neither endpoint
  * confirms delivery; that arrives through the `whatsapp.message.updated`
- * webhook. `externalId` lets those webhooks find the booking.
+ * webhook. `externalId` lets those webhooks find the booking or order.
  */
 export async function sendTemplateMessage(
   config: YCloudConfig,
@@ -141,8 +141,11 @@ export async function sendTemplateMessage(
     externalId: string;
     templateName: string;
     parameters: string[];
-    /** Ends the link of the template's "Cancelar reserva" button. */
-    cancelToken: string;
+    /**
+     * Ends the link of the template's URL button: a booking's cancel token
+     * ("Cancelar reserva"), or an order's token ("Ver pedido").
+     */
+    buttonParameter: string;
   },
 ): Promise<Exclude<YCloudResponse, { kind: "unreadable" }>> {
   const result = await ycloudRequest(config, "POST", "/whatsapp/messages/sendDirectly", {
@@ -162,7 +165,7 @@ export async function sendTemplateMessage(
           type: "button",
           sub_type: "url",
           index: 0,
-          parameters: [{ type: "text", text: message.cancelToken }],
+          parameters: [{ type: "text", text: message.buttonParameter }],
         },
       ],
     },

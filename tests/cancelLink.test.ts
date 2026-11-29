@@ -54,8 +54,22 @@ describe("redactCancelToken", () => {
     });
   });
 
+  it("hides the token of a Christmas order's page", () => {
+    expect(
+      redactCancelToken({
+        type: "pageview",
+        url: "https://lossabios.com.ar/navidad/pedido/x7Qk3J9vTq2LwP0mZr5sYb8NcHd4UeFg6AiKoBtVnMa?payment_id=123",
+      }),
+    ).toEqual({
+      type: "pageview",
+      url: "https://lossabios.com.ar/navidad/pedido/[token]?payment_id=123",
+    });
+  });
+
   it("leaves other pages alone", () => {
     const event = { type: "pageview", url: "https://lossabios.com.ar/reserva" };
     expect(redactCancelToken(event)).toEqual(event);
+    const order = { type: "pageview", url: "https://lossabios.com.ar/navidad" };
+    expect(redactCancelToken(order)).toEqual(order);
   });
 });

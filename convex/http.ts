@@ -1,6 +1,8 @@
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { syncMercadoPagoPayment } from "./christmasOrders";
+import { isPaymentId, verifyMercadoPagoSignature } from "./lib/mercadoPago";
 import { describeMessageError } from "./lib/ycloud";
 import { verifyYCloudSignature } from "./lib/ycloudSignature";
 
@@ -56,6 +58,65 @@ http.route({
     }
     // Other event types are acknowledged and ignored.
     return new Response(null, { status: 204 });
+  }),
+});
+
+/**
+ * Mercado Pago payment notifications for the Christmas orders. Register
+ * `<CONVEX_SITE_URL>/webhooks/mercadopago` in Mercado Pago → Tus
+ * integraciones → the application → Webhooks, with the "Pagos" event, and
+ * store the secret it shows in MERCADOPAGO_WEBHOOK_SECRET.
+ *
+ * A notification only says which payment changed: its status is fetched
+ * from Mercado Pago with the restaurant's credentials, so a forged request
+ * can't mark an order as paid. The signature check keeps out requests that
+ * don't come from Mercado Pago at all.
+ */
+http.route({
+  path: "/webhooks/mercadopago",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const url = new URL(request.url);
+    let body: any = null;
+    try {
+      body = await request.json();
+    } catch {
+      body = null;
+    }
+    const type = url.searchParams.get("type") ?? body?.type;
+    // The signature covers the id in the query, which is where Mercado Pago
+    // puts it; the body carries it too.
+    const queryId = url.searchParams.get("data.id");
+    const paymentId = String(queryId ?? body?.data?.id ?? "");
+
+    // Other topics (merchant orders, the old unsigned IPN format…) are
+    // acknowledged and ignored, so they aren't retried; payments are all the
+    // orders need.
+    if (type !== "payment" || !isPaymentId(paymentId)) {
+      return new Response(null, { status: 200 });
+    }
+
+    const secret = process.env.MERCADOPAGO_WEBHOOK_SECRET;
+    if (secret) {
+      const valid = await verifyMercadoPagoSignature({
+        header: request.headers.get("x-signature"),
+        requestId: request.headers.get("x-request-id"),
+        dataId: queryId,
+        secret,
+      });
+      if (!valid) return new Response("Invalid signature", { status: 401 });
+    } else {
+      console.warn("MERCADOPAGO_WEBHOOK_SECRET is not set; accepting an unsigned notification.");
+    }
+
+    const result = await syncMercadoPagoPayment(ctx, paymentId);
+    // An error answer makes Mercado Pago retry later (Mercado Pago down, or
+    // the access token missing or wrong). An unknown payment, such as the
+    // panel's "Simular" button sends, is acknowledged so it isn't retried.
+    if (result === "error" || result === "not_configured") {
+      return new Response(`Could not sync payment: ${result}`, { status: 500 });
+    }
+    return new Response(null, { status: 200 });
   }),
 });
 
