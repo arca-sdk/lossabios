@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { convexQuery } from "@convex-dev/react-query";
 import { useQuery } from "@tanstack/react-query";
 import { useForm, useStore } from "@tanstack/react-form";
@@ -10,6 +10,7 @@ import {
   ArrowLeft,
   CalendarDays,
   ChevronDown,
+  ChevronUp,
   Clock,
   CreditCard,
   Landmark,
@@ -378,6 +379,10 @@ function OrderForm({
   const [redirecting, setRedirecting] = useState(false);
   // What the last submit sent, for the WhatsApp link when it failed.
   const [submitted, setSubmitted] = useState(defaultValues);
+  // The summary by the pay button, once it is on the page: the bar that
+  // follows the screen gives way to it.
+  const [summary, setSummary] = useState<HTMLElement | null>(null);
+  const atSummary = useScrolledTo(summary);
 
   const firstDate = dates[0];
   const lastDate = dates[dates.length - 1];
@@ -1077,7 +1082,7 @@ function OrderForm({
             }}
           </form.Field>
 
-          <OrderSummary lines={lines} total={total} />
+          <OrderSummary ref={setSummary} lines={lines} total={total} />
 
           {submitError && (
             <div
@@ -1134,6 +1139,8 @@ function OrderForm({
           </p>
         </CardContent>
       </Card>
+
+      <OrderBar lines={lines} total={total} shown={lines.length > 0 && !atSummary} />
     </form>
   );
 }
@@ -1260,23 +1267,52 @@ function QuantityStepper({
   );
 }
 
-function OrderSummary({ lines, total }: { lines: OrderLine[]; total: number }) {
+/** Whether the page has scrolled down to `element`, or past it. */
+function useScrolledTo(element: HTMLElement | null): boolean {
+  const [reached, setReached] = useState(false);
+  useEffect(() => {
+    if (!element) return;
+    // Reports at once, and then each time the element crosses an edge of the
+    // screen. Above the screen it has been passed, below it is still to come.
+    const observer = new IntersectionObserver(([entry]) => {
+      setReached(entry.isIntersecting || entry.boundingClientRect.top < 0);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+  return reached;
+}
+
+function OrderLines({ lines, className }: { lines: OrderLine[]; className?: string }) {
+  return (
+    <ul className={cn("space-y-1", className)}>
+      {lines.map((line) => (
+        <li key={`${line.combo}:${line.vegan}`} className="flex justify-between gap-3">
+          <span>{formatLine(line)}</span>
+          <span className="shrink-0 tabular-nums">{formatPrice(orderTotal([line]))}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function OrderSummary({
+  ref,
+  lines,
+  total,
+}: {
+  ref: (element: HTMLElement | null) => void;
+  lines: OrderLine[];
+  total: number;
+}) {
   if (lines.length === 0) return null;
   return (
     <section
+      ref={ref}
       aria-label="Tu pedido"
       className="rounded-lg border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-3 text-sm"
     >
-      <ul className={cn("space-y-1", brandText)}>
-        {lines.map((line) => (
-          <li key={`${line.combo}:${line.vegan}`} className="flex justify-between gap-3">
-            <span>{formatLine(line)}</span>
-            <span className="shrink-0 tabular-nums">
-              {formatPrice(orderTotal([line]))}
-            </span>
-          </li>
-        ))}
-      </ul>
+      <OrderLines lines={lines} className={brandText} />
       <p
         className={cn(
           "mt-2 flex justify-between border-t border-[#7c6344]/15 pt-2 text-base font-bold",
@@ -1291,5 +1327,86 @@ function OrderSummary({ lines, total }: { lines: OrderLine[]; total: number }) {
         Retiro en el local, {RESTAURANT_ADDRESS}.
       </p>
     </section>
+  );
+}
+
+/**
+ * The running total, pinned to the bottom of the screen while the customer
+ * is above the summary: the combos are at the top of a long form and the
+ * summary at its end. It opens to show what the total adds up.
+ */
+function OrderBar({
+  lines,
+  total,
+  shown,
+}: {
+  lines: OrderLine[];
+  total: number;
+  shown: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  // Closed again each time it comes back.
+  if (!shown && open) setOpen(false);
+
+  // The browser scrolls a focused field just into view, which would be
+  // under the bar.
+  useEffect(() => {
+    if (!shown) return;
+    const root = document.documentElement;
+    const previous = root.style.scrollPaddingBottom;
+    root.style.scrollPaddingBottom = "5rem";
+    return () => {
+      root.style.scrollPaddingBottom = previous;
+    };
+  }, [shown]);
+
+  const combos = lines.reduce((sum, line) => sum + line.quantity, 0);
+  return (
+    <div
+      // Out of reach of the keyboard and of screen readers while it is away.
+      inert={!shown}
+      className={cn(
+        // The same column as the page (`BookingPageShell`), so the bar lines
+        // up with the cards.
+        "pointer-events-none fixed inset-x-0 bottom-0 z-20 mx-auto max-w-2xl px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] transition duration-200 motion-reduce:transition-none sm:px-6",
+        !shown && "translate-y-full opacity-0",
+      )}
+    >
+      <section
+        aria-label="Tu pedido hasta ahora"
+        className="pointer-events-auto overflow-hidden rounded-xl bg-[#5a4830] text-white shadow-lg ring-1 ring-black/10"
+        onKeyDown={(e) => {
+          if (e.key === "Escape") setOpen(false);
+        }}
+      >
+        {open && (
+          <div
+            id="order-bar-lines"
+            className="max-h-[50vh] overflow-y-auto border-b border-white/15 px-4 py-3 text-sm"
+          >
+            <OrderLines lines={lines} />
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          aria-controls="order-bar-lines"
+          className="flex min-h-12 w-full items-center justify-between gap-3 px-4 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset"
+        >
+          <span className="text-base font-semibold tabular-nums">
+            {combos} {combos === 1 ? "combo" : "combos"} · {formatPrice(total)}
+          </span>
+          <span className="flex shrink-0 items-center gap-1 text-sm text-white/85">
+            {open ? "Ocultar" : "Ver pedido"}
+            {open ? (
+              <ChevronDown className="size-4" aria-hidden="true" />
+            ) : (
+              <ChevronUp className="size-4" aria-hidden="true" />
+            )}
+          </span>
+        </button>
+      </section>
+    </div>
   );
 }
