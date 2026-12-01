@@ -143,3 +143,109 @@ body {
     @apply font-sans;
   }
 }
+
+/* --------------------------------------------------------------------------
+ * Christmas effects of the public pages (src/components/christmas-effects.tsx).
+ * Only `transform` and `opacity` move.
+ * ------------------------------------------------------------------------ */
+
+/* String lights: the bulbs stay lit; the glow around each one breathes. */
+.navidad-halo {
+  animation: navidad-breathe ease-in-out infinite alternate;
+}
+
+@keyframes navidad-breathe {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Snow: the flake falls; the dot inside it sways. */
+.navidad-flake {
+  position: absolute;
+  top: 0;
+  animation: navidad-fall linear infinite;
+  will-change: transform;
+}
+
+.navidad-flake > span {
+  display: block;
+  border-radius: 9999px;
+  background: #fff;
+  /* The page is cream: a fine warm edge is what makes white snow show. */
+  box-shadow:
+    0 0 0 0.5px rgb(124 99 68 / 0.3),
+    0 1px 3px rgb(90 72 48 / 0.45);
+  animation: navidad-sway ease-in-out infinite alternate;
+}
+
+@keyframes navidad-fall {
+  from {
+    transform: translate3d(0, -4vh, 0);
+  }
+  to {
+    transform: translate3d(0, 104vh, 0);
+  }
+}
+
+@keyframes navidad-sway {
+  from {
+    transform: translateX(calc(var(--navidad-sway) * -1));
+  }
+  to {
+    transform: translateX(var(--navidad-sway));
+  }
+}
+
+/* Golden sparkles, and the slow warm glows behind them. */
+.navidad-sparkle {
+  position: absolute;
+  opacity: 0.7;
+  animation: navidad-sparkle ease-in-out infinite;
+}
+
+@keyframes navidad-sparkle {
+  0%,
+  100% {
+    opacity: 0;
+    transform: scale(0.2) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1) rotate(45deg);
+  }
+}
+
+.navidad-glow {
+  position: absolute;
+  border-radius: 9999px;
+  background: radial-gradient(circle, currentColor 0%, transparent 65%);
+  opacity: 0.26;
+  animation: navidad-drift ease-in-out infinite alternate;
+}
+
+@keyframes navidad-drift {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(6vw, 5vh, 0) scale(1.15);
+  }
+}
+
+/* Less motion asked for: everything holds still, lit, and the snow, which is
+ * nothing but motion, goes. */
+@media (prefers-reduced-motion: reduce) {
+  .navidad-snow {
+    display: none;
+  }
+
+  .navidad-halo,
+  .navidad-sparkle,
+  .navidad-glow {
+    animation: none;
+  }
+}

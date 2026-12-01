@@ -23,8 +23,8 @@ import {
 
 /** Christmas Eve 2026, a Thursday: the day orders are picked up. */
 export const PICKUP_DATE = "2026-12-24";
-/** The last day to order, a Friday, in the restaurant's calendar. */
-export const ORDERS_LAST_DATE = "2026-12-18";
+/** The last day to order, a Monday, in the restaurant's calendar: the flyer's date. */
+export const ORDERS_LAST_DATE = "2026-12-21";
 
 /** Each slot is the start of a half hour; the last one ends at 17:00. */
 export const PICKUP_SLOTS: readonly string[] = [

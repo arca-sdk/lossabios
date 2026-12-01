@@ -45,20 +45,20 @@ export const COMBOS: readonly Combo[] = [
     summary: "6 platos y 6 bubble teas.",
     sections: [
       {
-        title: "Entradas frías (5 variedades)",
+        title: "Entradas frías",
         items: [
-          "Ensalada oriental",
-          "Tofu firme",
+          "Ensalada de algas coral",
+          "Dogan glaseado",
           "Hongos shiitake y gírgolas",
           "Queso en hebras",
-          "Abulón vegetariano",
+          "Konnyaku",
         ],
       },
       {
         title: "Sopa espesa de vegetales",
-        items: ["Carne de soja", "Cilantro de acompañamiento"],
+        items: ["Carne de soja", "Verduras y cilantro"],
       },
-      { title: "BBQ vegetariano", items: ["Costillitas", "Brochettes"] },
+      { title: "BBQ vegetariano", items: ["Bife vegetariano", "Brochettes"] },
       {
         title: "Mix de 5 hongos a los 3 aromas",
         items: ["Hongos enoki", "Seta de cardo", "Gírgolas", "Hongos shiitake", "Champiñones"],
@@ -69,8 +69,8 @@ export const COMBOS: readonly Combo[] = [
           "Cordero vegetal",
           "Albóndigas vegetarianas",
           "Hongos shiitake",
-          "Abulón vegetariano",
-          "Taro",
+          "Seta de cardo",
+          "Nabo",
         ],
       },
       { title: "Pasteles salados orientales", items: ["Pastel de alga", "Pastel de taro"] },
@@ -79,27 +79,33 @@ export const COMBOS: readonly Combo[] = [
   },
   {
     id: "bombay",
-    name: "Picada Bombay navideña",
+    // The id is from its first name, "Picada Bombay navideña": orders are
+    // saved with it.
+    name: "Sabia picada navideña",
     serves: "Ideal para 3 personas · para compartir entre 6",
     price: 75_000,
     sections: [
       {
         title: "Selección de quesos",
-        items: ["Quesito a´Manger", "Queso burrata", "Trufas a´Manger de Gruyere y pistacho"],
+        items: [
+          "Quesito a´Manger de pimentón negro y perejil",
+          "Queso burrata",
+          "Trufas a´Manger de Gruyere y pistacho",
+        ],
       },
       {
         title: "Entradas gourmet",
         items: [
           "Ajíes con Roquefort",
-          "Peras con queso Roquefort y nueces",
-          "Champignones a la italiana",
+          "Peras con Roquefort y nueces",
+          "Champiñones rellenos",
         ],
       },
       {
         title: "Delicias vegetales",
         items: ["Tomates secos en oliva", "Olivas negras maceradas", "Papines al horno"],
       },
-      { title: "Mix de frutos secos", items: ["Almendras y castañas de cajú"] },
+      { title: "Mix de frutos secos", items: ["Mix de almendras y castañas de cajú"] },
     ],
     extras: ["De regalo, una porción de pan focaccia."],
   },
@@ -123,13 +129,13 @@ export function findCombo(id: string): Combo | undefined {
   return COMBOS.find((combo) => combo.id === id);
 }
 
-/** "Picada Bombay navideña" or "Picada Bombay navideña (versión vegana)", for lists. */
+/** "Sabia picada navideña" or "Sabia picada navideña (versión vegana)", for lists. */
 export function lineName(line: Pick<OrderLine, "combo" | "vegan">): string {
   const name = findCombo(line.combo)?.name ?? line.combo;
   return line.vegan ? `${name} (versión vegana)` : name;
 }
 
-/** "2 × Picada Bombay navideña (versión vegana)". */
+/** "2 × Sabia picada navideña (versión vegana)". */
 export function formatLine(line: OrderLine): string {
   return `${line.quantity} × ${lineName(line)}`;
 }

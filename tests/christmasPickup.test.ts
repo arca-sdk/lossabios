@@ -15,21 +15,21 @@ import { restaurantNow, weekdayOf } from "../convex/lib/reservationRules";
 const FRIDAY_7PM = Date.UTC(2026, 10, 27, 22, 0);
 
 describe("the dates", () => {
-  it("are a Thursday to pick up and a Friday to order by", () => {
+  it("are a Thursday to pick up and a Monday to order by", () => {
     expect(PICKUP_DATE).toBe("2026-12-24");
     expect(weekdayOf(PICKUP_DATE)).toBe(4);
-    expect(ORDERS_LAST_DATE).toBe("2026-12-18");
-    expect(weekdayOf(ORDERS_LAST_DATE)).toBe(5);
+    expect(ORDERS_LAST_DATE).toBe("2026-12-21");
+    expect(weekdayOf(ORDERS_LAST_DATE)).toBe(1);
   });
 });
 
 describe("ordersOpen", () => {
   it("takes orders through the last day, in Argentina time", () => {
     expect(ordersOpen(FRIDAY_7PM)).toBe(true);
-    // 18/12 at 23:59 in Buenos Aires, which is already the 19th in UTC.
-    expect(ordersOpen(Date.UTC(2026, 11, 19, 2, 59))).toBe(true);
-    // 19/12 at 00:00.
-    expect(ordersOpen(Date.UTC(2026, 11, 19, 3, 0))).toBe(false);
+    // 21/12 at 23:59 in Buenos Aires, which is already the 22nd in UTC.
+    expect(ordersOpen(Date.UTC(2026, 11, 22, 2, 59))).toBe(true);
+    // 22/12 at 00:00.
+    expect(ordersOpen(Date.UTC(2026, 11, 22, 3, 0))).toBe(false);
     expect(ordersOpen(Date.UTC(2026, 11, 24, 15, 0))).toBe(false);
   });
 });
