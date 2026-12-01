@@ -20,6 +20,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { Analytics } from '@vercel/analytics/react'
 
 import { redactCancelToken } from '../lib/analytics'
+import { LANG_INIT_SCRIPT } from '../lib/lang'
 
 interface MyRouterContext {
   queryClient: QueryClient
@@ -71,8 +72,11 @@ function RootLayout() {
 
 function RootDocument({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="es">
+    // The script below sets `data-lang` before React takes the page over.
+    <html lang="es" suppressHydrationWarning>
       <head>
+        {/* Picks the visitor's language before anything is painted. */}
+        <script dangerouslySetInnerHTML={{ __html: LANG_INIT_SCRIPT }} />
         <HeadContent />
       </head>
       <body>

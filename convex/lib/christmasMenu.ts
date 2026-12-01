@@ -17,9 +17,19 @@ export type Combo = {
   price: number;
   /** One line under the name: "10 variedades, 50 piezas de sushi." */
   summary?: string;
-  sections: Array<{ title: string; items: string[] }>;
+  sections: Array<{
+    title: string;
+    items: string[];
+    /** The same section on the Chinese flyer. Its list is its own: not item by item. */
+    zh: { title: string; items: string[] };
+  }>;
   /** Closing lines: what comes with it. */
   extras: string[];
+  /**
+   * The Chinese flyer's wording (Traditional Chinese), which /navidad shows
+   * to Chinese readers in place of the Spanish.
+   */
+  zh: { name: string; serves: string; summary?: string; extras: string[] };
 };
 
 export const COMBOS: readonly Combo[] = [
@@ -30,12 +40,34 @@ export const COMBOS: readonly Combo[] = [
     price: 75_000,
     summary: "10 variedades, 50 piezas de sushi (5 de cada una).",
     sections: [
-      { title: "Sushi", items: ["De tofu frito", "Sushi frito", "Maki sushi"] },
-      { title: "Nigiri", items: ["De palta", "De tomate marinado"] },
-      { title: "Gunkan", items: ["De champiñones", "De choclo"] },
-      { title: "Uramaki", items: ["De mango", "De sésamo", "De pepino"] },
+      {
+        title: "Sushi",
+        items: ["De tofu frito", "Sushi frito", "Maki sushi"],
+        zh: { title: "壽司", items: ["豆皮壽司", "炸壽司", "海苔卷壽司"] },
+      },
+      {
+        title: "Nigiri",
+        items: ["De palta", "De tomate marinado"],
+        zh: { title: "握壽司", items: ["酪梨握壽司", "醃番茄握壽司"] },
+      },
+      {
+        title: "Gunkan",
+        items: ["De champiñones", "De choclo"],
+        zh: { title: "軍艦", items: ["蘑菇軍艦", "玉米軍艦"] },
+      },
+      {
+        title: "Uramaki",
+        items: ["De mango", "De sésamo", "De pepino"],
+        zh: { title: "花捲", items: ["芒果花捲", "芝麻花捲", "小黃瓜花捲"] },
+      },
     ],
     extras: ["Incluye jengibre encurtido, nabo amarillo encurtido, wasabi y salsa teriyaki."],
+    zh: {
+      name: "聖誕限定壽司套餐",
+      serves: "5 人享用／8 人分享",
+      summary: "10 種口味，共 50 顆壽司（每種五顆）",
+      extras: ["附贈：醋薑、黃蘿蔔、山葵醬及照燒醬"],
+    },
   },
   {
     id: "chino",
@@ -53,15 +85,25 @@ export const COMBOS: readonly Combo[] = [
           "Queso en hebras",
           "Konnyaku",
         ],
+        zh: {
+          title: "冷盤（5 種）",
+          items: ["珊瑚草", "蜜豆乾", "香菇／鮑魚菇", "起司絲", "素魷魚"],
+        },
       },
       {
         title: "Sopa espesa de vegetales",
         items: ["Carne de soja", "Verduras y cilantro"],
+        zh: { title: "素肉羹", items: ["素肉羹", "附贈香菜"] },
       },
-      { title: "BBQ vegetariano", items: ["Bife vegetariano", "Brochettes"] },
+      {
+        title: "BBQ vegetariano",
+        items: ["Bife vegetariano", "Brochettes"],
+        zh: { title: "素烤雙拼", items: ["素牛排", "燕麥串"] },
+      },
       {
         title: "Mix de 5 hongos a los 3 aromas",
         items: ["Hongos enoki", "Seta de cardo", "Gírgolas", "Hongos shiitake", "Champiñones"],
+        zh: { title: "三杯五菇", items: ["金針菇", "杏鮑菇", "鮑魚菇", "香菇", "白菇"] },
       },
       {
         title: "Sopa Bak Kut Teh",
@@ -72,10 +114,21 @@ export const COMBOS: readonly Combo[] = [
           "Seta de cardo",
           "Nabo",
         ],
+        zh: { title: "素肉骨茶湯", items: ["素羊肉", "貢丸", "香菇", "素鰻魚", "白蘿蔔"] },
       },
-      { title: "Pasteles salados orientales", items: ["Pastel de alga", "Pastel de taro"] },
+      {
+        title: "Pasteles salados orientales",
+        items: ["Pastel de alga", "Pastel de taro"],
+        zh: { title: "糕類", items: ["紫菜糕", "芋頭糕"] },
+      },
     ],
     extras: ["Incluye 6 bubble teas."],
+    zh: {
+      name: "聖誕限定台式套餐",
+      serves: "6 人享用",
+      summary: "六道菜＋六罐珍珠奶茶",
+      extras: ["含六罐珍珠奶茶"],
+    },
   },
   {
     id: "bombay",
@@ -92,6 +145,10 @@ export const COMBOS: readonly Combo[] = [
           "Queso burrata",
           "Trufas a´Manger de Gruyere y pistacho",
         ],
+        zh: {
+          title: "乳酪精選",
+          items: ["香料奶油乳酪", "布拉塔芝士（Burrata）", "格魯耶爾起司開心果球"],
+        },
       },
       {
         title: "Entradas gourmet",
@@ -100,14 +157,29 @@ export const COMBOS: readonly Combo[] = [
           "Peras con Roquefort y nueces",
           "Champiñones rellenos",
         ],
+        zh: {
+          title: "精緻開胃小點",
+          // The Chinese flyer lists a fourth one, the Caprese skewers.
+          items: ["藍紋起司鑲甜椒", "西洋梨佐藍紋起司＆核桃", "蘑菇鑲餡", "Caprese 沙拉串"],
+        },
       },
       {
         title: "Delicias vegetales",
         items: ["Tomates secos en oliva", "Olivas negras maceradas", "Papines al horno"],
+        zh: { title: "風味蔬食", items: ["香料醃漬番茄乾", "醃製黑橄欖", "香烤小土豆"] },
       },
-      { title: "Mix de frutos secos", items: ["Mix de almendras y castañas de cajú"] },
+      {
+        title: "Mix de frutos secos",
+        items: ["Mix de almendras y castañas de cajú"],
+        zh: { title: "堅果雙拼", items: ["杏仁與腰果雙拼"] },
+      },
     ],
     extras: ["De regalo, una porción de pan focaccia."],
+    zh: {
+      name: "聖誕歡樂趴拼盤",
+      serves: "3 人正餐／6 人分享",
+      extras: ["附贈：一份佛卡夏麵包"],
+    },
   },
 ];
 
@@ -133,6 +205,13 @@ export function findCombo(id: string): Combo | undefined {
 export function lineName(line: Pick<OrderLine, "combo" | "vegan">): string {
   const name = findCombo(line.combo)?.name ?? line.combo;
   return line.vegan ? `${name} (versión vegana)` : name;
+}
+
+/** The same in Chinese: "聖誕歡樂趴拼盤" or "聖誕歡樂趴拼盤（純素版）". */
+export function lineNameZh(line: Pick<OrderLine, "combo" | "vegan">): string | undefined {
+  const name = findCombo(line.combo)?.zh.name;
+  if (!name) return undefined;
+  return line.vegan ? `${name}（純素版）` : name;
 }
 
 /** "2 × Sabia picada navideña (versión vegana)". */

@@ -140,6 +140,12 @@ are picked up on Thursday 24/12, from 11:30 to 17:00 in half-hour slots (the
 restaurant closes at 15:00 that day; someone stays to hand them out).
 Customers pay with Mercado Pago (Checkout Pro, through its Orders API).
 
+The page is in Spanish and, for Chinese readers, in Traditional Chinese,
+one language at a time. Which one is decided in this order: `?lang=zh` or
+`?lang=es` in the address, the visitor's own choice with the switch on the
+page, the browser's languages, and Spanish (`src/lib/lang.ts`). The order's
+page and the rest of the site are in Spanish only.
+
 ```
 form ──► christmasOrders.place (action: validate, save, open the checkout)
    └─ Mercado Pago ──► checkout ──► back to /navidad/pedido/<token>

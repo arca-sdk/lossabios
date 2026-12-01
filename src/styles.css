@@ -145,6 +145,17 @@ body {
 }
 
 /* --------------------------------------------------------------------------
+ * Languages (src/lib/lang.ts): text written as <Es> and <Zh> is on the page
+ * twice, and only the visitor's language shows. Spanish unless the script in
+ * the page's head said Chinese. Outside the layers, so no utility class on
+ * the same element brings the other language back.
+ * ------------------------------------------------------------------------ */
+html:not([data-lang="zh"]) [data-only="zh"],
+html[data-lang="zh"] [data-only="es"] {
+  display: none;
+}
+
+/* --------------------------------------------------------------------------
  * Christmas effects of the public pages (src/components/christmas-effects.tsx).
  * Only `transform` and `opacity` move.
  * ------------------------------------------------------------------------ */
