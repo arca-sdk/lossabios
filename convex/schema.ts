@@ -78,7 +78,8 @@ export const paymentStatusValidator = v.union(
   v.literal("review"),
 );
 
-export const mercadoPagoPaymentValidator = v.object({
+/** A Mercado Pago checkout as last fetched (`lib/christmasPayments.ts`). */
+export const mercadoPagoCheckoutValidator = v.object({
   id: v.string(),
   status: v.string(),
   statusDetail: v.optional(v.string()),
@@ -216,11 +217,15 @@ export default defineSchema({
     transferPaidAt: v.optional(v.number()),
     transferPaidBy: v.optional(v.string()),
     mercadoPago: v.object({
-      /** The checkout made for this order, reused while it is unpaid. */
-      preferenceId: v.optional(v.string()),
+      /**
+       * The checkout the customer is sent to, reused while it can be paid.
+       * Unset once it ends (a rejected payment, its expiry, a switch to
+       * transfer); paying again makes another.
+       */
+      checkoutId: v.optional(v.string()),
       checkoutUrl: v.optional(v.string()),
-      /** Every payment Mercado Pago reported for it, as last fetched. */
-      payments: v.array(mercadoPagoPaymentValidator),
+      /** Every checkout of this order that Mercado Pago was asked about. */
+      checkouts: v.array(mercadoPagoCheckoutValidator),
     }),
     status: orderStatusValidator,
     cancelledBy: v.optional(v.string()),

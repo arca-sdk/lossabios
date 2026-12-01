@@ -15,7 +15,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
 import { queueOrderMessage } from "./christmasWhatsapp";
 import {
-  mercadoPagoPaymentValidator,
+  mercadoPagoCheckoutValidator,
   orderLineValidator,
   orderStatusValidator,
   paymentMethodValidator,
@@ -38,18 +38,19 @@ import {
 } from "./lib/christmasPickup";
 import {
   canChangePaymentMethod,
+  hasEnded,
+  isCheckoutId,
   mercadoPagoStatus,
   paymentStatusOf,
   timesPaid,
-  withPayment,
+  withCheckout,
 } from "./lib/christmasPayments";
 import {
-  createPreference,
-  expirePreference,
-  fetchPayment,
-  isPaymentId,
+  cancelCheckout,
+  checkoutRequest,
+  createCheckout,
+  fetchCheckout,
   orderPageUrl,
-  preferenceRequest,
   readMercadoPagoConfig,
 } from "./lib/mercadoPago";
 import { formatWhatsappNumber, normalizeWhatsappNumber } from "./lib/phone";
@@ -248,10 +249,10 @@ export const insert = internalMutation({
       notes: notes || undefined,
       paymentMethod: args.paymentMethod,
       paymentStatus: "unpaid",
-      mercadoPago: { payments: [] },
+      mercadoPago: { checkouts: [] },
       status: "active",
     });
-    // Mercado Pago orders get their message once paid (`applyPayment`).
+    // Mercado Pago orders get their message once paid (`applyCheckout`).
     if (args.paymentMethod === "transfer") await queueOrderMessage(ctx, orderId, "received");
     return { orderId, token: args.token, paymentMethod: args.paymentMethod };
   },
@@ -335,19 +336,21 @@ export const payByTransfer = mutation({
 });
 
 /**
- * Mercado Pago sends the customer back to the order's page with the
- * payment's id in the address. Looking it up right away shows the result
- * without waiting for the webhook, which also covers deployments Mercado
- * Pago can't notify (a local dev server). The payment counts only if it is
- * for this order.
+ * The customer is back from Mercado Pago. Looking the checkout up right away
+ * shows the result without waiting for the webhook, which also covers
+ * deployments Mercado Pago can't notify (a local dev server).
+ *
+ * `checkoutId` is the `order_id` Mercado Pago adds to the address; it counts
+ * only if that checkout is for this order. Without it, the checkout the
+ * order has open is the one looked up.
  */
 export const confirmReturn = action({
-  args: { token: v.string(), paymentId: v.string() },
-  handler: async (ctx, { token, paymentId }): Promise<void> => {
-    if (!isPaymentId(paymentId)) return;
+  args: { token: v.string(), checkoutId: v.optional(v.string()) },
+  handler: async (ctx, { token, checkoutId }): Promise<void> => {
     const order = await ctx.runQuery(internal.christmasOrders.loadByToken, { token });
     if (!order) return;
-    await syncMercadoPagoPayment(ctx, paymentId, order._id);
+    const id = checkoutId && isCheckoutId(checkoutId) ? checkoutId : order.mercadoPago.checkoutId;
+    if (id) await syncMercadoPagoCheckout(ctx, id, order._id);
   },
 });
 
@@ -374,34 +377,68 @@ function checkoutDeadline(pickup: Pickup): number {
 
 type CheckoutResult = { kind: "ok"; url: string } | { kind: "error"; message: string };
 
-/**
- * The order's Mercado Pago checkout, made the first time and reused after:
- * the order can't change, and every payment made in it finds the order.
- */
-async function openCheckout(
-  ctx: ActionCtx,
-  orderId: Id<"christmasOrders">,
-): Promise<CheckoutResult> {
-  const order = await ctx.runQuery(internal.christmasOrders.load, { orderId });
+const unavailable: CheckoutResult = { kind: "error", message: ONLINE_PAYMENT_UNAVAILABLE };
+
+/** Why `order` can't be paid online right now, or null. */
+function checkoutRefusal(order: Doc<"christmasOrders"> | null, nowMs: number): CheckoutResult | null {
   if (!order || order.status !== "active") {
     return { kind: "error", message: "Este pedido fue cancelado. Escribinos por WhatsApp." };
   }
   if (!canChangePaymentMethod(order.paymentStatus)) {
     return { kind: "error", message: "Este pedido ya tiene un pago en curso." };
   }
-  const nowMs = Date.now();
-  const expiresAtMs = checkoutDeadline(order.pickup);
-  if (expiresAtMs - nowMs < MIN_CHECKOUT_MS) {
+  if (checkoutDeadline(order.pickup) - nowMs < MIN_CHECKOUT_MS) {
     return {
       kind: "error",
       message: "El horario de retiro de este pedido ya pasó. Escribinos por WhatsApp.",
     };
   }
+  return null;
+}
 
+/**
+ * Where to send the customer to pay: the order's Mercado Pago checkout,
+ * reused while it can still be paid, or a new one.
+ *
+ * The stored checkout is looked up first. It may have ended at Mercado Pago
+ * without a notification reaching us (a rejected payment, its expiry), and
+ * its link would then be a dead end; or it may have been paid, and the
+ * customer must not be sent to pay again.
+ */
+async function openCheckout(
+  ctx: ActionCtx,
+  orderId: Id<"christmasOrders">,
+): Promise<CheckoutResult> {
+  const nowMs = Date.now();
+  let order = await ctx.runQuery(internal.christmasOrders.load, { orderId });
+  let refusal = checkoutRefusal(order, nowMs);
+  if (!order || refusal) return refusal ?? unavailable;
+  const config = readMercadoPagoConfig();
+  if (!config) {
+    console.warn("MERCADOPAGO_ACCESS_TOKEN is not set; online payment is off.");
+    return unavailable;
+  }
+
+  const openId = order.mercadoPago.checkoutId;
+  if (openId) {
+    const synced = await syncMercadoPagoCheckout(ctx, openId, orderId);
+    if (synced === "error" || synced === "not_configured") return unavailable;
+    // Mercado Pago doesn't have it (made with other credentials), or it
+    // isn't this order's: nothing to reuse.
+    if (synced !== "applied") {
+      console.warn(`Order ${order.number}'s checkout ${openId} is gone (${synced}); making another.`);
+      await ctx.runMutation(internal.christmasOrders.forgetCheckout, { orderId, checkoutId: openId });
+    }
+    order = await ctx.runQuery(internal.christmasOrders.load, { orderId });
+    refusal = checkoutRefusal(order, nowMs);
+    if (!order || refusal) return refusal ?? unavailable;
+  }
+
+  const expiresAtMs = checkoutDeadline(order.pickup);
   const stored = order.mercadoPago;
-  let { preferenceId, checkoutUrl } = stored;
-  if (!checkoutUrl) {
-    // A new checkout charges today's prices (`preferenceRequest`): if they
+  let { checkoutId, checkoutUrl } = stored;
+  if (!checkoutId || !checkoutUrl) {
+    // A new checkout charges today's prices (`checkoutRequest`): if they
     // changed since the order was placed, the staff agree the difference.
     if (orderTotal(order.lines) !== order.total) {
       console.error(`Order ${order.number}'s prices changed since it was placed; no checkout.`);
@@ -410,32 +447,28 @@ async function openCheckout(
         message: "Los precios cambiaron desde que hiciste el pedido. Escribinos por WhatsApp.",
       };
     }
-    const config = readMercadoPagoConfig();
-    if (!config) {
-      console.warn("MERCADOPAGO_ACCESS_TOKEN is not set; online payment is off.");
-      return { kind: "error", message: ONLINE_PAYMENT_UNAVAILABLE };
-    }
-    const result = await createPreference(
+    const result = await createCheckout(
       config,
-      preferenceRequest(
+      checkoutRequest(
         { id: orderId, lines: order.lines },
         { pageUrl: orderPageUrl(config.siteUrl, order.token), nowMs, expiresAtMs },
       ),
+      crypto.randomUUID(),
     );
     if (result.kind !== "ok") {
       console.error(
         `Mercado Pago checkout for order ${order.number} failed: ${"message" in result ? result.message : "not found"}`,
       );
-      return { kind: "error", message: ONLINE_PAYMENT_UNAVAILABLE };
+      return unavailable;
     }
-    ({ id: preferenceId, checkoutUrl } = result.value);
+    ({ id: checkoutId, checkoutUrl } = result.value);
   }
   const url = await ctx.runMutation(internal.christmasOrders.useMercadoPago, {
     orderId,
-    preferenceId,
+    checkoutId,
     checkoutUrl,
     expiresAtMs,
-    read: { paymentMethod: order.paymentMethod, preferenceId: stored.preferenceId },
+    read: { paymentMethod: order.paymentMethod, checkoutId: stored.checkoutId },
   });
   return url ? { kind: "ok", url } : { kind: "error", message: CHECKOUT_CHANGED };
 }
@@ -444,24 +477,25 @@ async function openCheckout(
  * Keeps the checkout on the order and records that it's paid with Mercado
  * Pago, unless the order changed since `openCheckout` read it (`read`): it
  * was cancelled, paid, switched to a transfer, its pickup moved past the
- * checkout's `expiresAtMs`, or another tab stored its own checkout first. Then the checkout made meanwhile is ended, since nothing
- * would find it, and the customer gets the stored one if it can still be
- * paid. Returns where to send the customer, or null.
+ * checkout's `expiresAtMs`, or another tab stored its own checkout first.
+ * Then the checkout made meanwhile is ended, since nothing would find it,
+ * and the customer gets the stored one if it can still be paid. Returns
+ * where to send the customer, or null.
  */
 export const useMercadoPago = internalMutation({
   args: {
     orderId: v.id("christmasOrders"),
-    preferenceId: v.optional(v.string()),
+    checkoutId: v.string(),
     checkoutUrl: v.string(),
     expiresAtMs: v.number(),
     read: v.object({
       paymentMethod: paymentMethodValidator,
-      preferenceId: v.optional(v.string()),
+      checkoutId: v.optional(v.string()),
     }),
   },
   handler: async (
     ctx,
-    { orderId, preferenceId, checkoutUrl, expiresAtMs, read },
+    { orderId, checkoutId, checkoutUrl, expiresAtMs, read },
   ): Promise<string | null> => {
     const order = await ctx.db.get(orderId);
     if (!order) return null;
@@ -469,21 +503,21 @@ export const useMercadoPago = internalMutation({
     if (
       payable &&
       order.paymentMethod === read.paymentMethod &&
-      order.mercadoPago.preferenceId === read.preferenceId &&
+      order.mercadoPago.checkoutId === read.checkoutId &&
       checkoutDeadline(order.pickup) === expiresAtMs
     ) {
       await ctx.db.patch(
         orderId,
         withStatus(order, {
           paymentMethod: "mercadopago",
-          mercadoPago: { ...order.mercadoPago, preferenceId, checkoutUrl },
+          mercadoPago: { ...order.mercadoPago, checkoutId, checkoutUrl },
         }),
       );
       return checkoutUrl;
     }
-    if (preferenceId && preferenceId !== read.preferenceId) {
-      await ctx.scheduler.runAfter(0, internal.christmasOrders.expireCheckout, {
-        preferenceId,
+    if (checkoutId !== read.checkoutId) {
+      await ctx.scheduler.runAfter(0, internal.christmasOrders.endCheckout, {
+        checkoutId,
         attempt: 1,
       });
     }
@@ -492,63 +526,78 @@ export const useMercadoPago = internalMutation({
   },
 });
 
+/** Drops a checkout Mercado Pago no longer has from the order (`openCheckout`). */
+export const forgetCheckout = internalMutation({
+  args: { orderId: v.id("christmasOrders"), checkoutId: v.string() },
+  handler: async (ctx, { orderId, checkoutId }) => {
+    const order = await ctx.db.get(orderId);
+    if (!order || order.mercadoPago.checkoutId !== checkoutId) return;
+    await ctx.db.patch(orderId, { mercadoPago: { checkouts: order.mercadoPago.checkouts } });
+  },
+});
+
 export type SyncResult = "applied" | "ignored" | "not_found" | "not_configured" | "error";
 
 /**
- * Fetches `paymentId` from Mercado Pago and applies it to its order (the
- * payment's `external_reference`). With `expectedOrderId`, a payment for any
- * other order is ignored. Used by the webhook (`http.ts`) and by
- * `confirmReturn`; both only say which payment to look at.
+ * Fetches `checkoutId` from Mercado Pago and applies it to its order (the
+ * checkout's `external_reference`). With `expectedOrderId`, a checkout for
+ * any other order is ignored. Used by the webhook (`http.ts`), by
+ * `confirmReturn` and before reusing a checkout; they only say which
+ * checkout to look at.
  */
-export async function syncMercadoPagoPayment(
+export async function syncMercadoPagoCheckout(
   ctx: ActionCtx,
-  paymentId: string,
+  checkoutId: string,
   expectedOrderId?: Id<"christmasOrders">,
 ): Promise<SyncResult> {
   const config = readMercadoPagoConfig();
   if (!config) return "not_configured";
-  const result = await fetchPayment(config, paymentId);
+  const result = await fetchCheckout(config, checkoutId);
   if (result.kind === "not_found") return "not_found";
   if (result.kind === "error") {
-    console.error(`Fetching Mercado Pago payment ${paymentId} failed: ${result.message}`);
+    console.error(`Fetching Mercado Pago checkout ${checkoutId} failed: ${result.message}`);
     return "error";
   }
-  const { externalReference, ...payment } = result.value;
-  const applied = await ctx.runMutation(internal.christmasOrders.applyPayment, {
+  const { externalReference, ...checkout } = result.value;
+  const applied = await ctx.runMutation(internal.christmasOrders.applyCheckout, {
     externalReference: externalReference ?? "",
     expectedOrderId,
-    payment,
+    checkout,
   });
   return applied ? "applied" : "ignored";
 }
 
 /**
- * Records a payment as Mercado Pago reported it. A payment under way or
+ * Records a checkout as Mercado Pago reported it. A payment under way or
  * approved also makes Mercado Pago the order's method, even if the customer
  * had switched to a transfer in another tab: that's how they paid. Not once
  * the staff received the transfer, though: then it was paid twice, which
- * /admin shows. Payments for cancelled orders are recorded too, so the staff
+ * /admin shows. Checkouts of cancelled orders are recorded too, so the staff
  * see what to return.
+ *
+ * The order lets go of its open checkout once that one has ended without a
+ * payment, so paying again makes a new one.
  */
-export const applyPayment = internalMutation({
+export const applyCheckout = internalMutation({
   args: {
     externalReference: v.string(),
     expectedOrderId: v.optional(v.id("christmasOrders")),
-    payment: mercadoPagoPaymentValidator,
+    checkout: mercadoPagoCheckoutValidator,
   },
-  handler: async (ctx, { externalReference, expectedOrderId, payment }): Promise<boolean> => {
+  handler: async (ctx, { externalReference, expectedOrderId, checkout }): Promise<boolean> => {
     const orderId = ctx.db.normalizeId("christmasOrders", externalReference);
     if (!orderId || (expectedOrderId && orderId !== expectedOrderId)) return false;
     const order = await ctx.db.get(orderId);
     if (!order) return false;
-    const payments = withPayment(order.mercadoPago.payments, payment);
-    if (!payments) return true; // Older than what we have.
-    const onlineStatus = mercadoPagoStatus(payments, order.total);
+    const checkouts = withCheckout(order.mercadoPago.checkouts, checkout);
+    if (!checkouts) return true; // Older than what we have.
+    const onlineStatus = mercadoPagoStatus(checkouts, order.total);
     const paidOnline =
       order.transferPaidAt === undefined && onlineStatus !== "unpaid" && onlineStatus !== "rejected";
+    const over = checkout.id === order.mercadoPago.checkoutId && hasEnded(checkout);
     const change = withStatus(order, {
       paymentMethod: paidOnline ? "mercadopago" : order.paymentMethod,
-      mercadoPago: { ...order.mercadoPago, payments },
+      mercadoPago: over ? { checkouts } : { ...order.mercadoPago, checkouts },
     });
     await ctx.db.patch(orderId, change);
     // Only when this payment is what paid it, not a transfer received before.
@@ -560,51 +609,57 @@ export const applyPayment = internalMutation({
 });
 
 /**
- * The order's Mercado Pago fields without its checkout, whose link is ended
- * right after (`expireCheckout`): an order switched to a transfer, or
+ * The order's Mercado Pago fields without its open checkout, which is ended
+ * right after (`endCheckout`): an order switched to a transfer, or
  * cancelled, must not be paid there too, from a tab left open. Paying online
- * again makes a new checkout. The payments stay.
+ * again makes a new checkout. What the checkouts reported stays.
  */
 async function withoutCheckout(
   ctx: MutationCtx,
   order: Doc<"christmasOrders">,
 ): Promise<Doc<"christmasOrders">["mercadoPago"]> {
-  const { preferenceId, payments } = order.mercadoPago;
-  if (preferenceId) {
-    await ctx.scheduler.runAfter(0, internal.christmasOrders.expireCheckout, {
-      preferenceId,
+  const { checkoutId, checkouts } = order.mercadoPago;
+  if (checkoutId) {
+    await ctx.scheduler.runAfter(0, internal.christmasOrders.endCheckout, {
+      checkoutId,
       attempt: 1,
     });
   }
-  return { payments };
+  return { checkouts };
 }
 
 /** Delays before trying again to end a checkout while Mercado Pago is down. */
-const EXPIRE_RETRY_DELAYS_MS = [30_000, 5 * 60_000];
+const END_RETRY_DELAYS_MS = [30_000, 5 * 60_000];
 
 /**
- * Ends a checkout's link (see `withoutCheckout`). If it fails for good, a
- * payment made there still reaches the order, and /admin says it was paid
- * twice so the staff return one.
+ * Ends a checkout's link (see `withoutCheckout`). Mercado Pago refuses when
+ * a payment was made or tried there: then the checkout is looked up, so what
+ * happened is on the order at once. If ending fails for good, a payment made
+ * there still reaches the order, and /admin says it was paid twice so the
+ * staff return one.
  */
-export const expireCheckout = internalAction({
-  args: { preferenceId: v.string(), attempt: v.number() },
-  handler: async (ctx, { preferenceId, attempt }) => {
+export const endCheckout = internalAction({
+  args: { checkoutId: v.string(), attempt: v.number() },
+  handler: async (ctx, { checkoutId, attempt }) => {
     const config = readMercadoPagoConfig();
     if (!config) {
-      console.error(`MERCADOPAGO_ACCESS_TOKEN is not set; checkout ${preferenceId} stays open.`);
+      console.error(`MERCADOPAGO_ACCESS_TOKEN is not set; checkout ${checkoutId} stays open.`);
       return;
     }
-    const result = await expirePreference(config, preferenceId, Date.now());
+    const result = await cancelCheckout(config, checkoutId, crypto.randomUUID());
     if (result.kind === "ok") return;
+    if (result.kind === "in_use") {
+      await syncMercadoPagoCheckout(ctx, checkoutId);
+      return;
+    }
     console.error(
-      `Ending Mercado Pago checkout ${preferenceId} failed (attempt ${attempt}): ${result.message}`,
+      `Ending Mercado Pago checkout ${checkoutId} failed (attempt ${attempt}): ${result.message}`,
     );
-    if (result.retryable && attempt <= EXPIRE_RETRY_DELAYS_MS.length) {
+    if (result.retryable && attempt <= END_RETRY_DELAYS_MS.length) {
       await ctx.scheduler.runAfter(
-        EXPIRE_RETRY_DELAYS_MS[attempt - 1],
-        internal.christmasOrders.expireCheckout,
-        { preferenceId, attempt: attempt + 1 },
+        END_RETRY_DELAYS_MS[attempt - 1],
+        internal.christmasOrders.endCheckout,
+        { checkoutId, attempt: attempt + 1 },
       );
     }
   },
@@ -623,7 +678,7 @@ function withStatus(
     paymentStatus: paymentStatusOf({
       paymentMethod: next.paymentMethod,
       transferPaidAt: next.transferPaidAt,
-      payments: next.mercadoPago.payments,
+      checkouts: next.mercadoPago.checkouts,
       total: next.total,
     }),
   };
@@ -661,8 +716,7 @@ export const list = query({
       paymentMethod: row.paymentMethod,
       paymentStatus: row.paymentStatus,
       transferPaidAt: row.transferPaidAt,
-      timesPaid: timesPaid({ ...row, payments: row.mercadoPago.payments }),
-      payments: row.mercadoPago.payments,
+      timesPaid: timesPaid({ ...row, checkouts: row.mercadoPago.checkouts }),
       status: row.status,
       cancelledAt: row.cancelledAt,
       pickedUpAt: row.pickedUpAt,
@@ -702,8 +756,8 @@ export const setTransferPaid = mutation({
       });
     }
     // Undoing a mistaken receipt: a Mercado Pago payment that arrived after
-    // it (`applyPayment` kept the transfer) is now how the order is paid.
-    const online = mercadoPagoStatus(order.mercadoPago.payments, order.total);
+    // it (`applyCheckout` kept the transfer) is now how the order is paid.
+    const online = mercadoPagoStatus(order.mercadoPago.checkouts, order.total);
     await ctx.db.patch(
       id,
       withStatus(

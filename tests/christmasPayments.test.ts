@@ -1,58 +1,76 @@
 import { describe, expect, it } from "vitest";
 import {
   canChangePaymentMethod,
+  hasEnded,
+  isCheckoutId,
   mercadoPagoStatus,
   paymentStatusOf,
   timesPaid,
-  withPayment,
-  type MercadoPagoPayment,
+  withCheckout,
+  type MercadoPagoCheckout,
 } from "../convex/lib/christmasPayments";
 
 const TOTAL = 150_000;
 
-function payment(id: string, status: string, extra: Partial<MercadoPagoPayment> = {}) {
+function checkout(id: string, status: string, extra: Partial<MercadoPagoCheckout> = {}) {
   return { id, status, amount: TOTAL, currency: "ARS", lastUpdated: 1, ...extra };
 }
 
 describe("mercadoPagoStatus", () => {
-  it("is unpaid without payments", () => {
+  it("is unpaid without checkouts, or with ones nobody paid", () => {
     expect(mercadoPagoStatus([], TOTAL)).toBe("unpaid");
+    expect(
+      mercadoPagoStatus(
+        [checkout("1", "created"), checkout("2", "canceled"), checkout("3", "expired")],
+        TOTAL,
+      ),
+    ).toBe("unpaid");
   });
 
-  it("is paid once a payment for the total is approved, whatever failed before", () => {
+  it("is paid once a checkout for the total is processed, whatever failed before", () => {
     expect(
-      mercadoPagoStatus([payment("1", "rejected"), payment("2", "approved")], TOTAL),
+      mercadoPagoStatus(
+        [checkout("1", "failed"), checkout("2", "processed", { statusDetail: "accredited" })],
+        TOTAL,
+      ),
     ).toBe("paid");
   });
 
-  it("asks for a look at an approved payment for another amount, or a dispute", () => {
-    expect(mercadoPagoStatus([payment("1", "approved", { amount: 1 })], TOTAL)).toBe("review");
-    expect(mercadoPagoStatus([payment("1", "approved", { currency: "USD" })], TOTAL)).toBe(
+  it("asks for a look at a payment for another amount, or a chargeback", () => {
+    expect(mercadoPagoStatus([checkout("1", "processed", { amount: 1 })], TOTAL)).toBe("review");
+    expect(mercadoPagoStatus([checkout("1", "processed", { currency: "USD" })], TOTAL)).toBe(
       "review",
     );
-    expect(mercadoPagoStatus([payment("1", "charged_back")], TOTAL)).toBe("review");
-    expect(mercadoPagoStatus([payment("1", "in_mediation")], TOTAL)).toBe("review");
+    expect(mercadoPagoStatus([checkout("1", "charged_back")], TOTAL)).toBe("review");
   });
 
-  it("asks for a look at a partly refunded payment, which Mercado Pago keeps approved", () => {
+  it("asks for a look at a partly refunded payment, which Mercado Pago keeps processed", () => {
     expect(
-      mercadoPagoStatus([payment("1", "approved", { statusDetail: "partially_refunded" })], TOTAL),
+      mercadoPagoStatus(
+        [checkout("1", "processed", { statusDetail: "partially_refunded" })],
+        TOTAL,
+      ),
     ).toBe("review");
-    expect(
-      mercadoPagoStatus([payment("1", "approved", { statusDetail: "accredited" })], TOTAL),
-    ).toBe("paid");
+  });
+
+  it("asks for a look at a status it doesn't know, rather than call it unpaid", () => {
+    expect(mercadoPagoStatus([checkout("1", "something_new")], TOTAL)).toBe("review");
   });
 
   it("waits for payments in process", () => {
-    expect(mercadoPagoStatus([payment("1", "rejected"), payment("2", "in_process")], TOTAL)).toBe(
+    expect(mercadoPagoStatus([checkout("1", "failed"), checkout("2", "processing")], TOTAL)).toBe(
       "in_process",
     );
-    expect(mercadoPagoStatus([payment("1", "pending")], TOTAL)).toBe("in_process");
+    expect(mercadoPagoStatus([checkout("1", "action_required")], TOTAL)).toBe("in_process");
   });
 
   it("tells refunded from rejected", () => {
-    expect(mercadoPagoStatus([payment("1", "refunded")], TOTAL)).toBe("refunded");
-    expect(mercadoPagoStatus([payment("1", "rejected"), payment("2", "cancelled")], TOTAL)).toBe(
+    expect(mercadoPagoStatus([checkout("1", "refunded")], TOTAL)).toBe("refunded");
+    expect(mercadoPagoStatus([checkout("1", "failed"), checkout("2", "canceled")], TOTAL)).toBe(
+      "rejected",
+    );
+    // The checkout opened to try again doesn't hide the rejection.
+    expect(mercadoPagoStatus([checkout("1", "failed"), checkout("2", "created")], TOTAL)).toBe(
       "rejected",
     );
   });
@@ -61,7 +79,7 @@ describe("mercadoPagoStatus", () => {
 describe("paymentStatusOf", () => {
   it("counts a received transfer as paid", () => {
     expect(
-      paymentStatusOf({ paymentMethod: "transfer", transferPaidAt: 5, payments: [], total: TOTAL }),
+      paymentStatusOf({ paymentMethod: "transfer", transferPaidAt: 5, checkouts: [], total: TOTAL }),
     ).toBe("paid");
   });
 
@@ -69,14 +87,14 @@ describe("paymentStatusOf", () => {
     expect(
       paymentStatusOf({
         paymentMethod: "transfer",
-        payments: [payment("1", "rejected")],
+        checkouts: [checkout("1", "failed")],
         total: TOTAL,
       }),
     ).toBe("unpaid");
     expect(
       paymentStatusOf({
         paymentMethod: "mercadopago",
-        payments: [payment("1", "rejected")],
+        checkouts: [checkout("1", "failed")],
         total: TOTAL,
       }),
     ).toBe("rejected");
@@ -90,40 +108,67 @@ describe("paymentStatusOf", () => {
   });
 });
 
-describe("withPayment", () => {
-  it("replaces the payment with the same id", () => {
-    const next = withPayment([payment("1", "pending")], payment("1", "approved", { lastUpdated: 2 }));
-    expect(next).toEqual([payment("1", "approved", { lastUpdated: 2 })]);
+describe("withCheckout", () => {
+  it("replaces the checkout with the same id", () => {
+    const next = withCheckout(
+      [checkout("1", "processing")],
+      checkout("1", "processed", { lastUpdated: 2 }),
+    );
+    expect(next).toEqual([checkout("1", "processed", { lastUpdated: 2 })]);
   });
 
   it("ignores an update older than the one stored", () => {
     expect(
-      withPayment([payment("1", "approved", { lastUpdated: 5 })], payment("1", "pending", { lastUpdated: 4 })),
+      withCheckout(
+        [checkout("1", "processed", { lastUpdated: 5 })],
+        checkout("1", "processing", { lastUpdated: 4 }),
+      ),
     ).toBeNull();
   });
 
-  it("keeps the other payments", () => {
-    expect(withPayment([payment("1", "rejected")], payment("2", "approved"))?.map((p) => p.id)).toEqual([
-      "1",
-      "2",
-    ]);
+  it("keeps the other checkouts", () => {
+    expect(
+      withCheckout([checkout("1", "failed")], checkout("2", "processed"))?.map((c) => c.id),
+    ).toEqual(["1", "2"]);
   });
 
-  it("drops the oldest failed attempts first, never a payment that moved money", () => {
-    let payments = withPayment([], payment("paid", "approved"))!;
+  it("drops the oldest that moved no money first, never one that did", () => {
+    let checkouts = withCheckout([], checkout("paid", "processed"))!;
     for (let i = 0; i < 30; i++) {
-      payments = withPayment(payments, payment(`r${i}`, "rejected"))!;
+      checkouts = withCheckout(checkouts, checkout(`f${i}`, "failed"))!;
     }
-    expect(payments).toHaveLength(20);
-    expect(payments[0].id).toBe("paid");
-    expect(payments.at(-1)?.id).toBe("r29");
-    expect(mercadoPagoStatus(payments, TOTAL)).toBe("paid");
+    expect(checkouts).toHaveLength(20);
+    expect(checkouts[0].id).toBe("paid");
+    expect(checkouts.at(-1)?.id).toBe("f29");
+    expect(mercadoPagoStatus(checkouts, TOTAL)).toBe("paid");
   });
 });
 
 describe("timesPaid", () => {
-  it("counts approved payments and a received transfer", () => {
-    expect(timesPaid({ payments: [payment("1", "rejected")] })).toBe(0);
-    expect(timesPaid({ payments: [payment("1", "approved")], transferPaidAt: 3 })).toBe(2);
+  it("counts paid checkouts and a received transfer", () => {
+    expect(timesPaid({ checkouts: [checkout("1", "failed")] })).toBe(0);
+    expect(timesPaid({ checkouts: [checkout("1", "processed")], transferPaidAt: 3 })).toBe(2);
+    expect(
+      timesPaid({ checkouts: [checkout("1", "processed"), checkout("2", "processed")] }),
+    ).toBe(2);
+  });
+});
+
+describe("helpers", () => {
+  it("only takes Mercado Pago's checkout ids", () => {
+    expect(isCheckoutId("ORD01J49MMW3SSBK5PSV3DFR32959")).toBe(true);
+    expect(isCheckoutId("ORDTST01M8QN70AW0FHCMN89C739SJGS")).toBe(true);
+    expect(isCheckoutId("")).toBe(false);
+    expect(isCheckoutId("1316423321")).toBe(false);
+    expect(isCheckoutId("ORD01/../users")).toBe(false);
+    expect(isCheckoutId("ord01j49mmw3ssbk5psv3dfr32959")).toBe(false);
+  });
+
+  it("knows which checkouts can't be paid any more", () => {
+    expect(hasEnded(checkout("1", "failed"))).toBe(true);
+    expect(hasEnded(checkout("1", "canceled"))).toBe(true);
+    expect(hasEnded(checkout("1", "expired"))).toBe(true);
+    expect(hasEnded(checkout("1", "created"))).toBe(false);
+    expect(hasEnded(checkout("1", "processed"))).toBe(false);
   });
 });

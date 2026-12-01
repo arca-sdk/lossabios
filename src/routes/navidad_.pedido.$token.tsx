@@ -22,6 +22,7 @@ import {
 
 import { api } from "../../convex/_generated/api";
 import { formatLine, formatPrice } from "../../convex/lib/christmasMenu";
+import { isCheckoutId } from "../../convex/lib/christmasPayments";
 import { formatPickup } from "../../convex/lib/christmasPickup";
 import {
   BookingPageLogo,
@@ -38,10 +39,13 @@ import { cn } from "@/lib/utils";
 
 type OrderSearch = {
   /**
-   * Mercado Pago adds it when it sends the customer back. The router reads
-   * `?payment_id=123` as a number, and keeping it one leaves the address as
-   * Mercado Pago wrote it (as a string it would be rewritten as "123").
+   * Mercado Pago adds them when it sends the customer back: the checkout
+   * (its "order"), and the payment made in it. Either one says the customer
+   * is back. The router reads `?payment_id=123` as a number, and keeping it
+   * one leaves the address as Mercado Pago wrote it (as a string it would be
+   * rewritten as "123").
    */
+  order_id?: string;
   payment_id?: number;
   /** Set by /navidad when the checkout couldn't be opened. */
   error?: "checkout";
@@ -63,6 +67,9 @@ export const Route = createFileRoute("/navidad_/pedido/$token")({
     ],
   }),
   validateSearch: (search: Record<string, unknown>): OrderSearch => ({
+    ...(typeof search.order_id === "string" && isCheckoutId(search.order_id)
+      ? { order_id: search.order_id }
+      : {}),
     ...(typeof search.payment_id === "number" &&
     Number.isSafeInteger(search.payment_id) &&
     search.payment_id > 0
@@ -115,13 +122,13 @@ function OrderPage() {
     return () => clearTimeout(timer);
   }, [isPending]);
 
-  // Back from Mercado Pago: look the payment up now rather than wait for
+  // Back from Mercado Pago: look the checkout up now rather than wait for
   // its notification.
-  const paymentId =
-    search.payment_id === undefined ? undefined : String(search.payment_id);
-  const [checking, setChecking] = useState(Boolean(paymentId));
+  const checkoutId = search.order_id;
+  const returned = checkoutId !== undefined || search.payment_id !== undefined;
+  const [checking, setChecking] = useState(returned);
   useEffect(() => {
-    if (!paymentId) {
+    if (!returned) {
       setChecking(false);
       return;
     }
@@ -130,7 +137,7 @@ function OrderPage() {
     withTimeout(
       convexClient.action(api.christmasOrders.confirmReturn, {
         token,
-        paymentId,
+        checkoutId,
       }),
       CALL_TIMEOUT_MS,
     )
@@ -143,7 +150,7 @@ function OrderPage() {
     return () => {
       active = false;
     };
-  }, [convexClient, token, paymentId]);
+  }, [convexClient, token, returned, checkoutId]);
 
   return (
     <BookingPageShell>

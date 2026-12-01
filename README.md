@@ -133,14 +133,15 @@ the four combos of the flyer, each also in a vegan version at the same
 price, picked up Wednesday to Monday (11:30–15:00 and 19:30–23:00, in
 half-hour slots) up to Thursday 24/12, at least 24 h after ordering. The
 customer can also leave the day to be agreed on WhatsApp. They pay with
-Mercado Pago (Checkout Pro) or by bank transfer, agreed on WhatsApp.
+Mercado Pago (Checkout Pro, through its Orders API) or by bank transfer,
+agreed on WhatsApp.
 
 ```
 form ──► christmasOrders.place (action: validate, save, open the checkout)
    ├─ Mercado Pago ──► checkout ──► back to /navidad/pedido/<token>
    │                                  └─► christmasOrders.confirmReturn
    │      Mercado Pago ──► POST <CONVEX_SITE_URL>/webhooks/mercadopago
-   │                        (http.ts: check signature, fetch the payment)
+   │                        (http.ts: check signature, fetch the checkout)
    └─ transfer ──► /navidad/pedido/<token> ──► WhatsApp chat with the order
 staff ──► /admin/navidad: what to prepare per day, switch to transfer,
           transfer received, picked up, pickup agreed, cancel
@@ -152,14 +153,24 @@ paid message per order:
    Mercado Pago approved ──► "Pedido confirmado"
 ```
 
+A *checkout* here is what Mercado Pago's Orders API calls an order
+(`POST /v1/orders`): the page a customer is sent to, which takes one
+payment. Its status (`created`, `processing`, `processed`, `failed`,
+`refunded`, `canceled`, `expired`, `charged_back`) is what says whether the
+order is paid.
+
 Neither the webhook nor the customer's return is trusted: both only say
-which payment to look at, and its status, amount and order always come from
+which checkout to look at, and its status, amount and order always come from
 Mercado Pago's API with the restaurant's credentials. The return covers the
 customer who comes back (and deployments Mercado Pago can't notify, like a
 local dev server); the webhook covers the one who closes the tab, payments
 approved later and refunds.
 
-Each order keeps one Mercado Pago checkout, expiring at its pickup.
+Each order has at most one open checkout, expiring at its pickup, and keeps
+what Mercado Pago said of every checkout it had. Before sending a customer
+back to a checkout made earlier, the backend asks Mercado Pago for it: one
+that ended there (a rejected payment, its expiry) is replaced by a new one,
+and one that was paid marks the order instead of charging again.
 Switching it to a transfer (the customer on the order's page, or the staff
 with "Pasar a transferencia" when the customer asks on WhatsApp), cancelling
 it, or moving its pickup drops it from the order and ends it in Mercado Pago
@@ -167,9 +178,11 @@ right after, from a background action, so a tab left open soon can't pay it
 twice or past its pickup; paying online again makes a new one. Until that
 call goes through, the old link still works. A checkout made while the order changed (two tabs, or a
 cancellation mid-way) is ended instead of stored. "Recibí la transferencia"
-only appears on transfer orders. If ending a checkout fails (Mercado Pago
-down, after retries), a payment made there still reaches the order and
-/admin says it was paid twice. That's also why orders are only cancelled,
+only appears on transfer orders. Mercado Pago refuses to end a checkout
+where a payment was made or tried; it is then looked up, so the payment is
+on the order at once. If ending a checkout fails (Mercado Pago down, after
+retries), a payment made there still reaches the order and /admin says it
+was paid twice. That's also why orders are only cancelled,
 never deleted: a payment made before its checkout ended can arrive later,
 and needs its order to be returned.
 
@@ -182,8 +195,8 @@ saved. Reloading, or changing anything, makes it a new order.
 | --- | --- |
 | `convex/lib/christmasMenu.ts` | The combos, prices and contents, and what an order may contain. |
 | `convex/lib/christmasPickup.ts` | Pickup days and slots, the 24 h notice, the last day, and the staff's rules. Closures from /admin that close the restaurant (`closed`, `private_event`) also stop pickups; `nearly_full` doesn't. |
-| `convex/lib/christmasPayments.ts` | Whether an order is paid, from the transfer and the Mercado Pago payments it keeps (past 20, the oldest failed attempts are dropped; it isn't a full log of attempts). |
-| `convex/lib/mercadoPago.ts` | Mercado Pago's REST API: the checkout, fetching a payment, the webhook signature. |
+| `convex/lib/christmasPayments.ts` | Whether an order is paid, from the transfer and the Mercado Pago checkouts it keeps (past 20, the oldest that moved no money are dropped; it isn't a full log of attempts). |
+| `convex/lib/mercadoPago.ts` | Mercado Pago's Orders API over REST: making, fetching and ending a checkout, and the webhook signature. |
 | `convex/christmasOrders.ts` | `place`, the order page's `byToken` / `checkout` / `payByTransfer` / `confirmReturn`, payments, and the admin's functions. |
 | `convex/lib/orderTemplates.ts` | Text of the WhatsApp templates `pedido_navidad_recibido` and `pedido_navidad_confirmado`, each also in a `_notas` version that repeats the customer's notes, all with a "Ver pedido" button to the order's page. |
 | `convex/christmasWhatsapp.ts` | Sends them (each at most once per order), retries, and applies YCloud's delivery updates, which arrive through the bookings' webhook. |
@@ -226,10 +239,11 @@ orders close; after that `/navidad` says orders are over.
    or `OTHE` (rejected).
 3. **Webhook** (production deployment): in the application → Webhooks →
    Configurar notificaciones, set the production URL to
-   `https://<deployment>.convex.site/webhooks/mercadopago`, tick **Pagos**,
-   and save. Copy the secret it shows into `MERCADOPAGO_WEBHOOK_SECRET`. The
-   panel's **Simular** button sends a made-up payment: the endpoint answers
-   it with 200 and changes nothing.
+   `https://<deployment>.convex.site/webhooks/mercadopago`, tick **Order
+   (Mercado Pago)**, and save. Copy the secret it shows into
+   `MERCADOPAGO_WEBHOOK_SECRET`. The panel's **Simular** button sends a
+   made-up order: the endpoint answers it with 200 and changes nothing.
+   Other events (**Pagos** among them) are answered with 200 and ignored.
 4. **Production**: activate the production credentials (Mercado Pago asks
    for the industry and the website) and set the production access token in
    `MERCADOPAGO_ACCESS_TOKEN` on the production deployment.
@@ -241,13 +255,19 @@ saved, the order's page says so and offers to retry or pay by transfer. The
 public pages stop waiting for the backend after 15–20 s and say so, instead
 of spinning: Convex holds calls while it can't connect and sends them when
 it can, so an order may still be saved later, and the form then opens it.
-Mercado Pago only sends customers back to `https` addresses. On a dev
-server reached over plain `http` they stay on Mercado Pago's page after
-paying, and reopening the order's page doesn't show the payment: only the
-return (which carries the payment's id) or the webhook bring it, and Mercado
-Pago can't notify a local backend. To see a test payment land, set
-`SITE_URL` to an `https` address for the dev server (`tailscale serve`, for
-instance), or test on a deployment Mercado Pago can reach.
+Mercado Pago can't notify a local backend, so on a dev server a test
+payment lands when the customer comes back: Mercado Pago returns them to the
+order's page at `SITE_URL`, which looks the checkout up. Set `SITE_URL` to
+an `https` address your browser reaches the dev server at (`tailscale
+serve`, for instance). A customer who closes the tab instead sees the
+payment when they press "Pagar" again, since that looks it up too; nothing
+else does without the webhook.
+
+The test credentials of a Checkout Pro application are the production
+credentials of a `TestApp-…` application that Mercado Pago creates in the
+test seller account. Paying as a guest with a test card needs the e-mail of
+the test buyer account (`test_user_<number>@testuser.com`); with any other,
+Mercado Pago rejects the payment because only one side is a test account.
 
 | Convex env var | Required | Default |
 | --- | --- | --- |

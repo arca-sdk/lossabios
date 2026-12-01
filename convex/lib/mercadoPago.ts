@@ -1,18 +1,20 @@
 /**
- * Mercado Pago Checkout Pro, over its REST API (no SDK, so it runs in
- * Convex's default runtime):
+ * Mercado Pago Checkout Pro through its Orders API, over REST (no SDK, so it
+ * runs in Convex's default runtime). Mercado Pago calls "order" what a
+ * customer is sent to pay; here it's a *checkout*, since "order" already
+ * means a Christmas order.
  *
- * - `createPreference`: the checkout a customer is sent to, for one order.
- * - `expirePreference`: ends a checkout, so its link can't be paid.
- * - `fetchPayment`: a payment as Mercado Pago has it. Notifications and the
- *   customer's return only say which payment to look at; its status always
+ * - `createCheckout`: the checkout a customer is sent to, for one order.
+ * - `cancelCheckout`: ends a checkout nobody paid, so its link stops working.
+ * - `fetchCheckout`: a checkout as Mercado Pago has it. Notifications and the
+ *   customer's return only say which checkout to look at; its status always
  *   comes from here, so neither can be forged into a paid order.
  * - `verifyMercadoPagoSignature`: the `x-signature` header of webhooks.
  *
- * Docs: https://www.mercadopago.com.ar/developers/es/docs/checkout-pro/overview
+ * Docs: https://www.mercadopago.com.ar/developers/es/docs/checkout-pro-orders/overview
  */
 import { findCombo, lineName, type OrderLine } from "./christmasMenu";
-import type { MercadoPagoPayment } from "./christmasPayments";
+import { isCheckoutId, type MercadoPagoCheckout } from "./christmasPayments";
 import { bytesToHex, encoder, hexToBytes, hmacKey } from "./hmac";
 
 /** Convex exposes deployment env vars on `process.env`, without Node's types. */
@@ -22,7 +24,7 @@ const API_URL = "https://api.mercadopago.com";
 const REQUEST_TIMEOUT_MS = 15_000;
 /** Where the customer comes back to; `SITE_URL` overrides it. */
 export const DEFAULT_SITE_URL = "https://lossabios.com.ar";
-/** On the customer's card statement; Mercado Pago allows 13 characters. */
+/** On the customer's card statement; issuers show about 10 characters. */
 const STATEMENT_DESCRIPTOR = "LOS SABIOS";
 
 export type MercadoPagoConfig = { accessToken: string; siteUrl: string };
@@ -44,43 +46,58 @@ export function orderPageUrl(siteUrl: string, token: string): string {
   return `${siteUrl}/navidad/pedido/${token}`;
 }
 
-/** `2026-12-24T22:30:00.000-03:00`: Mercado Pago's date format, in Argentina time. */
-export function mercadoPagoDate(ms: number): string {
-  return new Date(ms - 3 * 60 * 60 * 1000).toISOString().replace("Z", "-03:00");
+/**
+ * `P23DT4H30M`: how long a checkout stays open, as the ISO 8601 duration
+ * Mercado Pago takes, in whole minutes (rounded down, at least one).
+ */
+export function checkoutDuration(ms: number): string {
+  const total = Math.max(1, Math.floor(ms / 60_000));
+  const days = Math.floor(total / 1440);
+  const hours = Math.floor((total % 1440) / 60);
+  const minutes = total % 60;
+  const time = `${hours ? `${hours}H` : ""}${minutes ? `${minutes}M` : ""}`;
+  return `P${days ? `${days}D` : ""}${time ? `T${time}` : ""}`;
+}
+
+/** Pesos as Mercado Pago takes amounts: a string with two decimals. */
+function amount(pesos: number): string {
+  return pesos.toFixed(2);
 }
 
 /**
  * The checkout for one order. `external_reference` is the order's id, which
- * is how a payment finds its order. Cash payments (Rapipago, Pago Fácil) are
+ * is how a checkout finds its order. Cash payments (Rapipago, Pago Fácil) are
  * left out: they take days to arrive and would leave the order hanging.
+ * Mercado Pago refuses a `total_amount` that isn't the sum of the items.
  */
-export function preferenceRequest(
+export function checkoutRequest(
   order: { id: string; lines: readonly OrderLine[] },
   options: { pageUrl: string; nowMs: number; expiresAtMs: number },
 ) {
-  // Mercado Pago drops back URLs that aren't https (a local dev server) and
-  // shows its own page instead.
-  const backUrls = options.pageUrl.startsWith("https://")
-    ? {
-        back_urls: { success: options.pageUrl, pending: options.pageUrl, failure: options.pageUrl },
-        auto_return: "approved",
-      }
-    : {};
+  const items = order.lines.map((line) => ({
+    price: findCombo(line.combo)?.price ?? 0,
+    external_code: line.vegan ? `${line.combo}-vegano` : line.combo,
+    title: lineName(line),
+    quantity: line.quantity,
+  }));
   return {
-    items: order.lines.map((line) => ({
-      id: line.vegan ? `${line.combo}-vegano` : line.combo,
-      title: lineName(line),
-      quantity: line.quantity,
-      unit_price: findCombo(line.combo)?.price ?? 0,
-      currency_id: "ARS",
-    })),
+    type: "online",
+    processing_mode: "manual",
+    total_amount: amount(items.reduce((sum, item) => sum + item.price * item.quantity, 0)),
     external_reference: order.id,
-    ...backUrls,
-    payment_methods: { excluded_payment_types: [{ id: "ticket" }] },
-    statement_descriptor: STATEMENT_DESCRIPTOR,
-    expires: true,
-    expiration_date_from: mercadoPagoDate(options.nowMs),
-    expiration_date_to: mercadoPagoDate(options.expiresAtMs),
+    // Counted from now; unpaid by then, the checkout ends by itself.
+    expiration_time: checkoutDuration(options.expiresAtMs - options.nowMs),
+    items: items.map(({ price, ...item }) => ({ ...item, unit_price: amount(price) })),
+    config: {
+      statement_descriptor: STATEMENT_DESCRIPTOR,
+      payment_method: { not_allowed_types: ["ticket"] },
+      online: {
+        success_url: options.pageUrl,
+        pending_url: options.pageUrl,
+        failure_url: options.pageUrl,
+        auto_return: "approved",
+      },
+    },
   };
 }
 
@@ -91,9 +108,9 @@ export type ApiResult<T> =
 
 async function request(
   config: MercadoPagoConfig,
-  method: "GET" | "POST" | "PUT",
+  method: "GET" | "POST",
   path: string,
-  body?: unknown,
+  write?: { idempotencyKey: string; body?: unknown },
 ): Promise<{ status: number; json: any } | { error: string }> {
   // The timeout covers the body too: the connection can stall after the headers.
   const controller = new AbortController();
@@ -103,9 +120,12 @@ async function request(
       method,
       headers: {
         Authorization: `Bearer ${config.accessToken}`,
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        // Required on every write: sent again with the same key, Mercado
+        // Pago answers with what the first call did instead of repeating it.
+        ...(write ? { "X-Idempotency-Key": write.idempotencyKey } : {}),
+        ...(write?.body === undefined ? {} : { "Content-Type": "application/json" }),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: write?.body === undefined ? undefined : JSON.stringify(write.body),
       signal: controller.signal,
     });
     const text = await response.text();
@@ -125,78 +145,107 @@ async function request(
   }
 }
 
+/** The Orders API answers errors as `{ errors: [{ code, message }] }`. */
+function errorCode(json: any): string | undefined {
+  const code = json?.errors?.[0]?.code;
+  return typeof code === "string" ? code : undefined;
+}
+
 function describeFailure(status: number, json: any): string {
-  const detail = typeof json?.message === "string" ? json.message : json?.error;
+  const first = json?.errors?.[0];
+  const detail =
+    [first?.code, first?.message].filter((part) => typeof part === "string").join(": ") ||
+    (typeof json?.message === "string" ? json.message : json?.error);
   return `Mercado Pago answered ${status}${detail ? `: ${detail}` : ""}`;
 }
 
-export async function createPreference(
+export async function createCheckout(
   config: MercadoPagoConfig,
-  body: ReturnType<typeof preferenceRequest>,
+  body: ReturnType<typeof checkoutRequest>,
+  idempotencyKey: string,
 ): Promise<ApiResult<{ id: string; checkoutUrl: string }>> {
-  const result = await request(config, "POST", "/checkout/preferences", body);
+  const result = await request(config, "POST", "/v1/orders", { idempotencyKey, body });
   if ("error" in result) return { kind: "error", message: result.error };
   const { status, json } = result;
-  // `init_point` serves test credentials too; `sandbox_init_point` is deprecated.
-  if (status >= 200 && status < 300 && typeof json?.init_point === "string") {
-    return { kind: "ok", value: { id: String(json.id), checkoutUrl: json.init_point } };
+  if (
+    status >= 200 &&
+    status < 300 &&
+    typeof json?.id === "string" &&
+    isCheckoutId(json.id) &&
+    typeof json.checkout_url === "string"
+  ) {
+    return { kind: "ok", value: { id: json.id, checkoutUrl: json.checkout_url } };
   }
   return { kind: "error", message: describeFailure(status, json) };
 }
 
 /**
- * Ends a checkout now (`PUT /checkout/preferences/{id}`), so its link stops
- * taking payments: the order was switched to a transfer or cancelled, and
- * must not be paid twice. Network errors and 5xx are worth retrying.
+ * Ends a checkout nobody paid (`POST /v1/orders/{id}/cancel`), so its link
+ * stops taking payments: the order was switched to a transfer or cancelled,
+ * and must not be paid twice.
+ *
+ * - ok: ended now, or already.
+ * - in_use: Mercado Pago won't end it, because a payment was made or tried
+ *   there. Worth fetching, to record what happened.
+ * - error: network errors, 429 and 5xx are worth retrying.
  */
-export async function expirePreference(
+export async function cancelCheckout(
   config: MercadoPagoConfig,
-  preferenceId: string,
-  nowMs: number,
-): Promise<{ kind: "ok" } | { kind: "error"; message: string; retryable: boolean }> {
-  const result = await request(
-    config,
-    "PUT",
-    `/checkout/preferences/${encodeURIComponent(preferenceId)}`,
-    { expires: true, expiration_date_to: mercadoPagoDate(nowMs) },
-  );
+  checkoutId: string,
+  idempotencyKey: string,
+): Promise<
+  { kind: "ok" } | { kind: "in_use" } | { kind: "error"; message: string; retryable: boolean }
+> {
+  if (!isCheckoutId(checkoutId)) {
+    return { kind: "error", message: `Not a checkout id: ${checkoutId}`, retryable: false };
+  }
+  const result = await request(config, "POST", `/v1/orders/${checkoutId}/cancel`, {
+    idempotencyKey,
+  });
   if ("error" in result) return { kind: "error", message: result.error, retryable: true };
-  if (result.status >= 200 && result.status < 300) return { kind: "ok" };
+  const { status, json } = result;
+  if (status >= 200 && status < 300) return { kind: "ok" };
+  if (status === 409) {
+    return errorCode(json) === "order_already_canceled" ? { kind: "ok" } : { kind: "in_use" };
+  }
   return {
     kind: "error",
-    message: describeFailure(result.status, result.json),
-    retryable: result.status === 429 || result.status >= 500,
+    message: describeFailure(status, json),
+    retryable: status === 429 || status >= 500,
   };
 }
 
-export type FetchedPayment = MercadoPagoPayment & { externalReference?: string };
+export type FetchedCheckout = MercadoPagoCheckout & { externalReference?: string };
 
-/** Payment ids are numbers; anything else never reaches the API. */
-export function isPaymentId(value: string): boolean {
-  return /^\d{1,20}$/.test(value);
+/** `2026-12-01T01:58:51.498Z`, with any number of decimals, in ms; 0 if unreadable. */
+function parseDate(value: unknown): number {
+  if (typeof value !== "string") return 0;
+  // Mercado Pago writes from two decimals to nine; the standard takes three.
+  const ms = Date.parse(value.replace(/\.(\d+)/, (_, digits: string) => `.${digits.padEnd(3, "0").slice(0, 3)}`));
+  return Number.isFinite(ms) ? ms : 0;
 }
 
-export async function fetchPayment(
+export async function fetchCheckout(
   config: MercadoPagoConfig,
-  paymentId: string,
-): Promise<ApiResult<FetchedPayment>> {
-  if (!isPaymentId(paymentId)) return { kind: "not_found" };
-  const result = await request(config, "GET", `/v1/payments/${paymentId}`);
+  checkoutId: string,
+): Promise<ApiResult<FetchedCheckout>> {
+  if (!isCheckoutId(checkoutId)) return { kind: "not_found" };
+  const result = await request(config, "GET", `/v1/orders/${checkoutId}`);
   if ("error" in result) return { kind: "error", message: result.error };
   const { status, json } = result;
   if (status === 404) return { kind: "not_found" };
-  if (status < 200 || status >= 300 || json?.id === undefined) {
+  if (status < 200 || status >= 300 || typeof json?.id !== "string") {
     return { kind: "error", message: describeFailure(status, json) };
   }
   return {
     kind: "ok",
     value: {
-      id: String(json.id),
+      id: json.id,
       status: String(json.status),
       statusDetail: typeof json.status_detail === "string" ? json.status_detail : undefined,
-      amount: Number(json.transaction_amount),
-      currency: String(json.currency_id),
-      lastUpdated: Date.parse(json.date_last_updated ?? json.date_created ?? "") || 0,
+      amount: Number(json.total_amount),
+      currency: String(json.currency),
+      lastUpdated: parseDate(json.last_updated_date ?? json.created_date),
       externalReference:
         typeof json.external_reference === "string" ? json.external_reference : undefined,
     },
@@ -208,10 +257,10 @@ export async function fetchPayment(
  *
  * `x-signature: ts=<timestamp>,v1=<hex>`, where v1 is
  * HMAC-SHA256(secret, "id:<data.id>;request-id:<x-request-id>;ts:<ts>;").
- * `data.id` comes from the URL's query and is lowercased; a value that is
- * missing leaves its part out. The secret is the one Mercado Pago shows next
+ * `data.id` comes from the URL's query and is lowercased (checkout ids are
+ * uppercase); a value that is missing leaves its part out. The secret is the one Mercado Pago shows next
  * to the webhook configured in "Tus integraciones".
- * See https://www.mercadopago.com.ar/developers/es/docs/your-integrations/notifications/webhooks
+ * See https://www.mercadopago.com.ar/developers/es/docs/checkout-pro-orders/notifications
  * ------------------------------------------------------------------------ */
 
 function signatureManifest(dataId: string | null, requestId: string | null, ts: string): string {
