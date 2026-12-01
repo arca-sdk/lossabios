@@ -9,6 +9,12 @@ import {
   CONFIRMATION_WITH_NOTES_TEMPLATE_BODY,
   CONFIRMATION_WITH_NOTES_TEMPLATE_COMPONENTS,
 } from "./lib/confirmationTemplate";
+import {
+  ORDER_BUTTON_TEXT,
+  ORDER_BUTTON_URL,
+  ORDER_TEMPLATES,
+  orderTemplateComponents,
+} from "./lib/orderTemplates";
 import { readYCloudConfig, ycloudRequest, type YCloudConfig } from "./lib/ycloud";
 
 /** Convex exposes deployment env vars on `process.env`, without Node's types. */
@@ -24,9 +30,10 @@ const WEBHOOK_EVENTS = ["whatsapp.message.updated"];
  *   npx convex run ycloudSetup:run --prod     # production
  *
  * 1. Finds the restaurant number (WHATSAPP_FROM) in the YCloud account.
- * 2. Submits each confirmation template (without and with notes) to Meta, or
- *    reports its review status. A rejected template whose text differs from
- *    the code is edited, which resubmits it for review.
+ * 2. Submits each template to Meta, or reports its review status: the
+ *    booking confirmation and the Christmas orders' confirmation, each
+ *    without and with notes. A rejected template whose
+ *    text differs from the code is edited, which resubmits it for review.
  * 3. Registers this deployment's webhook URL and returns the command that
  *    stores its signing secret.
  *
@@ -66,17 +73,35 @@ export const run = internalAction({
     };
 
     // 2. Templates -----------------------------------------------------------
-    const templates = [
+    const bookingTemplate = {
+      header: CONFIRMATION_TEMPLATE_HEADER,
+      button: { text: CANCEL_BUTTON_TEXT, url: CANCEL_BUTTON_URL },
+      source: "convex/lib/confirmationTemplate.ts",
+      renameHint:
+        "submit a new name and point the deployment at it (YCLOUD_TEMPLATE_NAME or YCLOUD_NOTES_TEMPLATE_NAME)",
+    };
+    const templates: WantedTemplate[] = [
       {
+        ...bookingTemplate,
         name: config.templateName,
         body: CONFIRMATION_TEMPLATE_BODY,
         components: CONFIRMATION_TEMPLATE_COMPONENTS,
       },
       {
+        ...bookingTemplate,
         name: config.notesTemplateName,
         body: CONFIRMATION_WITH_NOTES_TEMPLATE_BODY,
         components: CONFIRMATION_WITH_NOTES_TEMPLATE_COMPONENTS,
       },
+      ...ORDER_TEMPLATES.map((template) => ({
+        name: template.name,
+        header: template.header,
+        body: template.body,
+        components: orderTemplateComponents(template),
+        button: { text: ORDER_BUTTON_TEXT, url: ORDER_BUTTON_URL },
+        source: "convex/lib/orderTemplates.ts",
+        renameHint: "submit it under a new name (NAME in that file)",
+      })),
     ];
     const templateReports: unknown[] = [];
     for (const wanted of templates) {
@@ -100,7 +125,7 @@ export const run = internalAction({
           components: wanted.components,
         });
         action = "created";
-      } else if (!matchesCode(template, wanted.body)) {
+      } else if (!matchesCode(template, wanted)) {
         if (template.status === "REJECTED") {
           // Editing replaces the whole template and sends it back to review.
           const path = `/whatsapp/templates/${encodeURIComponent(sender.wabaId)}/${encodeURIComponent(wanted.name)}/${encodeURIComponent(config.templateLanguage)}`;
@@ -108,7 +133,7 @@ export const run = internalAction({
           action = "resubmitted";
         } else {
           nextSteps.push(
-            `The ${template.status} template ${wanted.name} differs from convex/lib/confirmationTemplate.ts. Sends only need the same variables (${variablesOf(wanted.body)}) and the "${CANCEL_BUTTON_TEXT}" link button; submit the new version under a new name to change it.`,
+            `The ${template.status} template ${wanted.name} differs from ${wanted.source}. Sends only need the same variables (${variablesOf(wanted.body)}) and the "${wanted.button.text}" link button; submit the new version under a new name to change it.`,
           );
         }
       }
@@ -123,7 +148,7 @@ export const run = internalAction({
       if (template.status !== "APPROVED") {
         nextSteps.push(
           template.status === "REJECTED"
-            ? `Meta rejected the template ${wanted.name} (${template.reason ?? "no reason given"}). Change the text in convex/lib/confirmationTemplate.ts and re-run this command, or submit a new name and point the deployment at it (YCLOUD_TEMPLATE_NAME or YCLOUD_NOTES_TEMPLATE_NAME).`
+            ? `Meta rejected the template ${wanted.name} (${template.reason ?? "no reason given"}). Change the text in ${wanted.source} and re-run this command, or ${wanted.renameHint}.`
             : `The template ${wanted.name} is ${template.status}. Its messages fail until Meta approves it; re-run this command to check.`,
         );
       }
@@ -149,7 +174,7 @@ export const run = internalAction({
         endpoint = await call(config, "POST", "/webhookEndpoints", {
           url,
           enabledEvents: WEBHOOK_EVENTS,
-          description: "Los Sabios: estado de las confirmaciones de reserva",
+          description: "Los Sabios: estado de las confirmaciones de reservas y pedidos",
           status: "active",
         });
         report.webhookCreated = true;
@@ -193,16 +218,29 @@ function variablesOf(body: string): string {
   return `{{1}}-{{${count}}}`;
 }
 
+/** A template as the code has it (`confirmationTemplate.ts`, `orderTemplates.ts`). */
+type WantedTemplate = {
+  name: string;
+  header: string;
+  body: string;
+  components: unknown[];
+  button: { text: string; url: string };
+  /** Where its text lives, for the messages. */
+  source: string;
+  /** How to replace it once approved, for the messages. */
+  renameHint: string;
+};
+
 /** True when YCloud's copy of the template has the same header, body and button. */
-function matchesCode(template: any, body: string): boolean {
+function matchesCode(template: any, wanted: WantedTemplate): boolean {
   const components: any[] = template.components ?? [];
   const component = (type: string) => components.find((c) => String(c.type).toUpperCase() === type);
   const button = component("BUTTONS")?.buttons?.[0];
   return (
-    component("HEADER")?.text === CONFIRMATION_TEMPLATE_HEADER &&
-    component("BODY")?.text === body &&
+    component("HEADER")?.text === wanted.header &&
+    component("BODY")?.text === wanted.body &&
     String(button?.type).toUpperCase() === "URL" &&
-    button?.text === CANCEL_BUTTON_TEXT &&
-    button?.url === CANCEL_BUTTON_URL
+    button?.text === wanted.button.text &&
+    button?.url === wanted.button.url
   );
 }

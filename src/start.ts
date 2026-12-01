@@ -61,6 +61,11 @@ export const startInstance = createStart(() => ({
         process.env.NODE_ENV === "development"
           ? `http://localhost:${devPort}`
           : "",
+        // A dev server opened from another machine through a proxy, e.g.
+        // `tailscale serve` (DEV_PUBLIC_ORIGIN=https://<machine>.ts.net:8443).
+        process.env.NODE_ENV === "development"
+          ? (process.env.DEV_PUBLIC_ORIGIN ?? "")
+          : "",
       ],
     }),
   ],

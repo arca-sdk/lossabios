@@ -1,0 +1,100 @@
+/**
+ * When a Christmas order (/navidad) is picked up, and until when orders are
+ * taken. Shared by the page and the Convex backend; free of React and of
+ * Convex server imports.
+ *
+ * Every order is picked up on Christmas Eve, from 11:30 to 17:00, in
+ * half-hour slots. The restaurant closes at 15:00 that day, and someone
+ * stays until 17:00 to hand the orders out. Orders are taken up to
+ * `ORDERS_LAST_DATE`, which gives the kitchen its notice.
+ *
+ * The closures the staff set in /admin are about tables and don't apply: the
+ * orders are handed out even if the dining room is closed that day.
+ */
+import {
+  RESTAURANT_UTC_OFFSET_MINUTES,
+  formatLongDate,
+  isPastSlot,
+  parseISODate,
+  restaurantNow,
+  validateStaffDate,
+  type RestaurantClock,
+} from "./reservationRules";
+
+/** Christmas Eve 2026, a Thursday: the day orders are picked up. */
+export const PICKUP_DATE = "2026-12-24";
+/** The last day to order, a Friday, in the restaurant's calendar. */
+export const ORDERS_LAST_DATE = "2026-12-18";
+
+/** Each slot is the start of a half hour; the last one ends at 17:00. */
+export const PICKUP_SLOTS: readonly string[] = [
+  "11:30",
+  "12:00",
+  "12:30",
+  "13:00",
+  "13:30",
+  "14:00",
+  "14:30",
+  "15:00",
+  "15:30",
+  "16:00",
+  "16:30",
+];
+/** The slots, as the pages say them. */
+export const PICKUP_HOURS = "de 11:30 a 17:00";
+
+export type Pickup = { date: string; time: string };
+
+export const ORDERS_CLOSED_MESSAGE =
+  "Ya no tomamos pedidos de Navidad online. Escribinos por WhatsApp y vemos si podemos ayudarte.";
+
+/** Whether orders are still taken at `nowMs`: through `ORDERS_LAST_DATE`. */
+export function ordersOpen(nowMs: number): boolean {
+  return restaurantNow(nowMs).date <= ORDERS_LAST_DATE;
+}
+
+/** When the slot starts, in ms since the epoch; null for a malformed one. */
+export function pickupStartMs(date: string, time: string): number | null {
+  const day = parseISODate(date);
+  const clock = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time);
+  if (!day || !clock) return null;
+  return (
+    Date.UTC(day.year, day.month - 1, day.day, Number(clock[1]), Number(clock[2])) -
+    RESTAURANT_UTC_OFFSET_MINUTES * 60_000
+  );
+}
+
+/**
+ * Checks the time a customer picked, on `PICKUP_DATE`. Returns a Spanish
+ * message for the customer, or undefined when it is fine.
+ */
+export function validatePickupTime(time: string): string | undefined {
+  if (!time) return "Elegí el horario de retiro.";
+  if (!PICKUP_SLOTS.includes(time)) return "Elegí un horario de la lista.";
+  return undefined;
+}
+
+/**
+ * A pickup the staff set in /admin, after agreeing it with the customer:
+ * any slot from now on, on Christmas Eve or, as an exception, another day
+ * the restaurant opens.
+ */
+export function validateStaffPickup(
+  date: string,
+  time: string,
+  clock: RestaurantClock,
+): { field: "date" | "time"; message: string } | undefined {
+  const dateError = validateStaffDate(date, clock);
+  if (dateError) return { field: "date", message: dateError };
+  if (!time) return { field: "time", message: "Elegí el horario de retiro." };
+  if (!PICKUP_SLOTS.includes(time)) return { field: "time", message: "Elegí un horario de la lista." };
+  if (isPastSlot(date, time, clock)) {
+    return { field: "time", message: "Ese horario ya pasó. Elegí uno más tarde u otro día." };
+  }
+  return undefined;
+}
+
+/** "jueves 24/12/2026 a las 13:00 hs". */
+export function formatPickup(pickup: Pickup): string {
+  return `${formatLongDate(pickup.date)} a las ${pickup.time} hs`;
+}

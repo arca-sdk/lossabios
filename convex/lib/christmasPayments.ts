@@ -1,0 +1,146 @@
+/**
+ * Where a Christmas order's payment stands. Shared by the backend, which
+ * stores the result on the order, and by the pages that word it; free of
+ * React and of Convex server imports.
+ *
+ * Customers pay with Mercado Pago Checkout Pro. When one can't and agrees a
+ * bank transfer on WhatsApp, the staff move the order to a transfer in
+ * /admin and mark it as received when it arrives. An order can go
+ * through several Mercado Pago checkouts (one ends with a rejected card or
+ * expires, and paying again opens another), so every checkout Mercado Pago
+ * reports is kept and the status is derived from all of them.
+ */
+
+export type PaymentMethod = "mercadopago" | "transfer";
+
+/**
+ * - unpaid: nothing paid yet (checkout not finished, transfer not received).
+ * - in_process: Mercado Pago is still deciding.
+ * - paid: approved for the order's total, or the transfer was received.
+ * - rejected: a Mercado Pago payment failed; the customer can retry.
+ * - refunded: the payment was returned.
+ * - review: someone has to look at it in Mercado Pago (a payment for another
+ *   amount or partly refunded, a chargeback, or a status this doesn't know).
+ */
+export type PaymentStatus = "unpaid" | "in_process" | "paid" | "rejected" | "refunded" | "review";
+
+/**
+ * What is kept of each checkout, from `GET /v1/orders/{id}`. Mercado Pago
+ * calls it an order (`lib/mercadoPago.ts`).
+ */
+export type MercadoPagoCheckout = {
+  /** `ORD01J49MMW3SSBK5PSV3DFR32959`. */
+  id: string;
+  /**
+   * Mercado Pago's own status: created, processing, processed, failed,
+   * refunded, canceled, expired, charged_back, action_required.
+   */
+  status: string;
+  /** accredited, partially_refunded, rejected_by_issuer… */
+  statusDetail?: string;
+  /** What the checkout charges, `total_amount`. */
+  amount: number;
+  currency: string;
+  /** Mercado Pago's `last_updated_date`, in ms; orders the updates. */
+  lastUpdated: number;
+};
+
+/** Checkout ids are `ORD` and capitals or digits; anything else never reaches the API. */
+export function isCheckoutId(value: string): boolean {
+  return /^ORD[0-9A-Z]{8,60}$/.test(value);
+}
+
+/** Plenty for the retries of one order. */
+const MAX_CHECKOUTS_KEPT = 20;
+
+/** Statuses of checkouts that ended without moving money: nothing to pay there any more. */
+const ENDED_STATUSES = ["failed", "canceled", "expired"];
+
+/** A checkout nobody can pay any more, and nobody paid. */
+export function hasEnded(checkout: Pick<MercadoPagoCheckout, "status">): boolean {
+  return ENDED_STATUSES.includes(checkout.status);
+}
+
+/** Open or ended: no money moved. */
+function movedNoMoney(checkout: MercadoPagoCheckout): boolean {
+  return checkout.status === "created" || hasEnded(checkout);
+}
+
+export function mercadoPagoStatus(
+  checkouts: readonly MercadoPagoCheckout[],
+  total: number,
+): PaymentStatus {
+  const any = (...statuses: string[]) => checkouts.some((c) => statuses.includes(c.status));
+  // A partial refund keeps the checkout "processed", with that detail: no
+  // longer the whole order, so it goes to review.
+  const paidInFull = (c: MercadoPagoCheckout) =>
+    c.status === "processed" &&
+    c.statusDetail !== "partially_refunded" &&
+    c.currency === "ARS" &&
+    c.amount === total;
+  if (checkouts.some(paidInFull)) return "paid";
+  // `action_required` is a payment authorized and waiting; the checkouts
+  // made here capture by themselves, so it only passes through.
+  const known = ["processing", "action_required", "refunded"];
+  if (checkouts.some((c) => !movedNoMoney(c) && !known.includes(c.status))) return "review";
+  if (any("processing", "action_required")) return "in_process";
+  if (any("refunded")) return "refunded";
+  return any("failed") ? "rejected" : "unpaid";
+}
+
+export function paymentStatusOf(order: {
+  paymentMethod: PaymentMethod;
+  transferPaidAt?: number;
+  checkouts: readonly MercadoPagoCheckout[];
+  total: number;
+}): PaymentStatus {
+  if (order.transferPaidAt !== undefined) return "paid";
+  const status = mercadoPagoStatus(order.checkouts, order.total);
+  // Failed card attempts don't concern a customer who switched to a transfer.
+  if (order.paymentMethod === "transfer" && (status === "unpaid" || status === "rejected")) {
+    return "unpaid";
+  }
+  return status;
+}
+
+/** How an order is paid can change until a payment is under way. */
+export function canChangePaymentMethod(status: PaymentStatus): boolean {
+  return status === "unpaid" || status === "rejected";
+}
+
+/**
+ * `checkouts` with `next` in place of the checkout with its id. Returns null
+ * when `next` is older than what is stored: Mercado Pago's notifications can
+ * be answered out of order, and an older "processing" must not undo a
+ * "processed".
+ *
+ * Past `MAX_CHECKOUTS_KEPT`, the oldest that moved no money go first: one
+ * that did, or still may, is always kept.
+ */
+export function withCheckout(
+  checkouts: readonly MercadoPagoCheckout[],
+  next: MercadoPagoCheckout,
+): MercadoPagoCheckout[] | null {
+  const current = checkouts.find((c) => c.id === next.id);
+  if (current && current.lastUpdated > next.lastUpdated) return null;
+  const kept = [...checkouts.filter((c) => c.id !== next.id), next];
+  while (kept.length > MAX_CHECKOUTS_KEPT) {
+    const oldestIdle = kept.findIndex((c) => c.id !== next.id && movedNoMoney(c));
+    if (oldestIdle === -1) break;
+    kept.splice(oldestIdle, 1);
+  }
+  return kept;
+}
+
+/**
+ * How many times the order was paid: Mercado Pago checkouts that were paid
+ * (each takes one payment) plus a received transfer. More than one means a
+ * payment has to be returned.
+ */
+export function timesPaid(order: {
+  transferPaidAt?: number;
+  checkouts: readonly MercadoPagoCheckout[];
+}): number {
+  const paid = order.checkouts.filter((c) => c.status === "processed").length;
+  return paid + (order.transferPaidAt !== undefined ? 1 : 0);
+}

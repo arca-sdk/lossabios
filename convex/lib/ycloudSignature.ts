@@ -5,11 +5,10 @@
  *
  * Uses Web Crypto only, so it runs in Convex's default runtime and in Node.
  */
+import { bytesToHex, encoder, hexToBytes, hmacKey } from "./hmac";
 
 /** Reject events signed more than 5 minutes away from our clock (replays). */
 const TOLERANCE_SECONDS = 300;
-
-const encoder = new TextEncoder();
 
 export async function verifyYCloudSignature(
   rawBody: Uint8Array,
@@ -58,31 +57,9 @@ export async function signYCloudPayload(
   return `t=${timestampSeconds},s=${bytesToHex(mac)}`;
 }
 
-function hmacKey(secret: string, usages: KeyUsage[]): Promise<CryptoKey> {
-  return crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    usages,
-  );
-}
-
 function concat(a: Uint8Array, b: Uint8Array): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(a.length + b.length);
   out.set(a, 0);
   out.set(b, a.length);
   return out;
-}
-
-function hexToBytes(hex: string): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < out.length; i++) {
-    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  }
-  return out;
-}
-
-function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }

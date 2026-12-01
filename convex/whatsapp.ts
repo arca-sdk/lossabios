@@ -1,10 +1,11 @@
 import { v } from "convex/values";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { applyOrderMessageStatus } from "./christmasWhatsapp";
 import { whatsappStatus } from "./schema";
 import { newCancelToken } from "./lib/cancelLink";
 import { confirmationMessage } from "./lib/confirmationTemplate";
-import { describeMessageError, readYCloudConfig, sendTemplateMessage } from "./lib/ycloud";
+import { describeMessageError, readSending, sendTemplateMessage } from "./lib/ycloud";
 import { mergeWhatsappStatus, parseYCloudStatus, type WhatsappStatus } from "./lib/whatsappStatus";
 
 /** Delays before the 2nd and 3rd attempt when YCloud is down or throttling. */
@@ -28,9 +29,9 @@ export const sendConfirmation = internalAction({
     // Only queued bookings still need a message (guards against re-runs).
     if (reservation.whatsapp.status !== "queued") return;
 
-    const config = readYCloudConfig();
-    if (!config) {
-      console.warn("YCLOUD_API_KEY is not set; skipping WhatsApp confirmation.");
+    const sending = readSending();
+    if (sending.kind === "off") {
+      console.warn(`${sending.reason}; skipping WhatsApp confirmation.`);
       await ctx.runMutation(internal.whatsapp.recordSendResult, {
         reservationId,
         status: "not_configured",
@@ -48,6 +49,7 @@ export const sendConfirmation = internalAction({
         token: newCancelToken(),
       }));
     if (!cancelToken) return; // Deleted in the meantime.
+    const { config } = sending;
 
     const attempts = reservation.whatsapp.attempts + 1;
     const message = confirmationMessage(reservation);
@@ -56,7 +58,7 @@ export const sendConfirmation = internalAction({
       externalId: reservationId,
       templateName: message.withNotes ? config.notesTemplateName : config.templateName,
       parameters: message.parameters,
-      cancelToken,
+      buttonParameter: cancelToken,
     });
 
     if (result.kind === "ok") {
@@ -143,7 +145,10 @@ export const recordSendResult = internalMutation({
   },
 });
 
-/** Applies a `whatsapp.message.updated` webhook from YCloud (see http.ts). */
+/**
+ * Applies a `whatsapp.message.updated` webhook from YCloud (see http.ts) to
+ * the booking or Christmas order whose message it is.
+ */
 export const applyStatusUpdate = internalMutation({
   args: {
     messageId: v.string(),
@@ -164,7 +169,17 @@ export const applyStatusUpdate = internalMutation({
       const id = ctx.db.normalizeId("reservations", args.externalId);
       reservation = id ? await ctx.db.get(id) : null;
     }
-    if (!reservation) return; // A message this app didn't send (e.g. from the phone).
+    if (!reservation) {
+      // A Christmas order's message, or one this app didn't send (e.g. from
+      // the phone), which is ignored.
+      await applyOrderMessageStatus(ctx, {
+        messageId: args.messageId,
+        externalId: args.externalId,
+        status: next,
+        error: args.error,
+      });
+      return;
+    }
 
     const current = reservation.whatsapp;
     const status: WhatsappStatus = mergeWhatsappStatus(current.status, next);

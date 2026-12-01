@@ -21,7 +21,7 @@ export const RESTAURANT_NAME = "Los Sabios";
  * "already past" are computed with a fixed offset. That keeps the result the
  * same in the customer's browser, wherever they are, and in Convex (UTC).
  */
-const RESTAURANT_UTC_OFFSET_MINUTES = -3 * 60;
+export const RESTAURANT_UTC_OFFSET_MINUTES = -3 * 60;
 
 export const ALL_SLOTS: readonly string[] = [...LUNCH_SLOTS, ...DINNER_SLOTS];
 

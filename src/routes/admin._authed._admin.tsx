@@ -12,6 +12,7 @@ export const Route = createFileRoute("/admin/_authed/_admin")({
 const navLinks = [
   { to: "/admin", label: "Reservas" },
   { to: "/admin/cierres", label: "Cierres" },
+  { to: "/admin/navidad", label: "Navidad" },
 ] as const;
 
 /** Where the owner adds and removes the staff; only admins see it. */

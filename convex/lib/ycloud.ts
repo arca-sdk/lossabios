@@ -40,6 +40,38 @@ export function readYCloudConfig(
   };
 }
 
+/**
+ * Whether this deployment sends messages, and with what. Every message is
+ * paid, so a local dev deployment only sends with `WHATSAPP_SEND=on`; any
+ * other sends unless `WHATSAPP_SEND=off`. Without `YCLOUD_API_KEY` none can.
+ *
+ * Only sending is switched: setting up templates and webhooks
+ * (`ycloudSetup.ts`) reads the key with `readYCloudConfig`.
+ */
+export function readSending(
+  env: Record<string, string | undefined> = process.env,
+): { kind: "on"; config: YCloudConfig } | { kind: "off"; reason: string } {
+  const setting = env.WHATSAPP_SEND?.trim().toLowerCase();
+  if (setting === "off") return { kind: "off", reason: "WHATSAPP_SEND is off" };
+  if (setting !== "on" && isLocalDeployment(env.CONVEX_CLOUD_URL)) {
+    return {
+      kind: "off",
+      reason: "local dev deployments don't send WhatsApp (set WHATSAPP_SEND=on to send)",
+    };
+  }
+  const config = readYCloudConfig(env);
+  return config ? { kind: "on", config } : { kind: "off", reason: "YCLOUD_API_KEY is not set" };
+}
+
+/** `convex dev`'s local backend serves `CONVEX_CLOUD_URL` from this machine. */
+function isLocalDeployment(cloudUrl: string | undefined): boolean {
+  try {
+    return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(cloudUrl ?? "").hostname);
+  } catch {
+    return false;
+  }
+}
+
 export type YCloudResponse =
   | { kind: "ok"; status: number; body: any }
   /** A 2xx whose body broke off or stalled: YCloud acted, but its answer is lost. */
@@ -132,7 +164,7 @@ function errorMessage(error: unknown): string {
  * YCloud's queued endpoint (`POST /whatsapp/messages`) suits bulk sends:
  * it absorbs bursts and applies unsubscribe/block lists. Neither endpoint
  * confirms delivery; that arrives through the `whatsapp.message.updated`
- * webhook. `externalId` lets those webhooks find the booking.
+ * webhook. `externalId` lets those webhooks find the booking or order.
  */
 export async function sendTemplateMessage(
   config: YCloudConfig,
@@ -141,8 +173,11 @@ export async function sendTemplateMessage(
     externalId: string;
     templateName: string;
     parameters: string[];
-    /** Ends the link of the template's "Cancelar reserva" button. */
-    cancelToken: string;
+    /**
+     * Ends the link of the template's URL button: a booking's cancel token
+     * ("Cancelar reserva"), or an order's token ("Ver pedido").
+     */
+    buttonParameter: string;
   },
 ): Promise<Exclude<YCloudResponse, { kind: "unreadable" }>> {
   const result = await ycloudRequest(config, "POST", "/whatsapp/messages/sendDirectly", {
@@ -162,7 +197,7 @@ export async function sendTemplateMessage(
           type: "button",
           sub_type: "url",
           index: 0,
-          parameters: [{ type: "text", text: message.cancelToken }],
+          parameters: [{ type: "text", text: message.buttonParameter }],
         },
       ],
     },
