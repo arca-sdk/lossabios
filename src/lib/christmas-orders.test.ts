@@ -24,7 +24,7 @@ const order = {
 describe("orderChatMessage", () => {
   it("asks for the transfer, saying the order", () => {
     expect(orderChatMessage(order)).toBe(
-      "¡Hola! Hice un pedido navideño a nombre de María: 1 × Menú navideño de sushi, 1 × Picada Bombay navideña (versión vegana). Total: $150.000. Quiero coordinar la transferencia. Lo retiro el jueves 24/12/2026 a las 13:00 hs.",
+      "¡Hola! Hice un pedido navideño a nombre de María: 1 × Menú navideño de sushi, 1 × Sabia picada navideña (versión vegana). Total: $150.000. Quiero coordinar la transferencia. Lo retiro el jueves 24/12/2026 a las 13:00 hs.",
     );
   });
 
@@ -39,10 +39,10 @@ describe("orderChatMessage", () => {
 describe("typedOrderMessage", () => {
   it("repeats what was typed", () => {
     expect(typedOrderMessage(order.lines, order.pickup, "La página falló.")).toBe(
-      "¡Hola! Quería hacer un pedido navideño: 1 × Menú navideño de sushi, 1 × Picada Bombay navideña (versión vegana). Retiro: jueves 24/12/2026 a las 13:00 hs. La página falló.",
+      "¡Hola! Quería hacer un pedido navideño: 1 × Menú navideño de sushi, 1 × Sabia picada navideña (versión vegana). Retiro: jueves 24/12/2026 a las 13:00 hs. La página falló.",
     );
     expect(typedOrderMessage(order.lines, null, "La página falló.")).toBe(
-      "¡Hola! Quería hacer un pedido navideño: 1 × Menú navideño de sushi, 1 × Picada Bombay navideña (versión vegana). La página falló.",
+      "¡Hola! Quería hacer un pedido navideño: 1 × Menú navideño de sushi, 1 × Sabia picada navideña (versión vegana). La página falló.",
     );
     expect(typedOrderMessage([], null, "La página falló.")).toBe(
       "¡Hola! Quería hacer un pedido navideño. La página falló.",
@@ -118,7 +118,7 @@ describe("kitchenTotals", () => {
     ).toEqual([
       { name: "Menú navideño de sushi (versión vegana)", quantity: 1 },
       { name: "Menú navideño chino", quantity: 3 },
-      { name: "Picada Bombay navideña", quantity: 3 },
+      { name: "Sabia picada navideña", quantity: 3 },
     ]);
   });
 });

@@ -46,9 +46,9 @@ describe("prices", () => {
 
 describe("names", () => {
   it("says the version", () => {
-    expect(lineName({ combo: "bombay", vegan: false })).toBe("Picada Bombay navideña");
+    expect(lineName({ combo: "bombay", vegan: false })).toBe("Sabia picada navideña");
     expect(lineName({ combo: "bombay", vegan: true })).toBe(
-      "Picada Bombay navideña (versión vegana)",
+      "Sabia picada navideña (versión vegana)",
     );
     expect(formatLine({ combo: "chino", vegan: true, quantity: 2 })).toBe(
       "2 × Menú navideño chino (versión vegana)",
