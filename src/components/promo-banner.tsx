@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useLocation } from "@tanstack/react-router";
 
 import { isDismissed, markDismissed } from "./promos/cookies";
 import { PROMOS } from "./promos/promos";
@@ -10,13 +11,15 @@ const MAX_TIMEOUT_MS = 2 ** 31 - 1;
  *
  * A promo is eligible when:
  *   1. Its dismissal cookie is not set, AND
- *   2. The current time is within its optional `startsAt` / `endsAt` window.
+ *   2. The current time is within its optional `startsAt` / `endsAt` window, AND
+ *   3. It isn't hidden on the page at `pathname` (`hiddenOn`).
  *
  * Returns `null` if no promo is eligible right now.
  */
-function pickNextPromoId(): string | null {
+function pickNextPromoId(pathname: string): string | null {
   const now = Date.now();
   const next = PROMOS.find((p) => {
+    if (p.hiddenOn?.(pathname)) return false;
     if (isDismissed(p.id)) return false;
     if (p.startsAt && p.startsAt.getTime() > now) return false;
     if (p.endsAt && p.endsAt.getTime() < now) return false;
@@ -40,10 +43,12 @@ function pickNextPromoId(): string | null {
  */
 export function PromoBanner() {
   const [activeId, setActiveId] = useState<string | null>(null);
+  const pathname = useLocation({ select: (location) => location.pathname });
 
+  // Picked again on each page: a promo can be hidden on some of them.
   useEffect(() => {
-    setActiveId(pickNextPromoId());
-  }, []);
+    setActiveId(pickNextPromoId(pathname));
+  }, [pathname]);
 
   // Re-pick once the active promo expires, so tabs left open don't keep
   // showing it past its `endsAt`.
@@ -55,7 +60,7 @@ export function PromoBanner() {
       // +1ms because `endsAt` is inclusive.
       const remaining = endsAt.getTime() - Date.now() + 1;
       if (remaining <= 0) {
-        setActiveId(pickNextPromoId());
+        setActiveId(pickNextPromoId(pathname));
         return;
       }
       // `setTimeout` can't wait longer than ~24.8 days, so chain timers for
@@ -64,7 +69,7 @@ export function PromoBanner() {
     };
     scheduleExpiry();
     return () => clearTimeout(timer);
-  }, [activeId]);
+  }, [activeId, pathname]);
 
   if (activeId === null) return null;
   const promo = PROMOS.find((p) => p.id === activeId);
@@ -72,6 +77,6 @@ export function PromoBanner() {
 
   return promo.render(() => {
     markDismissed(promo.id, promo.dismissDays);
-    setActiveId(pickNextPromoId());
+    setActiveId(pickNextPromoId(pathname));
   });
 }

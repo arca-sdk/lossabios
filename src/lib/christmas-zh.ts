@@ -25,6 +25,12 @@ export function formatLongDateZh(date: string): string {
   return `${formatDateZh(date)}（星期${WEEKDAYS_ZH[weekday]}）`;
 }
 
+/** `2026-12-13` → `13/12`, for the Spanish beside it. */
+export function formatDayMonth(date: string): string {
+  const parsed = parseISODate(date);
+  return parsed ? `${parsed.day}/${parsed.month}` : date;
+}
+
 /**
  * The form's checks answer in Spanish (they are shared with the backend and
  * with /reserva); this is what each one says in Chinese. The test next to

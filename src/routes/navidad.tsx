@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Gift,
   Loader2,
   MapPin,
   Minus,
@@ -31,10 +32,12 @@ import {
   type OrderLine,
 } from "../../convex/lib/christmasMenu";
 import {
+  COUPON_BEFORE_DATE,
   ORDERS_LAST_DATE,
   PICKUP_DATE,
   PICKUP_HOURS,
   PICKUP_SLOTS,
+  couponOffered,
   ordersOpen,
   validatePickupTime,
   type Pickup,
@@ -82,7 +85,12 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { buildWhatsappUrl } from "@/lib/booking";
 import { typedOrderMessage } from "@/lib/christmas-orders";
-import { formatLongDateZh, localizeMessage } from "@/lib/christmas-zh";
+import {
+  formatDateZh,
+  formatDayMonth,
+  formatLongDateZh,
+  localizeMessage,
+} from "@/lib/christmas-zh";
 import { useLang, type Lang } from "@/lib/lang";
 import { TimeoutError, withTimeout } from "@/lib/with-timeout";
 import { cn } from "@/lib/utils";
@@ -260,6 +268,7 @@ function Navidad() {
   // The restaurant's "now" decides whether orders are still taken;
   // `christmasOrders.place` checks it again.
   const open = useMemo(() => ordersOpen(Date.now()), []);
+  const coupon = useMemo(() => couponOffered(Date.now()), []);
 
   // The tab's title is part of the prerendered page, in Spanish.
   const lang = useLang();
@@ -315,10 +324,33 @@ function Navidad() {
           <Es>Pedidos hasta el {formatLongDate(ORDERS_LAST_DATE)}.</Es>
           <Zh>預訂截止日：{formatLongDateZh(ORDERS_LAST_DATE)}</Zh>
         </p>
+        {open && coupon && <CouponNotice />}
       </header>
 
       {open ? <OrderForm /> : <OrdersClosed />}
     </BookingPageShell>
+  );
+}
+
+/**
+ * The gift for ordering early, in the flyer's red and gold. The banner on
+ * the other pages says the same (`promos/navidad-promo.tsx`); it isn't shown
+ * here, where this takes its place.
+ */
+function CouponNotice() {
+  return (
+    <p className="mx-auto mt-5 flex max-w-md items-center gap-3 rounded-xl border border-[#c9a04e]/60 bg-[#fdf6df]/90 px-4 py-3 text-left text-sm text-[#8a1c1c] shadow-sm">
+      <Gift className="size-6 shrink-0" aria-hidden="true" />
+      <strong className="font-bold">
+        <Es>
+          Pedí antes del {formatDayMonth(COUPON_BEFORE_DATE)} y llevate un
+          voucher 2x1.
+        </Es>
+        <Zh>
+          {formatDateZh(COUPON_BEFORE_DATE)}前預訂，贈送一張 2x1 優惠餐券。
+        </Zh>
+      </strong>
+    </p>
   );
 }
 

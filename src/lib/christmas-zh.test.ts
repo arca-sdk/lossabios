@@ -6,6 +6,7 @@ import { normalizeWhatsappNumber } from "../../convex/lib/phone";
 import { NAME_MAX_LENGTH, validateName } from "../../convex/lib/reservationRules";
 import {
   formatDateZh,
+  formatDayMonth,
   formatLongDateZh,
   localizeMessage,
   messageZh,
@@ -16,6 +17,7 @@ describe("dates", () => {
     expect(formatDateZh("2026-12-13")).toBe("12月13日");
     expect(formatLongDateZh("2026-12-24")).toBe("12月24日（星期四）");
     expect(formatLongDateZh("2026-12-20")).toBe("12月20日（星期日）");
+    expect(formatDayMonth("2026-12-13")).toBe("13/12");
   });
 });
 

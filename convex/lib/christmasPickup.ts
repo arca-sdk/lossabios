@@ -26,6 +26,12 @@ export const PICKUP_DATE = "2026-12-24";
 /** The last day to order, a Monday, in the restaurant's calendar: the flyer's date. */
 export const ORDERS_LAST_DATE = "2026-12-21";
 
+/**
+ * An order placed before this day, in the restaurant's calendar, gets a 2x1
+ * coupon as a gift ("12月13日前預訂" on the flyer): the 12th is the last day.
+ */
+export const COUPON_BEFORE_DATE = "2026-12-13";
+
 /** Each slot is the start of a half hour; the last one ends at 17:00. */
 export const PICKUP_SLOTS: readonly string[] = [
   "11:30",
@@ -51,6 +57,11 @@ export const ORDERS_CLOSED_MESSAGE =
 /** Whether orders are still taken at `nowMs`: through `ORDERS_LAST_DATE`. */
 export function ordersOpen(nowMs: number): boolean {
   return restaurantNow(nowMs).date <= ORDERS_LAST_DATE;
+}
+
+/** Whether an order placed at `nowMs` still gets the 2x1 coupon. */
+export function couponOffered(nowMs: number): boolean {
+  return restaurantNow(nowMs).date < COUPON_BEFORE_DATE;
 }
 
 /** When the slot starts, in ms since the epoch; null for a malformed one. */

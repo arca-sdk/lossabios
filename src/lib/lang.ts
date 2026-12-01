@@ -1,6 +1,6 @@
 /**
  * The site's two languages: Spanish, and Chinese for the pages that have it
- * (/navidad).
+ * (/navidad and the banner that leads to it).
  *
  * The public pages are prerendered once, in both languages, and a script in
  * the page's head (`LANG_INIT_SCRIPT`) picks the visitor's language before
