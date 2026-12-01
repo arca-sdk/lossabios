@@ -603,14 +603,18 @@ export const endCheckout = internalAction({
     }
     const result = await cancelCheckout(config, checkoutId, crypto.randomUUID());
     if (result.kind === "ok") return;
+    let retry: boolean;
     if (result.kind === "in_use") {
-      await syncMercadoPagoCheckout(ctx, checkoutId);
-      return;
+      // The lookup can fail too. A later attempt gets "in use" again and
+      // looks it up again.
+      retry = (await syncMercadoPagoCheckout(ctx, checkoutId)) === "error";
+    } else {
+      console.error(
+        `Ending Mercado Pago checkout ${checkoutId} failed (attempt ${attempt}): ${result.message}`,
+      );
+      retry = result.retryable;
     }
-    console.error(
-      `Ending Mercado Pago checkout ${checkoutId} failed (attempt ${attempt}): ${result.message}`,
-    );
-    if (result.retryable && attempt <= END_RETRY_DELAYS_MS.length) {
+    if (retry && attempt <= END_RETRY_DELAYS_MS.length) {
       await ctx.scheduler.runAfter(
         END_RETRY_DELAYS_MS[attempt - 1],
         internal.christmasOrders.endCheckout,
