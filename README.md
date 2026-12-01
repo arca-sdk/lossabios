@@ -140,6 +140,18 @@ are picked up on Thursday 24/12, from 11:30 to 17:00 in half-hour slots (the
 restaurant closes at 15:00 that day; someone stays to hand them out).
 Customers pay with Mercado Pago (Checkout Pro, through its Orders API).
 
+The page is in Spanish and, for Chinese readers, in Traditional Chinese,
+one language at a time. Which one is decided in this order: `?lang=zh` or
+`?lang=es` in the address, the visitor's own choice with the switch on the
+page, the browser's languages, and Spanish (`src/lib/lang.ts`). The order's
+page and the rest of the site are in Spanish only.
+
+An order placed before 13/12 gets a 2x1 voucher as a gift. A banner on the
+other public pages and a notice on `/navidad` announce it until the end of
+12/12 (`src/components/promos/`); from then until orders close the banner
+gives the last day to order. The site only announces the voucher: an order
+doesn't record it, so the staff tell by the day it was placed.
+
 ```
 form ──► christmasOrders.place (action: validate, save, open the checkout)
    └─ Mercado Pago ──► checkout ──► back to /navidad/pedido/<token>

@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Gift,
   Loader2,
   MapPin,
   Minus,
@@ -25,15 +26,18 @@ import {
   MAX_QUANTITY_PER_LINE,
   formatLine,
   formatPrice,
+  lineNameZh,
   orderTotal,
   type ComboId,
   type OrderLine,
 } from "../../convex/lib/christmasMenu";
 import {
+  COUPON_BEFORE_DATE,
   ORDERS_LAST_DATE,
   PICKUP_DATE,
   PICKUP_HOURS,
   PICKUP_SLOTS,
+  couponOffered,
   ordersOpen,
   validatePickupTime,
   type Pickup,
@@ -54,6 +58,7 @@ import {
   brandAccent,
   brandText,
 } from "@/components/booking-page";
+import { Es, LangSwitch, Zh } from "@/components/lang";
 import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
@@ -80,10 +85,18 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { buildWhatsappUrl } from "@/lib/booking";
 import { typedOrderMessage } from "@/lib/christmas-orders";
+import {
+  formatDateZh,
+  formatDayMonth,
+  formatLongDateZh,
+  localizeMessage,
+} from "@/lib/christmas-zh";
+import { useLang, type Lang } from "@/lib/lang";
 import { TimeoutError, withTimeout } from "@/lib/with-timeout";
 import { cn } from "@/lib/utils";
 
 const TITLE = "Menú navideño para llevar - Los Sabios";
+const TITLE_ZH = "聖誕外帶套餐 - Los Sabios";
 const DESCRIPTION =
   "Pedí el menú navideño de Los Sabios para llevar: sushi, menú chino y picada, también en versión vegana.";
 
@@ -110,6 +123,8 @@ export const Route = createFileRoute("/navidad")({
  * ------------------------------------------------------------------------ */
 
 const RESTAURANT_ADDRESS = "Av. Corrientes 3733, CABA";
+/** `PICKUP_HOURS`, for the Chinese. */
+const PICKUP_HOURS_ZH = `${PICKUP_SLOTS[0]} 至 17:00`;
 
 /**
  * How long to wait for the order to be saved. Opening Mercado Pago's
@@ -118,6 +133,9 @@ const RESTAURANT_ADDRESS = "Av. Corrientes 3733, CABA";
 const SUBMIT_TIMEOUT_MS = 20_000;
 const NO_ANSWER_MESSAGE =
   "No pudimos comunicarnos con el restaurante para guardar tu pedido. Revisá tu conexión e intentá de nuevo, o escribinos por WhatsApp.";
+/** For Chinese readers, before whatever a failed submit says: that may come from the backend, in Spanish only. */
+const SUBMIT_ERROR_ZH =
+  "訂單未能送出。請檢查網路後再試一次，或透過 WhatsApp 聯絡我們。";
 const RESTAURANT_MAPS_URL = "https://maps.app.goo.gl/WrFzpjL4uaYg4vf47";
 
 const fieldClass =
@@ -130,6 +148,8 @@ const fieldErrorClass =
   "border-[#a13d2a]/60 focus:border-[#a13d2a]/70 focus:ring-[#a13d2a]/25";
 const errorTextClass = "mt-1 text-xs font-medium text-[#a13d2a]";
 const hintClass = "mt-1 text-xs text-[#7c6344]/70";
+/** A field's label in Chinese, which has no capitals to space out. */
+const labelZhClass = "text-sm tracking-normal";
 const cardClass =
   "border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md";
 
@@ -188,8 +208,27 @@ function getErrorMessage(errors: unknown[]): string | undefined {
   return String(firstError);
 }
 
-function toFieldErrors(error: string | undefined) {
-  return error ? [{ message: error }] : undefined;
+/** The field's error, in the visitor's language. */
+function toFieldErrors(error: string | undefined, lang: Lang) {
+  return error ? [{ message: localizeMessage(error, lang) }] : undefined;
+}
+
+/** The title of one of the form's cards: "1. Elegí tu pedido", "1. 選擇套餐". */
+function StepTitle({
+  step,
+  es,
+  zh,
+}: {
+  step: number;
+  es: string;
+  zh: string;
+}) {
+  return (
+    <CardTitle className={cn("text-xl", brandText)}>
+      {step}. <Es>{es}</Es>
+      <Zh>{zh}</Zh>
+    </CardTitle>
+  );
 }
 
 /** Message for a failed `christmasOrders.place` call. */
@@ -229,10 +268,17 @@ function Navidad() {
   // The restaurant's "now" decides whether orders are still taken;
   // `christmasOrders.place` checks it again.
   const open = useMemo(() => ordersOpen(Date.now()), []);
+  const coupon = useMemo(() => couponOffered(Date.now()), []);
+
+  // The tab's title is part of the prerendered page, in Spanish.
+  const lang = useLang();
+  useEffect(() => {
+    document.title = lang === "zh" ? TITLE_ZH : TITLE;
+  }, [lang]);
 
   return (
-    <BookingPageShell>
-      <div className="mb-6">
+    <BookingPageShell lang={lang === "zh" ? "zh-Hant" : undefined}>
+      <div className="mb-6 flex items-center justify-between gap-3">
         <Link
           to="/menu"
           className={cn(
@@ -241,8 +287,10 @@ function Navidad() {
           )}
         >
           <ArrowLeft className="size-4" aria-hidden="true" />
-          Volver al menú
+          <Es>Volver al menú</Es>
+          <Zh>返回菜單</Zh>
         </Link>
+        <LangSwitch />
       </div>
 
       <header className="mb-10 text-center">
@@ -253,7 +301,8 @@ function Navidad() {
             brandText,
           )}
         >
-          Menú navideño para llevar
+          <Es>Menú navideño para llevar</Es>
+          <Zh>聖誕外帶套餐</Zh>
         </h1>
         <p
           className={cn(
@@ -261,17 +310,47 @@ function Navidad() {
             brandAccent,
           )}
         >
-          Elegí tus combos y pagá con Mercado Pago. Lo retirás el{" "}
-          {formatLongDate(PICKUP_DATE)}, {PICKUP_HOURS}, en{" "}
-          {RESTAURANT_ADDRESS}.
+          <Es>
+            Elegí tus combos y pagá con Mercado Pago. Lo retirás el{" "}
+            {formatLongDate(PICKUP_DATE)}, {PICKUP_HOURS}, en{" "}
+            {RESTAURANT_ADDRESS}.
+          </Es>
+          <Zh>
+            選好套餐後以 Mercado Pago 付款，{formatLongDateZh(PICKUP_DATE)}{" "}
+            {PICKUP_HOURS_ZH} 到店取餐（{RESTAURANT_ADDRESS}）。
+          </Zh>
         </p>
         <p className={cn("mt-2 text-xs", brandAccent)}>
-          Pedidos hasta el {formatLongDate(ORDERS_LAST_DATE)}.
+          <Es>Pedidos hasta el {formatLongDate(ORDERS_LAST_DATE)}.</Es>
+          <Zh>預訂截止日：{formatLongDateZh(ORDERS_LAST_DATE)}</Zh>
         </p>
+        {open && coupon && <CouponNotice />}
       </header>
 
       {open ? <OrderForm /> : <OrdersClosed />}
     </BookingPageShell>
+  );
+}
+
+/**
+ * The gift for ordering early, in the flyer's red and gold. The banner on
+ * the other pages says the same (`promos/navidad-promo.tsx`); it isn't shown
+ * here, where this takes its place.
+ */
+function CouponNotice() {
+  return (
+    <p className="mx-auto mt-5 flex max-w-md items-center gap-3 rounded-xl border border-[#c9a04e]/60 bg-[#fdf6df]/90 px-4 py-3 text-left text-sm text-[#8a1c1c] shadow-sm">
+      <Gift className="size-6 shrink-0" aria-hidden="true" />
+      <strong className="font-bold">
+        <Es>
+          Pedí antes del {formatDayMonth(COUPON_BEFORE_DATE)} y llevate un
+          voucher 2x1.
+        </Es>
+        <Zh>
+          {formatDateZh(COUPON_BEFORE_DATE)}前預訂，贈送一張 2x1 優惠餐券。
+        </Zh>
+      </strong>
+    </p>
   );
 }
 
@@ -280,15 +359,25 @@ function OrdersClosed() {
     <Card className={cardClass}>
       <CardContent className="space-y-3 py-2 text-center">
         <h2 className={cn("text-xl font-bold", brandText)}>
-          Ya cerramos los pedidos de Navidad
+          <Es>Ya cerramos los pedidos de Navidad</Es>
+          <Zh>聖誕預訂已截止</Zh>
         </h2>
         <p className={cn("text-sm", brandAccent)}>
-          ¡Gracias a todos los que pidieron! Si necesitás algo para estas
-          fiestas,{" "}
-          <WhatsappLink message="¡Hola! Quería consultar por el menú navideño.">
-            escribinos por WhatsApp
-          </WhatsappLink>
-          .
+          <Es>
+            ¡Gracias a todos los que pidieron! Si necesitás algo para estas
+            fiestas,{" "}
+            <WhatsappLink message="¡Hola! Quería consultar por el menú navideño.">
+              escribinos por WhatsApp
+            </WhatsappLink>
+            .
+          </Es>
+          <Zh>
+            感謝大家的訂購！如有需要，歡迎
+            <WhatsappLink message="¡Hola! Quería consultar por el menú navideño.">
+              透過 WhatsApp 與我們聯絡
+            </WhatsappLink>
+            。
+          </Zh>
         </p>
       </CardContent>
     </Card>
@@ -397,6 +486,9 @@ function OrderForm() {
   const lines = linesOf(values.quantities);
   const total = orderTotal(lines);
   const busy = isSubmitting || redirecting;
+  // For what can't be written twice on the page: placeholders and the
+  // messages of the checks.
+  const lang = useLang();
 
   return (
     <form
@@ -411,16 +503,23 @@ function OrderForm() {
       {/* ----- 1. The order ----- */}
       <Card className={cardClass}>
         <CardHeader>
-          <CardTitle className={cn("text-xl", brandText)}>
-            1. Elegí tu pedido
-          </CardTitle>
+          <StepTitle step={1} es="Elegí tu pedido" zh="選擇套餐" />
           <CardDescription className={brandAccent}>
-            Todos los combos tienen versión vegana al mismo precio. Si querés
-            saber qué cambia,{" "}
-            <WhatsappLink message="¡Hola! Quería consultar por la versión vegana del menú navideño.">
-              consultanos por WhatsApp
-            </WhatsappLink>
-            .
+            <Es>
+              Todos los combos tienen versión vegana al mismo precio. Si
+              querés saber qué cambia,{" "}
+              <WhatsappLink message="¡Hola! Quería consultar por la versión vegana del menú navideño.">
+                consultanos por WhatsApp
+              </WhatsappLink>
+              .
+            </Es>
+            <Zh>
+              所有套餐皆有純素版本，價格相同。想了解差異，歡迎
+              <WhatsappLink message="¡Hola! Quería consultar por la versión vegana del menú navideño.">
+                透過 WhatsApp 詢問
+              </WhatsappLink>
+              。
+            </Zh>
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -452,7 +551,7 @@ function OrderForm() {
                   ))}
                   {error && (
                     <p role="alert" className={errorTextClass}>
-                      {error}
+                      {localizeMessage(error, lang)}
                     </p>
                   )}
                 </div>
@@ -465,10 +564,16 @@ function OrderForm() {
       {/* ----- 2. Pickup ----- */}
       <Card className={cardClass}>
         <CardHeader>
-          <CardTitle className={cn("text-xl", brandText)}>2. Retiro</CardTitle>
+          <StepTitle step={2} es="Retiro" zh="取餐" />
           <CardDescription className={brandAccent}>
-            Todos los pedidos se retiran el {formatLongDate(PICKUP_DATE)},{" "}
-            {PICKUP_HOURS}, en{" "}
+            <Es>
+              Todos los pedidos se retiran el {formatLongDate(PICKUP_DATE)},{" "}
+              {PICKUP_HOURS}, en{" "}
+            </Es>
+            <Zh>
+              所有訂單皆於 {formatLongDateZh(PICKUP_DATE)} {PICKUP_HOURS_ZH}{" "}
+              到店取餐：
+            </Zh>
             <a
               href={RESTAURANT_MAPS_URL}
               target="_blank"
@@ -477,7 +582,8 @@ function OrderForm() {
             >
               {RESTAURANT_ADDRESS}
             </a>
-            .
+            <Es>.</Es>
+            <Zh>。</Zh>
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -496,7 +602,8 @@ function OrderForm() {
                 <Field data-invalid={Boolean(error)}>
                   <FieldLabel htmlFor={field.name} className={labelClass}>
                     <Clock className="size-4" aria-hidden="true" />
-                    Horario
+                    <Es>Horario</Es>
+                    <Zh className={labelZhClass}>取餐時間</Zh>
                   </FieldLabel>
                   <Select
                     value={field.state.value}
@@ -515,7 +622,9 @@ function OrderForm() {
                       <SelectValue>
                         {field.state.value
                           ? `${field.state.value} hs`
-                          : "Elegí el horario"}
+                          : lang === "zh"
+                            ? "請選擇時間"
+                            : "Elegí el horario"}
                       </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
@@ -529,11 +638,12 @@ function OrderForm() {
                   <FieldError
                     id="time-error"
                     className={errorTextClass}
-                    errors={toFieldErrors(error)}
+                    errors={toFieldErrors(error, lang)}
                   />
                   {!error && (
                     <FieldDescription className={hintClass}>
-                      Tu pedido va a estar listo a esa hora.
+                      <Es>Tu pedido va a estar listo a esa hora.</Es>
+                      <Zh>餐點將於該時間備妥。</Zh>
                     </FieldDescription>
                   )}
                 </Field>
@@ -546,9 +656,7 @@ function OrderForm() {
       {/* ----- 3. Contact ----- */}
       <Card className={cardClass}>
         <CardHeader>
-          <CardTitle className={cn("text-xl", brandText)}>
-            3. Tus datos
-          </CardTitle>
+          <StepTitle step={3} es="Tus datos" zh="聯絡資料" />
         </CardHeader>
         <CardContent>
           <FieldGroup>
@@ -565,7 +673,8 @@ function OrderForm() {
                   <Field data-invalid={Boolean(error)}>
                     <FieldLabel htmlFor={field.name} className={labelClass}>
                       <User className="size-4" aria-hidden="true" />
-                      Nombre
+                      <Es>Nombre</Es>
+                      <Zh className={labelZhClass}>姓名</Zh>
                     </FieldLabel>
                     <Input
                       id={field.name}
@@ -577,7 +686,9 @@ function OrderForm() {
                       value={field.state.value}
                       onBlur={field.handleBlur}
                       onChange={(e) => field.handleChange(e.target.value)}
-                      placeholder="Ej: María González"
+                      placeholder={
+                        lang === "zh" ? "例：王小明" : "Ej: María González"
+                      }
                       aria-invalid={Boolean(error)}
                       aria-describedby={error ? "name-error" : "name-description"}
                       className={cn(fieldClass, error && fieldErrorClass)}
@@ -585,11 +696,12 @@ function OrderForm() {
                     <FieldError
                       id="name-error"
                       className={errorTextClass}
-                      errors={toFieldErrors(error)}
+                      errors={toFieldErrors(error, lang)}
                     />
                     {!error && (
                       <FieldDescription id="name-description" className={hintClass}>
-                        El pedido se retira a este nombre.
+                        <Es>El pedido se retira a este nombre.</Es>
+                        <Zh>取餐時請報此姓名。</Zh>
                       </FieldDescription>
                     )}
                   </Field>
@@ -630,7 +742,9 @@ function OrderForm() {
                       value={field.state.value}
                       onBlur={field.handleBlur}
                       onChange={(e) => field.handleChange(e.target.value)}
-                      placeholder="Ej: 11 2884-5383"
+                      placeholder={
+                        lang === "zh" ? "例：11 2884-5383" : "Ej: 11 2884-5383"
+                      }
                       aria-invalid={Boolean(error)}
                       aria-describedby={
                         error ? "phone-error" : "phone-description"
@@ -640,16 +754,23 @@ function OrderForm() {
                     <FieldError
                       id="phone-error"
                       className={errorTextClass}
-                      errors={toFieldErrors(error)}
+                      errors={toFieldErrors(error, lang)}
                     />
                     {!error && (
                       <FieldDescription
                         id="phone-description"
                         className={hintClass}
                       >
-                        {normalized.ok
-                          ? `Te mandamos los avisos del pedido al ${formatWhatsappNumber(normalized.e164)}.`
-                          : "Te mandamos los avisos del pedido a este número."}
+                        <Es>
+                          {normalized.ok
+                            ? `Te mandamos los avisos del pedido al ${formatWhatsappNumber(normalized.e164)}.`
+                            : "Te mandamos los avisos del pedido a este número."}
+                        </Es>
+                        <Zh>
+                          {normalized.ok
+                            ? `訂單通知將傳送至 ${formatWhatsappNumber(normalized.e164)}。`
+                            : "訂單通知將傳送至此號碼。"}
+                        </Zh>
                       </FieldDescription>
                     )}
                   </Field>
@@ -662,10 +783,15 @@ function OrderForm() {
                 <Field>
                   <FieldLabel htmlFor={field.name} className={labelClass}>
                     <NotebookPen className="size-4" aria-hidden="true" />
-                    Notas{" "}
-                    <span className="font-normal normal-case opacity-70">
-                      (opcional)
-                    </span>
+                    <Es>
+                      Notas{" "}
+                      <span className="font-normal normal-case opacity-70">
+                        (opcional)
+                      </span>
+                    </Es>
+                    <Zh className={labelZhClass}>
+                      備註<span className="font-normal opacity-70">（選填）</span>
+                    </Zh>
                   </FieldLabel>
                   <Textarea
                     id={field.name}
@@ -675,7 +801,11 @@ function OrderForm() {
                     value={field.state.value}
                     onBlur={field.handleBlur}
                     onChange={(e) => field.handleChange(e.target.value)}
-                    placeholder="Alergias, quién lo pasa a buscar, etc."
+                    placeholder={
+                      lang === "zh"
+                        ? "過敏、代領人等"
+                        : "Alergias, quién lo pasa a buscar, etc."
+                    }
                     className={cn(fieldClass, "resize-none")}
                   />
                 </Field>
@@ -688,11 +818,17 @@ function OrderForm() {
       {/* ----- 4. Payment ----- */}
       <Card className={cardClass}>
         <CardHeader>
-          <CardTitle className={cn("text-xl", brandText)}>4. Pago</CardTitle>
+          <StepTitle step={4} es="Pago" zh="付款" />
           <CardDescription className={brandAccent}>
-            Pagás con Mercado Pago: tarjeta de crédito o débito, o dinero en
-            tu cuenta. Te llevamos a pagar al confirmar, y el pedido queda
-            confirmado cuando recibimos el pago.
+            <Es>
+              Pagás con Mercado Pago: tarjeta de crédito o débito, o dinero en
+              tu cuenta. Te llevamos a pagar al confirmar, y el pedido queda
+              confirmado cuando recibimos el pago.
+            </Es>
+            <Zh>
+              以 Mercado Pago
+              付款：信用卡、簽帳卡或帳戶餘額皆可。確認後將前往付款頁面，收到款項後訂單即成立。
+            </Zh>
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-5">
@@ -708,6 +844,7 @@ function OrderForm() {
                 aria-hidden="true"
               />
               <p>
+                <Zh>{SUBMIT_ERROR_ZH} </Zh>
                 {submitError}{" "}
                 <WhatsappLink
                   message={typedOrderMessage(
@@ -716,7 +853,8 @@ function OrderForm() {
                     "La página no me dejó completarlo.",
                   )}
                 >
-                  Abrir el chat de WhatsApp
+                  <Es>Abrir el chat de WhatsApp</Es>
+                  <Zh>開啟 WhatsApp 對話</Zh>
                 </WhatsappLink>
               </p>
             </div>
@@ -735,18 +873,32 @@ function OrderForm() {
             ) : (
               <ShoppingBag className="size-5" aria-hidden="true" />
             )}
-            {redirecting
-              ? "Abriendo Mercado Pago…"
-              : isSubmitting
-                ? "Guardando el pedido…"
-                : total > 0
-                  ? `Ir a pagar ${formatPrice(total)}`
-                  : "Ir a pagar"}
+            <Es>
+              {redirecting
+                ? "Abriendo Mercado Pago…"
+                : isSubmitting
+                  ? "Guardando el pedido…"
+                  : total > 0
+                    ? `Ir a pagar ${formatPrice(total)}`
+                    : "Ir a pagar"}
+            </Es>
+            <Zh>
+              {redirecting
+                ? "正在開啟 Mercado Pago…"
+                : isSubmitting
+                  ? "正在儲存訂單…"
+                  : total > 0
+                    ? `前往付款 ${formatPrice(total)}`
+                    : "前往付款"}
+            </Zh>
           </button>
 
           <p className="text-center text-xs text-[#7c6344]/70">
-            Al hacer el pedido, aceptás recibir por WhatsApp la confirmación y
-            los avisos sobre tu pedido.
+            <Es>
+              Al hacer el pedido, aceptás recibir por WhatsApp la confirmación
+              y los avisos sobre tu pedido.
+            </Es>
+            <Zh>送出訂單即表示您同意透過 WhatsApp 接收訂單確認與通知。</Zh>
           </p>
         </CardContent>
       </Card>
@@ -770,6 +922,8 @@ function ComboCard({
   onChange: (key: LineKey, quantity: number) => void;
 }) {
   const headingId = `combo-${combo.id}`;
+  // For the steppers' labels, which are read out, not shown.
+  const lang = useLang();
   return (
     <article
       aria-labelledby={headingId}
@@ -778,21 +932,29 @@ function ComboCard({
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 id={headingId} className={cn("text-base font-semibold", brandText)}>
-            {combo.name}
+            <Es>{combo.name}</Es>
+            <Zh>{combo.zh.name}</Zh>
           </h3>
-          <p className="mt-0.5 text-xs text-[#7c6344]">{combo.serves}</p>
+          <p className="mt-0.5 text-xs text-[#7c6344]">
+            <Es>{combo.serves}</Es>
+            <Zh>{combo.zh.serves}</Zh>
+          </p>
         </div>
         <p className={cn("shrink-0 text-lg font-bold", brandText)}>
           {formatPrice(combo.price)}
         </p>
       </div>
       {combo.summary && (
-        <p className="mt-2 text-sm text-[#7c6344]">{combo.summary}</p>
+        <p className="mt-2 text-sm text-[#7c6344]">
+          <Es>{combo.summary}</Es>
+          <Zh>{combo.zh.summary}</Zh>
+        </p>
       )}
 
       <details className="group mt-2 text-sm text-[#5a4830]">
         <summary className="flex cursor-pointer list-none items-center gap-1 font-medium text-[#7c6344] [&::-webkit-details-marker]:hidden">
-          Qué incluye
+          <Es>Qué incluye</Es>
+          <Zh>套餐內容</Zh>
           <ChevronDown
             className="size-4 transition-transform group-open:rotate-180"
             aria-hidden="true"
@@ -801,15 +963,20 @@ function ComboCard({
         <div className="mt-2 space-y-2">
           {combo.sections.map((section) => (
             <div key={section.title}>
-              <p className="font-semibold">{section.title}</p>
-              <p className="text-[#7c6344]">{section.items.join(" · ")}</p>
+              <p className="font-semibold">
+                <Es>{section.title}</Es>
+                <Zh>{section.zh.title}</Zh>
+              </p>
+              <p className="text-[#7c6344]">
+                <Es>{section.items.join(" · ")}</Es>
+                <Zh>{section.zh.items.join(" · ")}</Zh>
+              </p>
             </div>
           ))}
-          {combo.extras.map((extra) => (
-            <p key={extra} className="text-[#7c6344]">
-              {extra}
-            </p>
-          ))}
+          <p className="text-[#7c6344]">
+            <Es>{combo.extras.join(" ")}</Es>
+            <Zh>{combo.zh.extras.join(" ")}</Zh>
+          </p>
         </div>
       </details>
 
@@ -817,13 +984,22 @@ function ComboCard({
         {[false, true].map((vegan) => {
           const key = lineKey(combo.id, vegan);
           const label = vegan ? "Versión vegana" : "Versión clásica";
+          const labelZh = vegan ? "純素版" : "經典版";
           return (
             <div key={key} className="flex items-center justify-between gap-3 py-2">
-              <span className={cn("text-sm", brandText)}>{label}</span>
+              <span className={cn("text-sm", brandText)}>
+                <Es>{label}</Es>
+                <Zh>{labelZh}</Zh>
+              </span>
               <QuantityStepper
                 value={quantities[key] ?? 0}
                 onChange={(quantity) => onChange(key, quantity)}
-                label={`${combo.name}, ${label.toLowerCase()}`}
+                label={
+                  lang === "zh"
+                    ? `${combo.zh.name}，${labelZh}`
+                    : `${combo.name}, ${label.toLowerCase()}`
+                }
+                lang={lang}
               />
             </div>
           );
@@ -837,11 +1013,14 @@ function QuantityStepper({
   value,
   onChange,
   label,
+  lang,
 }: {
   value: number;
   onChange: (value: number) => void;
   label: string;
+  lang: Lang;
 }) {
+  const zh = lang === "zh";
   const stepClass =
     "flex size-9 items-center justify-center rounded-full border border-[#7c6344]/30 bg-white/80 text-[#5a4830] transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-40";
   return (
@@ -851,13 +1030,13 @@ function QuantityStepper({
         className={stepClass}
         onClick={() => onChange(Math.max(0, value - 1))}
         disabled={value === 0}
-        aria-label={`Quitar uno: ${label}`}
+        aria-label={zh ? `減少一份：${label}` : `Quitar uno: ${label}`}
       >
         <Minus className="size-4" aria-hidden="true" />
       </button>
       <output
         aria-live="polite"
-        aria-label={`Cantidad: ${label}`}
+        aria-label={zh ? `數量：${label}` : `Cantidad: ${label}`}
         className={cn("w-6 text-center text-base font-semibold tabular-nums", brandText)}
       >
         {value}
@@ -867,7 +1046,7 @@ function QuantityStepper({
         className={stepClass}
         onClick={() => onChange(Math.min(MAX_QUANTITY_PER_LINE, value + 1))}
         disabled={value >= MAX_QUANTITY_PER_LINE}
-        aria-label={`Agregar uno: ${label}`}
+        aria-label={zh ? `增加一份：${label}` : `Agregar uno: ${label}`}
       >
         <Plus className="size-4" aria-hidden="true" />
       </button>
@@ -896,7 +1075,12 @@ function OrderLines({ lines, className }: { lines: OrderLine[]; className?: stri
     <ul className={cn("space-y-1", className)}>
       {lines.map((line) => (
         <li key={`${line.combo}:${line.vegan}`} className="flex justify-between gap-3">
-          <span>{formatLine(line)}</span>
+          <span>
+            <Es>{formatLine(line)}</Es>
+            <Zh>
+              {line.quantity} × {lineNameZh(line)}
+            </Zh>
+          </span>
           <span className="shrink-0 tabular-nums">{formatPrice(orderTotal([line]))}</span>
         </li>
       ))}
@@ -913,11 +1097,12 @@ function OrderSummary({
   lines: OrderLine[];
   total: number;
 }) {
+  const lang = useLang();
   if (lines.length === 0) return null;
   return (
     <section
       ref={ref}
-      aria-label="Tu pedido"
+      aria-label={lang === "zh" ? "您的訂單" : "Tu pedido"}
       className="rounded-lg border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-3 text-sm"
     >
       <OrderLines lines={lines} className={brandText} />
@@ -927,12 +1112,18 @@ function OrderSummary({
           brandText,
         )}
       >
-        <span>Total</span>
+        <span>
+          <Es>Total</Es>
+          <Zh>總計</Zh>
+        </span>
         <span className="tabular-nums">{formatPrice(total)}</span>
       </p>
       <p className="mt-1 flex items-center gap-1.5 text-xs text-[#7c6344]">
-        <MapPin className="size-3.5" aria-hidden="true" />
-        Retiro en el local, {RESTAURANT_ADDRESS}.
+        <MapPin className="size-3.5 shrink-0" aria-hidden="true" />
+        <span>
+          <Es>Retiro en el local, {RESTAURANT_ADDRESS}.</Es>
+          <Zh>到店取餐：{RESTAURANT_ADDRESS}</Zh>
+        </span>
       </p>
     </section>
   );
@@ -953,6 +1144,7 @@ function OrderBar({
   shown: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const lang = useLang();
   // Closed again each time it comes back.
   if (!shown && open) setOpen(false);
 
@@ -981,7 +1173,7 @@ function OrderBar({
       )}
     >
       <section
-        aria-label="Tu pedido hasta ahora"
+        aria-label={lang === "zh" ? "目前的訂單" : "Tu pedido hasta ahora"}
         className="pointer-events-auto overflow-hidden rounded-xl bg-[#5a4830] text-white shadow-lg ring-1 ring-black/10"
         onKeyDown={(e) => {
           if (e.key === "Escape") setOpen(false);
@@ -1003,10 +1195,14 @@ function OrderBar({
           className="flex min-h-12 w-full items-center justify-between gap-3 px-4 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset"
         >
           <span className="text-base font-semibold tabular-nums">
-            {combos} {combos === 1 ? "combo" : "combos"} · {formatPrice(total)}
+            <Es>
+              {combos} {combos === 1 ? "combo" : "combos"}
+            </Es>
+            <Zh>{combos} 份套餐</Zh> · {formatPrice(total)}
           </span>
           <span className="flex shrink-0 items-center gap-1 text-sm text-white/85">
-            {open ? "Ocultar" : "Ver pedido"}
+            <Es>{open ? "Ocultar" : "Ver pedido"}</Es>
+            <Zh>{open ? "收起" : "查看訂單"}</Zh>
             {open ? (
               <ChevronDown className="size-4" aria-hidden="true" />
             ) : (

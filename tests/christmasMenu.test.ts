@@ -6,6 +6,7 @@ import {
   formatLine,
   formatPrice,
   lineName,
+  lineNameZh,
   orderTotal,
   validateLines,
 } from "../convex/lib/christmasMenu";
@@ -23,6 +24,21 @@ describe("the menu", () => {
     const chino = COMBOS.find((c) => c.id === "chino");
     expect(chino?.summary).toBe("6 platos y 6 bubble teas.");
     expect(chino?.extras).toEqual(["Incluye 6 bubble teas."]);
+  });
+
+  it("says everything in Chinese too", () => {
+    const chinese = /[\u4e00-\u9fff]/;
+    for (const combo of COMBOS) {
+      expect(combo.zh.name, combo.id).toMatch(chinese);
+      expect(combo.zh.serves, combo.id).toMatch(chinese);
+      // A line for each of the Spanish ones.
+      expect(Boolean(combo.zh.summary), combo.id).toBe(Boolean(combo.summary));
+      expect(combo.zh.extras, combo.id).toHaveLength(combo.extras.length);
+      for (const section of combo.sections) {
+        expect(section.zh.title, section.title).toMatch(chinese);
+        expect(section.zh.items.length, section.title).toBeGreaterThan(0);
+      }
+    }
   });
 });
 
@@ -53,6 +69,12 @@ describe("names", () => {
     expect(formatLine({ combo: "chino", vegan: true, quantity: 2 })).toBe(
       "2 × Menú navideño chino (versión vegana)",
     );
+  });
+
+  it("says the version in Chinese", () => {
+    expect(lineNameZh({ combo: "bombay", vegan: false })).toBe("聖誕歡樂趴拼盤");
+    expect(lineNameZh({ combo: "sushi", vegan: true })).toBe("聖誕限定壽司套餐（純素版）");
+    expect(lineNameZh({ combo: "pizza" as never, vegan: false })).toBeUndefined();
   });
 });
 

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  COUPON_BEFORE_DATE,
   ORDERS_LAST_DATE,
   PICKUP_DATE,
   PICKUP_SLOTS,
+  couponOffered,
   formatPickup,
   ordersOpen,
   pickupStartMs,
@@ -31,6 +33,21 @@ describe("ordersOpen", () => {
     // 22/12 at 00:00.
     expect(ordersOpen(Date.UTC(2026, 11, 22, 3, 0))).toBe(false);
     expect(ordersOpen(Date.UTC(2026, 11, 24, 15, 0))).toBe(false);
+  });
+});
+
+describe("couponOffered", () => {
+  it("is for orders before the 13th, in Argentina time", () => {
+    expect(COUPON_BEFORE_DATE).toBe("2026-12-13");
+    expect(couponOffered(FRIDAY_7PM)).toBe(true);
+    // 12/12 at 23:59 in Buenos Aires, which is already the 13th in UTC.
+    expect(couponOffered(Date.UTC(2026, 11, 13, 2, 59))).toBe(true);
+    // 13/12 at 00:00.
+    expect(couponOffered(Date.UTC(2026, 11, 13, 3, 0))).toBe(false);
+  });
+
+  it("ends while orders are still taken", () => {
+    expect(COUPON_BEFORE_DATE <= ORDERS_LAST_DATE).toBe(true);
   });
 });
 
