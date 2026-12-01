@@ -29,14 +29,14 @@ export function Zh({ children, className }: Props) {
 
 /**
  * The button that changes language. It names the other one, in that
- * language: "中文" to a Spanish reader, "Español" to a Chinese one.
+ * language: "中文" to a Spanish reader, "Español" to a Chinese one. That
+ * name is also what a screen reader says and what voice control listens for.
  */
 export function LangSwitch({ className }: { className?: string }) {
   return (
     <button
       type="button"
       onClick={toggleLang}
-      aria-label="Cambiar idioma · 切換語言"
       className={cn(
         "inline-flex items-center gap-1.5 rounded-full border border-[#7c6344]/30 bg-white/70 px-3 py-1 text-sm font-medium text-[#5a4830] shadow-sm transition-colors outline-none hover:bg-white focus-visible:ring-2 focus-visible:ring-[#7c6344]/40",
         className,

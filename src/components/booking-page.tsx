@@ -10,10 +10,19 @@ export const brandAccent = "text-[#7c6344]";
  * Backdrop of the public booking and Christmas order pages:
  * FONDO.webp with the logo as a watermark, and a centred column on top.
  * For Christmas, the decoration goes between the two.
+ *
+ * `lang` is for a page shown in a language other than the document's
+ * Spanish, so a screen reader pronounces its labels in the right one.
  */
-export function BookingPageShell({ children }: { children: ReactNode }) {
+export function BookingPageShell({
+  children,
+  lang,
+}: {
+  children: ReactNode;
+  lang?: string;
+}) {
   return (
-    <div className="relative min-h-screen w-full scroll-smooth">
+    <div lang={lang} className="relative min-h-screen w-full scroll-smooth">
       {/*
        * FONDO.webp is sized to the screen, not to the page. Sized to the
        * page, it rescaled every time the page grew, e.g. when a combo added

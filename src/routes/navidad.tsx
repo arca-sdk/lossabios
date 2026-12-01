@@ -268,7 +268,7 @@ function Navidad() {
   }, [lang]);
 
   return (
-    <BookingPageShell>
+    <BookingPageShell lang={lang === "zh" ? "zh-Hant" : undefined}>
       <div className="mb-6 flex items-center justify-between gap-3">
         <Link
           to="/menu"
