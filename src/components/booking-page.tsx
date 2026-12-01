@@ -5,15 +5,25 @@ export const brandText = "text-[#5a4830]";
 export const brandAccent = "text-[#7c6344]";
 
 /**
- * Backdrop of the public booking pages (/reserva and the cancel link's page):
+ * Backdrop of the public booking and Christmas order pages:
  * FONDO.webp with the logo as a watermark, and a centred column on top.
  */
 export function BookingPageShell({ children }: { children: ReactNode }) {
   return (
-    <div
-      className="relative min-h-screen w-full scroll-smooth bg-cover bg-center bg-no-repeat"
-      style={{ backgroundImage: "url('/FONDO.webp')" }}
-    >
+    <div className="relative min-h-screen w-full scroll-smooth">
+      {/*
+       * FONDO.webp is sized to the screen, not to the page. Sized to the
+       * page, it rescaled every time the page grew, e.g. when a combo added
+       * a line to the order summary. `h-lvh` is the tallest the screen gets,
+       * so it also holds still when a phone's address bar hides. Anchored to
+       * the top, a wide screen shows the image's top-right leaves; centred,
+       * it would show only the plain paper in the middle.
+       */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 z-0 h-lvh bg-cover bg-top bg-no-repeat"
+        style={{ backgroundImage: "url('/FONDO.webp')" }}
+      />
       {/* Decorative logo watermark — layered above FONDO.webp but behind content. */}
       <div
         aria-hidden="true"
