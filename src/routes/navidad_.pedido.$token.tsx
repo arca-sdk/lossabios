@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
-  Landmark,
   Loader2,
   MapPin,
   MessageCircle,
@@ -81,7 +80,7 @@ export const Route = createFileRoute("/navidad_/pedido/$token")({
 });
 
 type Order = NonNullable<FunctionReturnType<typeof api.christmasOrders.byToken>>;
-type WhatsappStatus = NonNullable<Order["whatsapp"]["confirmed"]>;
+type WhatsappStatus = NonNullable<Order["whatsapp"]>;
 
 const RESTAURANT_ADDRESS = "Av. Corrientes 3733, CABA";
 
@@ -274,10 +273,7 @@ function OrderStatus({
   checkoutFailed: boolean;
   chat: string;
 }) {
-  const pickupLine =
-    order.pickup.kind === "scheduled"
-      ? `Te esperamos el ${formatPickup(order.pickup)}.`
-      : "Escribinos por WhatsApp para acordar el día de retiro.";
+  const pickupLine = `Te esperamos el ${formatPickup(order.pickup)}.`;
 
   if (order.status === "cancelled") {
     return (
@@ -314,12 +310,7 @@ function OrderStatus({
                 : "Recibimos tu pago con Mercado Pago."
             } ${pickupLine}`}
           />
-          <WhatsappNote
-            status={order.whatsapp.confirmed}
-            phone={order.phone}
-            sentText={`Te mandamos la confirmación por WhatsApp al ${order.phone}.`}
-          />
-          {order.pickup.kind === "coordinate" && <WhatsappButton message={chat} />}
+          <WhatsappNote status={order.whatsapp} phone={order.phone} />
         </>
       );
     case "in_process":
@@ -363,12 +354,7 @@ function OrderStatus({
         );
       }
       return order.paymentMethod === "transfer" ? (
-        <TransferPending
-          token={token}
-          chat={chat}
-          phone={order.phone}
-          messageStatus={order.whatsapp.received}
-        />
+        <TransferPending token={token} chat={chat} />
       ) : (
         <CheckoutPending
           token={token}
@@ -379,33 +365,17 @@ function OrderStatus({
   }
 }
 
-function TransferPending({
-  token,
-  chat,
-  phone,
-  messageStatus,
-}: {
-  token: string;
-  chat: string;
-  phone: string;
-  messageStatus: WhatsappStatus | undefined;
-}) {
+/** The staff moved the order to a transfer, agreed in the WhatsApp chat. */
+function TransferPending({ token, chat }: { token: string; chat: string }) {
   return (
     <>
       <Notice
         tone="wait"
         title="Falta la transferencia"
-        text={
-          messageStatus && !undelivered(messageStatus)
-            ? `Tu pedido está guardado. ${messageStatus === "queued" ? "Te estamos mandando" : "Te mandamos"} un WhatsApp al ${phone}: respondelo y te pasamos los datos para transferir. Queda confirmado cuando recibimos la transferencia.`
-            : "Tu pedido está guardado. Escribinos por WhatsApp y te pasamos los datos para transferir; queda confirmado cuando la recibimos."
-        }
+        text="Acordamos por WhatsApp que lo pagás por transferencia. Tu pedido queda confirmado cuando la recibimos."
       />
-      {messageStatus && undelivered(messageStatus) && (
-        <WhatsappNote status={messageStatus} phone={phone} sentText="" />
-      )}
       <WhatsappButton message={chat} label="Coordinar la transferencia por WhatsApp" />
-      <SwitchPayment token={token} to="mercadopago" />
+      <PayButton token={token} />
     </>
   );
 }
@@ -425,13 +395,13 @@ function CheckoutPending({
         <Notice
           tone="problem"
           title="El pago no se aprobó"
-          text="Probá de nuevo con otra tarjeta o medio de pago, o pagá por transferencia."
+          text="Probá de nuevo con otra tarjeta o medio de pago. Si no podés, escribinos por WhatsApp."
         />
       ) : checkoutFailed ? (
         <Notice
           tone="problem"
           title="No pudimos abrir Mercado Pago"
-          text="Tu pedido está guardado. Probá de nuevo, o pagá por transferencia."
+          text="Tu pedido está guardado. Probá de nuevo en un rato; si sigue sin abrir, escribinos por WhatsApp."
         />
       ) : (
         <Notice
@@ -440,25 +410,16 @@ function CheckoutPending({
           text="Tu pedido está guardado. Pagalo con Mercado Pago para confirmarlo."
         />
       )}
-      <SwitchPayment token={token} to="mercadopago" primary />
-      <SwitchPayment token={token} to="transfer" />
+      <PayButton token={token} primary />
     </>
   );
 }
 
 /**
- * Pays with Mercado Pago (opening its checkout), or switches the order to a
- * transfer agreed on WhatsApp.
+ * Opens Mercado Pago's checkout for the order. Not `primary` on an order the
+ * staff moved to a transfer, where it is the way back.
  */
-function SwitchPayment({
-  token,
-  to,
-  primary = false,
-}: {
-  token: string;
-  to: "mercadopago" | "transfer";
-  primary?: boolean;
-}) {
+function PayButton({ token, primary = false }: { token: string; primary?: boolean }) {
   const { convexClient } = Route.useRouteContext();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -467,18 +428,12 @@ function SwitchPayment({
     setPending(true);
     setError(null);
     try {
-      if (to === "mercadopago") {
-        const { checkoutUrl } = await withTimeout(
-          convexClient.action(api.christmasOrders.checkout, { token }),
-          CALL_TIMEOUT_MS,
-        );
-        window.location.assign(checkoutUrl);
-        return; // Keep the spinner while the browser leaves.
-      }
-      await withTimeout(
-        convexClient.mutation(api.christmasOrders.payByTransfer, { token }),
+      const { checkoutUrl } = await withTimeout(
+        convexClient.action(api.christmasOrders.checkout, { token }),
         CALL_TIMEOUT_MS,
       );
+      window.location.assign(checkoutUrl);
+      return; // Keep the spinner while the browser leaves.
     } catch (e) {
       setError(
         e instanceof ConvexError && typeof e.data?.message === "string"
@@ -489,7 +444,6 @@ function SwitchPayment({
     setPending(false);
   }
 
-  const Icon = to === "mercadopago" ? CreditCard : Landmark;
   return (
     <div className="space-y-2 text-center">
       <button
@@ -502,15 +456,13 @@ function SwitchPayment({
           (pending ? (
             <Loader2 className="size-5 animate-spin" aria-hidden="true" />
           ) : (
-            <Icon className="size-5" aria-hidden="true" />
+            <CreditCard className="size-5" aria-hidden="true" />
           ))}
-        {to === "mercadopago"
-          ? primary
-            ? pending
-              ? "Abriendo Mercado Pago…"
-              : "Pagar con Mercado Pago"
-            : "Prefiero pagar con Mercado Pago"
-          : "Prefiero pagar por transferencia"}
+        {primary
+          ? pending
+            ? "Abriendo Mercado Pago…"
+            : "Pagar con Mercado Pago"
+          : "Prefiero pagar con Mercado Pago"}
       </button>
       {error && (
         <p role="alert" className="text-sm text-[#a13d2a]">
@@ -538,14 +490,12 @@ function OrderDetails({ order }: { order: Order }) {
       ),
     },
     {
-      icon: order.pickup.kind === "scheduled" ? CalendarDays : Clock,
+      icon: CalendarDays,
       label: "Retiro",
       value: (
         <>
           <span className="first-letter:uppercase">
-            {order.pickup.kind === "scheduled"
-              ? formatPickup(order.pickup)
-              : "A coordinar por WhatsApp"}
+            {formatPickup(order.pickup)}
           </span>
           <a
             href={RESTAURANT_MAPS_URL}
@@ -596,17 +546,16 @@ function undelivered(status: WhatsappStatus): boolean {
 }
 
 /**
- * How the order's WhatsApp went: `sentText` while it's on its way or
- * arrived, or that it didn't arrive. Nothing when there was no message.
+ * How the order's WhatsApp confirmation went: that it's on its way or
+ * arrived, or that it didn't arrive. Nothing when there was no message (an
+ * order paid by transfer is confirmed in the chat).
  */
 function WhatsappNote({
   status,
   phone,
-  sentText,
 }: {
   status: WhatsappStatus | undefined;
   phone: string;
-  sentText: string;
 }) {
   // Not sent yet: it goes out in a moment, and this updates when it does.
   if (!status || status === "queued") return null;
@@ -620,7 +569,7 @@ function WhatsappNote({
   }
   return (
     <p role="status" className={cn("text-center text-sm", brandAccent)}>
-      {sentText}
+      Te mandamos la confirmación por WhatsApp al {phone}.
     </p>
   );
 }

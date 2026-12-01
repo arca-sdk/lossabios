@@ -31,8 +31,8 @@ const WEBHOOK_EVENTS = ["whatsapp.message.updated"];
  *
  * 1. Finds the restaurant number (WHATSAPP_FROM) in the YCloud account.
  * 2. Submits each template to Meta, or reports its review status: the
- *    booking confirmations and the Christmas orders' "received" and
- *    "confirmed", each without and with notes. A rejected template whose
+ *    booking confirmation and the Christmas orders' confirmation, each
+ *    without and with notes. A rejected template whose
  *    text differs from the code is edited, which resubmits it for review.
  * 3. Registers this deployment's webhook URL and returns the command that
  *    stores its signing secret.
@@ -100,7 +100,7 @@ export const run = internalAction({
         components: orderTemplateComponents(template),
         button: { text: ORDER_BUTTON_TEXT, url: ORDER_BUTTON_URL },
         source: "convex/lib/orderTemplates.ts",
-        renameHint: "submit it under a new name (NAMES in that file)",
+        renameHint: "submit it under a new name (NAME in that file)",
       })),
     ];
     const templateReports: unknown[] = [];

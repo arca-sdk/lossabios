@@ -13,7 +13,7 @@ import {
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
-import { queueOrderMessage } from "./christmasWhatsapp";
+import { queueConfirmation } from "./christmasWhatsapp";
 import {
   mercadoPagoCheckoutValidator,
   orderLineValidator,
@@ -27,11 +27,9 @@ import { isCancelToken as isOrderToken, newCancelToken as newOrderToken } from "
 import { orderTotal, validateLines } from "./lib/christmasMenu";
 import {
   ORDERS_CLOSED_MESSAGE,
-  PICKUP_LAST_DATE,
-  lastPickupStartMs,
-  pickupDates,
+  PICKUP_DATE,
+  ordersOpen,
   pickupStartMs,
-  validatePickupDate,
   validatePickupTime,
   validateStaffPickup,
   type Pickup,
@@ -57,10 +55,8 @@ import { formatWhatsappNumber, normalizeWhatsappNumber } from "./lib/phone";
 import { restaurantNow, validateName, validateNotes } from "./lib/reservationRules";
 
 /**
- * Abuse limits, as for bookings: a transfer order sends a paid WhatsApp
- * message from the restaurant's number at once, and spam to strangers would
- * hurt the number's quality rating. Each order is also a row the staff read
- * and, with Mercado Pago, a checkout created on the restaurant's account.
+ * Abuse limits, as for bookings: each order is a row the staff read and a
+ * checkout created on the restaurant's Mercado Pago account.
  */
 const MAX_ORDERS_PER_PHONE_PER_DAY = 3;
 const MAX_ORDERS_PER_HOUR = 30;
@@ -69,9 +65,9 @@ const HOUR_MS = 60 * 60 * 1000;
 const MIN_CHECKOUT_MS = 10 * 60 * 1000;
 
 const ONLINE_PAYMENT_UNAVAILABLE =
-  "No pudimos abrir Mercado Pago. Probá de nuevo en un rato o pagá por transferencia.";
+  "No pudimos abrir Mercado Pago. Probá de nuevo en un rato o escribinos por WhatsApp.";
 const ONLINE_PAYMENT_OFF =
-  "En este momento no podemos cobrar con Mercado Pago. Elegí transferencia, o probá de nuevo más tarde.";
+  "En este momento no podemos tomar pedidos online. Escribinos por WhatsApp.";
 const CHECKOUT_CHANGED =
   "Este pedido cambió mientras abríamos Mercado Pago. Recargá la página para ver cómo quedó.";
 
@@ -85,7 +81,7 @@ const REQUEST_ID = /^[0-9a-f]{32}$/;
 export type ChristmasOrderError = {
   kind: "invalid" | "rate_limited" | "unavailable";
   message: string;
-  field?: "lines" | "name" | "phone" | "date" | "time" | "notes" | "payment";
+  field?: "lines" | "name" | "phone" | "time" | "notes";
 };
 
 function reject(error: ChristmasOrderError): never {
@@ -97,14 +93,13 @@ function reject(error: ChristmasOrderError): never {
  * ------------------------------------------------------------------------ */
 
 /**
- * Saves the order and, when paying with Mercado Pago, opens its checkout.
- * Returns the token of the order's page and, if the checkout opened, where
- * to send the customer. Without `checkoutUrl` the order is saved anyway and
- * its page offers the checkout again, or a transfer.
+ * Saves the order and opens its Mercado Pago checkout. Returns the token of
+ * the order's page and, if the checkout opened, where to send the customer.
+ * Without `checkoutUrl` the order is saved anyway and its page offers the
+ * checkout again.
  *
- * With online payment off on this deployment, a Mercado Pago order is
- * refused before it's saved, so the customer can pick a transfer on the
- * form instead of finding an unpayable order.
+ * With online payment off on this deployment, the order is refused before
+ * it's saved, so the customer isn't left with one they can't pay.
  *
  * `requestId` names the submission: sent again (the form retries after a
  * timeout, and Convex resends calls queued while offline), it returns the
@@ -116,17 +111,18 @@ export const place = action({
     name: v.string(),
     phone: v.string(),
     lines: v.array(orderLineValidator),
-    pickup: pickupValidator,
+    /** The slot on `PICKUP_DATE`, `HH:MM`. */
+    pickupTime: v.string(),
     notes: v.optional(v.string()),
-    paymentMethod: paymentMethodValidator,
   },
   handler: async (ctx, args): Promise<{ token: string; checkoutUrl?: string }> => {
-    if (args.paymentMethod === "mercadopago" && !readMercadoPagoConfig()) {
-      console.warn("MERCADOPAGO_ACCESS_TOKEN is not set; refusing a Mercado Pago order.");
-      reject({ kind: "unavailable", field: "payment", message: ONLINE_PAYMENT_OFF });
+    if (!readMercadoPagoConfig()) {
+      console.warn("MERCADOPAGO_ACCESS_TOKEN is not set; refusing the order.");
+      reject({ kind: "unavailable", message: ONLINE_PAYMENT_OFF });
     }
     const order: { orderId: Id<"christmasOrders">; token: string; paymentMethod: string } =
       await ctx.runMutation(internal.christmasOrders.insert, { ...args, token: newOrderToken() });
+    // Sent again after the staff moved it to a transfer: no checkout.
     if (order.paymentMethod === "transfer") return { token: order.token };
     const checkout = await openCheckout(ctx, order.orderId);
     return { token: order.token, checkoutUrl: checkout.kind === "ok" ? checkout.url : undefined };
@@ -140,9 +136,8 @@ export const insert = internalMutation({
     name: v.string(),
     phone: v.string(),
     lines: v.array(orderLineValidator),
-    pickup: pickupValidator,
+    pickupTime: v.string(),
     notes: v.optional(v.string()),
-    paymentMethod: paymentMethodValidator,
   },
   handler: async (
     ctx,
@@ -175,31 +170,16 @@ export const insert = internalMutation({
       if (saved) return { orderId: saved._id, token: saved.token, paymentMethod: saved.paymentMethod };
     }
 
-    // The staff's closures from /admin; the page hides closed slots, but a
-    // stale page or a direct call must not get one.
-    const closures = await ctx.db
-      .query("bookingClosures")
-      .withIndex("by_org_and_date", (q) =>
-        q.eq("orgId", orgId).gte("date", restaurantNow(nowMs).date).lte("date", PICKUP_LAST_DATE),
-      )
-      .collect();
-    if (pickupDates(nowMs, closures).length === 0) {
-      reject({ kind: "unavailable", message: ORDERS_CLOSED_MESSAGE });
-    }
+    // The page stops offering the form by itself; a stale page or a direct
+    // call must not get an order in.
+    if (!ordersOpen(nowMs)) reject({ kind: "unavailable", message: ORDERS_CLOSED_MESSAGE });
 
-    const { pickup } = args;
     const checks: Array<[ChristmasOrderError["field"], string | undefined]> = [
       ["lines", validateLines(args.lines)],
       ["name", validateName(name)],
+      ["time", validatePickupTime(args.pickupTime)],
+      ["notes", validateNotes(notes)],
     ];
-    if (pickup.kind === "scheduled") {
-      const closure = closures.find((c) => c.date === pickup.date);
-      checks.push(
-        ["date", validatePickupDate(pickup.date, nowMs)],
-        ["time", validatePickupTime(pickup.time, pickup.date, nowMs, closure)],
-      );
-    }
-    checks.push(["notes", validateNotes(notes)]);
     for (const [field, message] of checks) {
       if (message) reject({ kind: "invalid", field, message });
     }
@@ -245,16 +225,15 @@ export const insert = internalMutation({
       phone,
       lines: args.lines,
       total,
-      pickup: pickup.kind === "scheduled" ? pickup : { kind: "coordinate" },
+      pickup: { date: PICKUP_DATE, time: args.pickupTime },
       notes: notes || undefined,
-      paymentMethod: args.paymentMethod,
+      paymentMethod: "mercadopago",
       paymentStatus: "unpaid",
       mercadoPago: { checkouts: [] },
       status: "active",
     });
-    // Mercado Pago orders get their message once paid (`applyCheckout`).
-    if (args.paymentMethod === "transfer") await queueOrderMessage(ctx, orderId, "received");
-    return { orderId, token: args.token, paymentMethod: args.paymentMethod };
+    // Its WhatsApp goes out once it's paid (`applyCheckout`).
+    return { orderId, token: args.token, paymentMethod: "mercadopago" };
   },
 });
 
@@ -292,11 +271,8 @@ export const byToken = query({
       paymentStatus: order.paymentStatus,
       status: order.status,
       pickedUp: order.pickedUpAt !== undefined,
-      /** Delivery of its WhatsApp messages, live like the rest. */
-      whatsapp: {
-        received: order.whatsapp?.received?.status,
-        confirmed: order.whatsapp?.confirmed?.status,
-      },
+      /** Delivery of its WhatsApp confirmation, live like the rest. */
+      whatsapp: order.whatsapp?.status,
     };
   },
 });
@@ -310,28 +286,6 @@ export const checkout = action({
     const result = await openCheckout(ctx, order._id);
     if (result.kind !== "ok") throw new ConvexError({ message: result.message });
     return { checkoutUrl: result.url };
-  },
-});
-
-/** The customer switches to paying by transfer, agreed on WhatsApp. */
-export const payByTransfer = mutation({
-  args: { token: v.string() },
-  handler: async (ctx, { token }) => {
-    const order = await orderForToken(ctx, token);
-    if (!order) throw new ConvexError({ message: "Este pedido no existe." });
-    if (order.paymentMethod === "transfer") return;
-    if (order.status !== "active" || !canChangePaymentMethod(order.paymentStatus)) {
-      throw new ConvexError({ message: "Este pedido ya tiene un pago en curso." });
-    }
-    await ctx.db.patch(
-      order._id,
-      withStatus(order, {
-        paymentMethod: "transfer",
-        mercadoPago: await withoutCheckout(ctx, order),
-      }),
-    );
-    // Replying to it is how the transfer is agreed.
-    await queueOrderMessage(ctx, order._id, "received");
   },
 });
 
@@ -368,11 +322,12 @@ export const loadByToken = internalQuery({
   handler: (ctx, { token }) => orderForToken(ctx, token),
 });
 
-/** The latest a checkout for `pickup` may be paid: when it is picked up. */
+/**
+ * The latest a checkout for `pickup` may be paid: when it is picked up. A
+ * pickup that can't be read is one nobody can pay for.
+ */
 function checkoutDeadline(pickup: Pickup): number {
-  return pickup.kind === "scheduled"
-    ? (pickupStartMs(pickup.date, pickup.time) ?? lastPickupStartMs())
-    : lastPickupStartMs();
+  return pickupStartMs(pickup.date, pickup.time) ?? 0;
 }
 
 type CheckoutResult = { kind: "ok"; url: string } | { kind: "error"; message: string };
@@ -569,8 +524,8 @@ export async function syncMercadoPagoCheckout(
 
 /**
  * Records a checkout as Mercado Pago reported it. A payment under way or
- * approved also makes Mercado Pago the order's method, even if the customer
- * had switched to a transfer in another tab: that's how they paid. Not once
+ * approved also makes Mercado Pago the order's method, even if the staff
+ * had moved it to a transfer meanwhile: that's how it was paid. Not once
  * the staff received the transfer, though: then it was paid twice, which
  * /admin shows. Checkouts of cancelled orders are recorded too, so the staff
  * see what to return.
@@ -602,7 +557,7 @@ export const applyCheckout = internalMutation({
     await ctx.db.patch(orderId, change);
     // Only when this payment is what paid it, not a transfer received before.
     if (change.paymentStatus === "paid" && order.paymentStatus !== "paid") {
-      await queueOrderMessage(ctx, orderId, "confirmed");
+      await queueConfirmation(ctx, orderId);
     }
     return true;
   },
@@ -721,16 +676,7 @@ export const list = query({
       cancelledAt: row.cancelledAt,
       pickedUpAt: row.pickedUpAt,
       editedAt: row.editedAt,
-      whatsapp: {
-        received: row.whatsapp?.received && {
-          status: row.whatsapp.received.status,
-          error: row.whatsapp.received.error,
-        },
-        confirmed: row.whatsapp?.confirmed && {
-          status: row.whatsapp.confirmed.status,
-          error: row.whatsapp.confirmed.error,
-        },
-      },
+      whatsapp: row.whatsapp && { status: row.whatsapp.status, error: row.whatsapp.error },
     }));
   },
 });
@@ -821,10 +767,9 @@ export const setStatus = mutation({
 });
 
 /**
- * The customer agreed on WhatsApp to pay a Mercado Pago order by transfer
- * instead. Ends its checkout like the customer's own switch
- * (`payByTransfer`), but sends no WhatsApp: the staff are already in the
- * chat.
+ * The customer agreed on WhatsApp to pay by transfer instead, which only the
+ * staff can set. Ends the order's checkout, so it can't be paid there too,
+ * and sends no WhatsApp: the staff are already in the chat.
  */
 export const switchToTransfer = mutation({
   args: { id: v.id("christmasOrders") },
@@ -858,18 +803,15 @@ export const setPickup = mutation({
   handler: async (ctx, { id, pickup }) => {
     const { orgId, userId } = await requireOrg(ctx);
     const order = await staffOrder(ctx, id, orgId);
-    if (pickup.kind === "scheduled") {
-      const error = validateStaffPickup(pickup.date, pickup.time, restaurantNow());
-      if (error) throw new ConvexError(error);
-    }
-    const next: Pickup = pickup.kind === "scheduled" ? pickup : { kind: "coordinate" };
+    const error = validateStaffPickup(pickup.date, pickup.time, restaurantNow());
+    if (error) throw new ConvexError(error);
     // Its checkout expires at the old pickup; paying again makes one that
     // expires at the new one.
     const newDeadline =
       order.mercadoPago.checkoutUrl !== undefined &&
-      checkoutDeadline(next) !== checkoutDeadline(order.pickup);
+      checkoutDeadline(pickup) !== checkoutDeadline(order.pickup);
     await ctx.db.patch(id, {
-      pickup: next,
+      pickup: { date: pickup.date, time: pickup.time },
       ...(newDeadline ? { mercadoPago: await withoutCheckout(ctx, order) } : {}),
       editedBy: userId,
       editedAt: Date.now(),

@@ -94,8 +94,9 @@ and the Convex functions.
    variables: `YCLOUD_API_KEY` = key from YCloud → Developers → API Keys.
 3. **Run the setup** (dashboard → Functions → `ycloudSetup:run` → Run, with `{}`).
    It confirms `+5491128845383` is connected, submits the templates to Meta
-   (the two booking confirmations and the Christmas orders' "received" and
-   "confirmed"), or resubmits one if Meta rejected an older text, and registers
+   (the booking confirmation and the Christmas orders' confirmation, each
+   without and with notes), or resubmits one if Meta rejected an older text,
+   and registers
    `https://<deployment>.convex.site/webhooks/ycloud`. Its `nextSteps` output
    tells you what is left. Locally, run `npx convex run ycloudSetup:run`; it
    skips the webhook because YCloud can't reach your computer.
@@ -133,29 +134,33 @@ to write on WhatsApp.
 # Christmas take-away orders
 
 `/navidad` takes orders of the Christmas menu to pick up at the restaurant:
-the four combos of the flyer, each also in a vegan version at the same
-price, picked up Wednesday to Monday (11:30–15:00 and 19:30–23:00, in
-half-hour slots) up to Thursday 24/12, at least 24 h after ordering. The
-customer can also leave the day to be agreed on WhatsApp. They pay with
-Mercado Pago (Checkout Pro, through its Orders API) or by bank transfer,
-agreed on WhatsApp.
+three combos (sushi, the Chinese menu and a picada), each also in a vegan
+version at the same price. Orders are taken through Friday 18/12 and all
+are picked up on Thursday 24/12, from 11:30 to 17:00 in half-hour slots (the
+restaurant closes at 15:00 that day; someone stays to hand them out).
+Customers pay with Mercado Pago (Checkout Pro, through its Orders API).
 
 ```
 form ──► christmasOrders.place (action: validate, save, open the checkout)
-   ├─ Mercado Pago ──► checkout ──► back to /navidad/pedido/<token>
-   │                                  └─► christmasOrders.confirmReturn
-   │      Mercado Pago ──► POST <CONVEX_SITE_URL>/webhooks/mercadopago
-   │                        (http.ts: check signature, fetch the checkout)
-   └─ transfer ──► /navidad/pedido/<token> ──► WhatsApp chat with the order
-staff ──► /admin/navidad: what to prepare per day, switch to transfer,
-          transfer received, picked up, pickup agreed, cancel
+   └─ Mercado Pago ──► checkout ──► back to /navidad/pedido/<token>
+                                      └─► christmasOrders.confirmReturn
+          Mercado Pago ──► POST <CONVEX_SITE_URL>/webhooks/mercadopago
+                            (http.ts: check signature, fetch the checkout)
+staff ──► /admin/navidad: what to prepare per day, picked up, change the
+          pickup, cancel, and for a transfer agreed on WhatsApp: switch to
+          transfer, transfer received
 WhatsApp (christmasWhatsapp.ts, through YCloud like the bookings), one
 paid message per order:
-   transfer order placed ──► "Pedido recibido": reply to get the details
-      transfer marked received ──► /admin opens that chat with the
-      confirmation typed; the staff send it (free, no template)
    Mercado Pago approved ──► "Pedido confirmado"
+   transfer marked received ──► /admin opens the customer's chat with the
+      confirmation typed; the staff send it (free, no template)
 ```
+
+Customers can't choose a transfer. It is the staff's way out when one can't
+pay online and agrees it on WhatsApp: "Pasar a transferencia" in /admin,
+then "Recibí la transferencia" when it arrives. The order's page then says
+a transfer is due, and still lets the customer pay with Mercado Pago
+instead.
 
 A *checkout* here is what Mercado Pago's Orders API calls an order
 (`POST /v1/orders`): the page a customer is sent to, which takes one
@@ -175,8 +180,7 @@ what Mercado Pago said of every checkout it had. Before sending a customer
 back to a checkout made earlier, the backend asks Mercado Pago for it: one
 that ended there (a rejected payment, its expiry) is replaced by a new one,
 and one that was paid marks the order instead of charging again.
-Switching it to a transfer (the customer on the order's page, or the staff
-with "Pasar a transferencia" when the customer asks on WhatsApp), cancelling
+Switching it to a transfer (the staff, with "Pasar a transferencia"), cancelling
 it, or moving its pickup drops it from the order and ends it in Mercado Pago
 right after, from a background action, so a tab left open soon can't pay it
 twice or past its pickup; paying online again makes a new one. Until that
@@ -198,37 +202,34 @@ saved. Reloading, or changing anything, makes it a new order.
 | File | What it does |
 | --- | --- |
 | `convex/lib/christmasMenu.ts` | The combos, prices and contents, and what an order may contain. |
-| `convex/lib/christmasPickup.ts` | Pickup days and slots, the 24 h notice, the last day, and the staff's rules. Closures from /admin that close the restaurant (`closed`, `private_event`) also stop pickups; `nearly_full` doesn't. |
+| `convex/lib/christmasPickup.ts` | The pickup day and its slots, the last day to order, and the staff's rules for changing a pickup. The closures from /admin are about tables and don't apply. |
 | `convex/lib/christmasPayments.ts` | Whether an order is paid, from the transfer and the Mercado Pago checkouts it keeps (past 20, the oldest that moved no money are dropped; it isn't a full log of attempts). |
 | `convex/lib/mercadoPago.ts` | Mercado Pago's Orders API over REST: making, fetching and ending a checkout, and the webhook signature. |
-| `convex/christmasOrders.ts` | `place`, the order page's `byToken` / `checkout` / `payByTransfer` / `confirmReturn`, payments, and the admin's functions. |
-| `convex/lib/orderTemplates.ts` | Text of the WhatsApp templates `pedido_navidad_recibido` and `pedido_navidad_confirmado`, each also in a `_notas` version that repeats the customer's notes, all with a "Ver pedido" button to the order's page. |
-| `convex/christmasWhatsapp.ts` | Sends them (each at most once per order), retries, and applies YCloud's delivery updates, which arrive through the bookings' webhook. |
+| `convex/christmasOrders.ts` | `place`, the order page's `byToken` / `checkout` / `confirmReturn`, payments, and the admin's functions. |
+| `convex/lib/orderTemplates.ts` | Text of the WhatsApp template `pedido_navidad_confirmado`, also in a `_notas` version that repeats the customer's notes, both with a "Ver pedido" button to the order's page. |
+| `convex/christmasWhatsapp.ts` | Sends it (at most once per order), retries, and applies YCloud's delivery updates, which arrive through the bookings' webhook. |
 | `src/routes/navidad.tsx` | The order form. |
-| `src/routes/navidad_.pedido.$token.tsx` | The order's page: its status, paying again or switching to a transfer, and the WhatsApp chat. Its token (256 random bits) is the key. The page is kept out of search engines and the `Referer`; Vercel Analytics and Speed Insights record its address with the token replaced by `[token]`. |
+| `src/routes/navidad_.pedido.$token.tsx` | The order's page: its status, paying, and the WhatsApp chat. Its token (256 random bits) is the key. The page is kept out of search engines and the `Referer`; Vercel Analytics and Speed Insights record its address with the token replaced by `[token]`. |
 | `src/routes/admin._authed._admin.navidad.tsx` | /admin/navidad. |
 
-Like the bookings, orders get WhatsApp messages from the restaurant's
-number, usually one paid message per order: "Pedido recibido" when a
-transfer order is placed (the customer replies to it to get the transfer
-details), and "Pedido confirmado" when Mercado Pago approves the payment.
-Each is sent at most once, so a transfer order that later pays with Mercado
-Pago gets both: the second is the one that says it's paid. A transfer order
-gets no confirmation template: by then the staff are in the chat where the
-transfer was agreed, and "Recibí la transferencia" offers that chat with the
-confirmation typed, which costs nothing (Meta charges every template,
-even inside the 24 h window, since October 2026). An unfinished Mercado
-Pago checkout gets nothing. Orders with notes get the `_notas` version of
-the template, which repeats them, as bookings do; a note too long to fit
-WhatsApp's 1024 characters next to a big order is cut short with "…". /admin/navidad and
-the order's page show how each message went; until Meta approves the
-templates, they fail and the admin shows "no le llegó". Neither the messages
-nor the order's page show its number: it goes up with every order, so it
-would tell customers how many orders there are. Only /admin shows it.
+Like the bookings, orders get a WhatsApp message from the restaurant's
+number, one paid message per order: "Pedido confirmado" when Mercado Pago
+approves the payment, sent at most once. An order paid by transfer gets no
+template: by then the staff are in the chat where the transfer was agreed,
+and "Recibí la transferencia" offers that chat with the confirmation typed,
+which costs nothing (Meta charges every template, even inside the 24 h
+window, since October 2026). An unfinished Mercado Pago checkout gets
+nothing. Orders with notes get the `_notas` version of the template, which
+repeats them, as bookings do; a note too long to fit WhatsApp's 1024
+characters next to a big order is cut short with "…". /admin/navidad and
+the order's page show how the message went; until Meta approves the
+templates, it fails and the admin shows "no le llegó". Neither the message
+nor the order's page show the order's number: it goes up with every order,
+so it would tell customers how many orders there are. Only /admin shows it.
 Abuse limits: 3 orders per phone number per 24 h (as for bookings) and 30
 per hour overall. The dates live in
-`convex/lib/christmasPickup.ts` (`PICKUP_LAST_DATE`), and the form says when
-orders close; after that `/navidad` says orders are over.
+`convex/lib/christmasPickup.ts` (`PICKUP_DATE`, `ORDERS_LAST_DATE`), and the
+form says when orders close; after that `/navidad` says orders are over.
 
 ## Setting up Mercado Pago
 
@@ -252,10 +253,10 @@ orders close; after that `/navidad` says orders are over.
    for the industry and the website) and set the production access token in
    `MERCADOPAGO_ACCESS_TOKEN` on the production deployment.
 
-Without `MERCADOPAGO_ACCESS_TOKEN` the form refuses Mercado Pago ("En este
-momento no podemos cobrar con Mercado Pago…") before saving anything, and
-transfers work as usual. If Mercado Pago itself fails after the order is
-saved, the order's page says so and offers to retry or pay by transfer. The
+Without `MERCADOPAGO_ACCESS_TOKEN` the form refuses the order ("En este
+momento no podemos tomar pedidos online…") before saving anything. If
+Mercado Pago itself fails after the order is saved, the order's page says so
+and offers to retry, or to write on WhatsApp. The
 public pages stop waiting for the backend after 15–20 s and say so, instead
 of spinning: Convex holds calls while it can't connect and sends them when
 it can, so an order may still be saved later, and the form then opens it.
@@ -275,7 +276,7 @@ Mercado Pago rejects the payment because only one side is a test account.
 
 | Convex env var | Required | Default |
 | --- | --- | --- |
-| `MERCADOPAGO_ACCESS_TOKEN` | yes, to pay online | none (only transfers) |
+| `MERCADOPAGO_ACCESS_TOKEN` | yes, to take orders | none (the form refuses orders) |
 | `MERCADOPAGO_WEBHOOK_SECRET` | recommended | none: notifications are accepted unsigned (they can't mark anything paid by themselves) |
 | `SITE_URL` | no | `https://lossabios.com.ar` (where Mercado Pago sends the customer back) |
 

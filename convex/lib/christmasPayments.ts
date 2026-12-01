@@ -3,8 +3,9 @@
  * stores the result on the order, and by the pages that word it; free of
  * React and of Convex server imports.
  *
- * Customers pay with Mercado Pago Checkout Pro, or by bank transfer agreed on
- * WhatsApp, which the staff mark as received in /admin. An order can go
+ * Customers pay with Mercado Pago Checkout Pro. When one can't and agrees a
+ * bank transfer on WhatsApp, the staff move the order to a transfer in
+ * /admin and mark it as received when it arrives. An order can go
  * through several Mercado Pago checkouts (one ends with a rejected card or
  * expires, and paying again opens another), so every checkout Mercado Pago
  * reports is kept and the status is derived from all of them.
@@ -102,7 +103,7 @@ export function paymentStatusOf(order: {
   return status;
 }
 
-/** Customers can switch how they pay until a payment is under way. */
+/** How an order is paid can change until a payment is under way. */
 export function canChangePaymentMethod(status: PaymentStatus): boolean {
   return status === "unpaid" || status === "rejected";
 }

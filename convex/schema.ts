@@ -51,22 +51,13 @@ export const reservationStatusValidator = v.union(v.literal("confirmed"), v.lite
  * ------------------------------------------------------------------------ */
 
 export const orderLineValidator = v.object({
-  combo: v.union(
-    v.literal("sushi"),
-    v.literal("chino"),
-    v.literal("bombay"),
-    v.literal("cartagena"),
-  ),
+  combo: v.union(v.literal("sushi"), v.literal("chino"), v.literal("bombay")),
   vegan: v.boolean(),
   quantity: v.number(),
-  dessert: v.optional(v.union(v.literal("gelatina"), v.literal("frutas"))),
 });
 
-/** A day and slot to pick it up, or "we'll agree it on WhatsApp". */
-export const pickupValidator = v.union(
-  v.object({ kind: v.literal("scheduled"), date: v.string(), time: v.string() }),
-  v.object({ kind: v.literal("coordinate") }),
-);
+/** The day (`YYYY-MM-DD`) and slot (`HH:MM`) to pick it up. */
+export const pickupValidator = v.object({ date: v.string(), time: v.string() });
 
 export const paymentMethodValidator = v.union(v.literal("mercadopago"), v.literal("transfer"));
 
@@ -91,9 +82,6 @@ export const mercadoPagoCheckoutValidator = v.object({
 
 /** Staff cancel an order in /admin; customers ask in the WhatsApp chat. */
 export const orderStatusValidator = v.union(v.literal("active"), v.literal("cancelled"));
-
-/** The two WhatsApp messages of an order (`lib/orderTemplates.ts`). */
-export const orderMessageKindValidator = v.union(v.literal("received"), v.literal("confirmed"));
 
 /** One WhatsApp message and how its delivery went, as on `reservations`. */
 export const whatsappSendValidator = v.object({
@@ -238,20 +226,13 @@ export default defineSchema({
     editedBy: v.optional(v.string()),
     editedAt: v.optional(v.number()),
     /**
-     * Its WhatsApp messages, each sent at most once (`christmasWhatsapp.ts`):
-     * "received" when it's placed as a transfer, "confirmed" once paid with
-     * Mercado Pago.
+     * Its WhatsApp confirmation, sent once it's paid with Mercado Pago, at
+     * most once (`christmasWhatsapp.ts`).
      */
-    whatsapp: v.optional(
-      v.object({
-        received: v.optional(whatsappSendValidator),
-        confirmed: v.optional(whatsappSendValidator),
-      }),
-    ),
+    whatsapp: v.optional(whatsappSendValidator),
   })
     .index("by_org_and_number", ["orgId", "number"])
     .index("by_token", ["token"])
     .index("by_phone", ["phone"])
-    .index("by_received_message", ["whatsapp.received.messageId"])
-    .index("by_confirmed_message", ["whatsapp.confirmed.messageId"]),
+    .index("by_whatsapp_message", ["whatsapp.messageId"]),
 });

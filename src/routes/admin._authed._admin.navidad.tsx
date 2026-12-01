@@ -18,13 +18,10 @@ import {
 } from "@/components/ui/card";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -40,11 +37,7 @@ import {
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatLine, formatPrice } from "../../convex/lib/christmasMenu";
-import {
-  PICKUP_DINNER_SLOTS,
-  PICKUP_LUNCH_SLOTS,
-  type Pickup,
-} from "../../convex/lib/christmasPickup";
+import { PICKUP_SLOTS, type Pickup } from "../../convex/lib/christmasPickup";
 import {
   canChangePaymentMethod,
   type PaymentStatus,
@@ -57,7 +50,7 @@ export const Route = createFileRoute("/admin/_authed/_admin/navidad")({
 });
 
 type Order = FunctionReturnType<typeof api.christmasOrders.list>[number];
-type WhatsappStatus = NonNullable<Order["whatsapp"]["confirmed"]>["status"];
+type WhatsappStatus = NonNullable<Order["whatsapp"]>["status"];
 
 const PAYMENT_TONES: Record<PaymentStatus, "ok" | "pending" | "problem"> = {
   paid: "ok",
@@ -102,9 +95,9 @@ function ChristmasOrdersPage() {
           <a href="/navidad" target="_blank" rel="noreferrer" className="underline underline-offset-4">
             /navidad
           </a>
-          , por día de retiro. Cuando llegue una transferencia, marcala como
-          recibida; cuando acuerdes un día por WhatsApp, cargalo en «Cambiar
-          retiro».
+          , por día de retiro. Se pagan con Mercado Pago; si acordás una
+          transferencia por WhatsApp, pasá el pedido a transferencia y
+          marcala como recibida cuando llegue.
         </p>
       </div>
 
@@ -129,17 +122,8 @@ function ChristmasOrdersPage() {
         <>
           {days.map((day) => (
             <OrderGroup
-              key={day.date ?? "coordinate"}
-              title={
-                day.date
-                  ? `Retiro el ${formatClosureDay(day.date)}`
-                  : "Retiro a coordinar"
-              }
-              description={
-                day.date
-                  ? undefined
-                  : "Escribiles para acordar el día y cargalo en «Cambiar retiro»."
-              }
+              key={day.date}
+              title={`Retiro el ${formatClosureDay(day.date)}`}
               orders={day.orders}
               showTotals
             />
@@ -240,11 +224,7 @@ function OrderRow({
         <p className="font-medium">
           #{order.number} · {order.name}
           <span className="font-normal text-muted-foreground">
-            {order.pickup.kind === "scheduled"
-              ? ` · ${showPickupDay ? `${formatClosureDay(order.pickup.date)} ` : ""}${order.pickup.time} hs`
-              : showPickupDay
-                ? " · retiro a coordinar"
-                : ""}
+            {` · ${showPickupDay ? `${formatClosureDay(order.pickup.date)} ` : ""}${order.pickup.time} hs`}
           </span>
         </p>
         <div className="flex flex-wrap gap-1.5">
@@ -410,11 +390,6 @@ function OrderRow({
   );
 }
 
-const MESSAGE_LABELS = {
-  received: "Pedido recibido",
-  confirmed: "Confirmación",
-} as const;
-
 const WHATSAPP_STATUS_LABELS: Record<WhatsappStatus, string> = {
   queued: "enviando",
   accepted: "enviando",
@@ -423,41 +398,30 @@ const WHATSAPP_STATUS_LABELS: Record<WhatsappStatus, string> = {
   read: "leído",
   failed: "no le llegó",
   not_configured: "sin enviar (WhatsApp no configurado)",
-  // No longer true when it was due to go out: the order was cancelled,
-  // paid or switched to Mercado Pago, or its payment was refunded.
+  // No longer true when it was due to go out: the order was cancelled, or
+  // its payment was refunded.
   skipped: "no enviado",
 };
 
 /**
- * The order's WhatsApp messages and how each went, like the bookings'
- * confirmations in /admin. One that didn't arrive is in red: write to the
- * customer from the chat.
+ * The order's WhatsApp confirmation and how it went, like the bookings'
+ * in /admin. One that didn't arrive is in red: write to the customer from
+ * the chat.
  */
 function WhatsappLine({ order }: { order: Order }) {
-  const sent = (["received", "confirmed"] as const).flatMap((kind) => {
-    const message = order.whatsapp[kind];
-    return message ? [{ kind, ...message }] : [];
-  });
-  if (sent.length === 0) return null;
+  const message = order.whatsapp;
+  if (!message) return null;
+  const problem =
+    message.status === "failed" || message.status === "not_configured";
   return (
     <p className="text-sm text-muted-foreground">
-      WhatsApp:{" "}
-      {sent.map((message, index) => {
-        const problem =
-          message.status === "failed" || message.status === "not_configured";
-        return (
-          <span key={message.kind}>
-            {index > 0 ? " · " : null}
-            {MESSAGE_LABELS[message.kind]}{" "}
-            <span
-              className={problem ? "text-destructive" : undefined}
-              title={message.error}
-            >
-              {WHATSAPP_STATUS_LABELS[message.status]}
-            </span>
-          </span>
-        );
-      })}
+      WhatsApp: confirmación{" "}
+      <span
+        className={problem ? "text-destructive" : undefined}
+        title={message.error}
+      >
+        {WHATSAPP_STATUS_LABELS[message.status]}
+      </span>
     </p>
   );
 }
@@ -493,7 +457,7 @@ function OrderWarnings({ order }: { order: Order }) {
   );
 }
 
-/** Sets the pickup agreed with the customer, or leaves it to agree. */
+/** Sets the pickup agreed with the customer. */
 function PickupEditor({
   id,
   pickup,
@@ -505,9 +469,8 @@ function PickupEditor({
 }) {
   const idPrefix = useId();
   const today = useMemo(() => restaurantNow().date, []);
-  const [kind, setKind] = useState<Pickup["kind"]>(pickup.kind);
-  const [date, setDate] = useState(pickup.kind === "scheduled" ? pickup.date : "");
-  const [time, setTime] = useState(pickup.kind === "scheduled" ? pickup.time : "");
+  const [date, setDate] = useState(pickup.date);
+  const [time, setTime] = useState(pickup.time);
   const setPickup = useConvexMutation(api.christmasOrders.setPickup);
   const save = useMutation({
     mutationFn: setPickup,
@@ -524,84 +487,48 @@ function PickupEditor({
       onSubmit={(event) => {
         event.preventDefault();
         if (save.isPending) return;
-        save.mutate({
-          id,
-          pickup: kind === "scheduled" ? { kind, date, time } : { kind: "coordinate" },
-        });
+        save.mutate({ id, pickup: { date, time } });
       }}
     >
-      <RadioGroup
-        value={kind}
-        onValueChange={(value) => setKind(value as Pickup["kind"])}
-        aria-label="Retiro"
-        className="flex flex-wrap gap-x-6 gap-y-3"
-      >
-        <Field orientation="horizontal" className="w-auto">
-          <RadioGroupItem value="scheduled" id={`${idPrefix}-scheduled`} />
-          <FieldLabel htmlFor={`${idPrefix}-scheduled`} className="font-normal">
-            Día y horario
-          </FieldLabel>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field data-invalid={fieldError?.field === "date"}>
+          <FieldLabel htmlFor={`${idPrefix}-date`}>Día</FieldLabel>
+          <Input
+            id={`${idPrefix}-date`}
+            type="date"
+            required
+            min={today}
+            value={date}
+            onChange={(event) => setDate(event.target.value)}
+          />
+          {fieldError?.field === "date" ? (
+            <FieldError>{fieldError.message}</FieldError>
+          ) : null}
         </Field>
-        <Field orientation="horizontal" className="w-auto">
-          <RadioGroupItem value="coordinate" id={`${idPrefix}-coordinate`} />
-          <FieldLabel htmlFor={`${idPrefix}-coordinate`} className="font-normal">
-            A coordinar
-          </FieldLabel>
+        <Field data-invalid={fieldError?.field === "time"}>
+          <FieldLabel htmlFor={`${idPrefix}-time`}>Horario</FieldLabel>
+          <Select
+            value={time}
+            onValueChange={(value) => {
+              if (value !== null) setTime(value);
+            }}
+          >
+            <SelectTrigger id={`${idPrefix}-time`} className="w-full">
+              <SelectValue>{time || "Elegí un horario"}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {PICKUP_SLOTS.map((slot) => (
+                <SelectItem key={slot} value={slot}>
+                  {slot}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {fieldError?.field === "time" ? (
+            <FieldError>{fieldError.message}</FieldError>
+          ) : null}
         </Field>
-      </RadioGroup>
-
-      {kind === "scheduled" ? (
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field data-invalid={fieldError?.field === "date"}>
-            <FieldLabel htmlFor={`${idPrefix}-date`}>Día</FieldLabel>
-            <Input
-              id={`${idPrefix}-date`}
-              type="date"
-              required
-              min={today}
-              value={date}
-              onChange={(event) => setDate(event.target.value)}
-            />
-            {fieldError?.field === "date" ? (
-              <FieldError>{fieldError.message}</FieldError>
-            ) : null}
-          </Field>
-          <Field data-invalid={fieldError?.field === "time"}>
-            <FieldLabel htmlFor={`${idPrefix}-time`}>Horario</FieldLabel>
-            <Select
-              value={time}
-              onValueChange={(value) => {
-                if (value !== null) setTime(value);
-              }}
-            >
-              <SelectTrigger id={`${idPrefix}-time`} className="w-full">
-                <SelectValue>{time || "Elegí un horario"}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectLabel>Mediodía</SelectLabel>
-                  {PICKUP_LUNCH_SLOTS.map((slot) => (
-                    <SelectItem key={slot} value={slot}>
-                      {slot}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-                <SelectGroup>
-                  <SelectLabel>Noche</SelectLabel>
-                  {PICKUP_DINNER_SLOTS.map((slot) => (
-                    <SelectItem key={slot} value={slot}>
-                      {slot}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            {fieldError?.field === "time" ? (
-              <FieldError>{fieldError.message}</FieldError>
-            ) : null}
-          </Field>
-        </div>
-      ) : null}
+      </div>
 
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" size="sm" disabled={save.isPending}>

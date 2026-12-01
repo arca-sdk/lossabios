@@ -101,7 +101,7 @@ describe("checkoutRequest", () => {
     id: "k57abc",
     lines: [
       { combo: "sushi" as const, vegan: true, quantity: 2 },
-      { combo: "chino" as const, vegan: false, quantity: 1, dessert: "frutas" as const },
+      { combo: "chino" as const, vegan: false, quantity: 1 },
     ],
   };
 
@@ -123,7 +123,7 @@ describe("checkoutRequest", () => {
         },
         {
           external_code: "chino",
-          title: "Menú navideño chino (postre: ensalada de frutas)",
+          title: "Menú navideño chino",
           quantity: 1,
           unit_price: "250000.00",
         },

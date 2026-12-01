@@ -11,14 +11,18 @@ import {
 } from "../convex/lib/christmasMenu";
 
 describe("the menu", () => {
-  it("has the flyer's four combos and prices", () => {
+  it("has the three combos and their prices", () => {
     expect(COMBOS.map((c) => [c.id, c.price])).toEqual([
       ["sushi", 75_000],
       ["chino", 250_000],
       ["bombay", 75_000],
-      ["cartagena", 75_000],
     ]);
-    expect(COMBOS.filter((c) => c.dessertChoice).map((c) => c.id)).toEqual(["chino"]);
+  });
+
+  it("gives the Chinese menu its bubble teas", () => {
+    const chino = COMBOS.find((c) => c.id === "chino");
+    expect(chino?.summary).toBe("6 platos y 6 bubble teas.");
+    expect(chino?.extras).toEqual(["Incluye 6 bubble teas."]);
   });
 });
 
@@ -34,20 +38,20 @@ describe("prices", () => {
       orderTotal([
         { combo: "sushi", vegan: false, quantity: 2 },
         { combo: "sushi", vegan: true, quantity: 1 },
-        { combo: "chino", vegan: true, quantity: 1, dessert: "frutas" },
+        { combo: "chino", vegan: true, quantity: 1 },
       ]),
     ).toBe(3 * 75_000 + 250_000);
   });
 });
 
 describe("names", () => {
-  it("says the version and the dessert", () => {
+  it("says the version", () => {
     expect(lineName({ combo: "bombay", vegan: false })).toBe("Picada Bombay navideña");
     expect(lineName({ combo: "bombay", vegan: true })).toBe(
       "Picada Bombay navideña (versión vegana)",
     );
-    expect(formatLine({ combo: "chino", vegan: true, quantity: 2, dessert: "gelatina" })).toBe(
-      "2 × Menú navideño chino (versión vegana, postre: gelatina de hierbas orientales)",
+    expect(formatLine({ combo: "chino", vegan: true, quantity: 2 })).toBe(
+      "2 × Menú navideño chino (versión vegana)",
     );
   });
 });
@@ -56,8 +60,8 @@ describe("validateLines", () => {
   it("accepts an order", () => {
     expect(
       validateLines([
-        { combo: "cartagena", vegan: false, quantity: 1 },
-        { combo: "chino", vegan: false, quantity: 1, dessert: "gelatina" },
+        { combo: "bombay", vegan: false, quantity: 1 },
+        { combo: "chino", vegan: false, quantity: 1 },
       ]),
     ).toBeUndefined();
   });
@@ -88,17 +92,9 @@ describe("validateLines", () => {
     expect(validateLines([{ combo: "pizza" as never, vegan: false, quantity: 1 }])).toBe(
       "Elegí los combos de la lista.",
     );
-  });
-
-  it("needs the Chinese menu's dessert, and only there", () => {
-    expect(validateLines([{ combo: "chino", vegan: false, quantity: 1 }])).toBe(
-      "Elegí el postre del menú chino.",
+    // No longer on the menu.
+    expect(validateLines([{ combo: "cartagena" as never, vegan: false, quantity: 1 }])).toBe(
+      "Elegí los combos de la lista.",
     );
-    expect(
-      validateLines([{ combo: "chino", vegan: false, quantity: 1, dessert: "helado" as never }]),
-    ).toBe("Elegí el postre del menú chino.");
-    expect(
-      validateLines([{ combo: "sushi", vegan: false, quantity: 1, dessert: "frutas" }]),
-    ).toBe("Solo el menú chino tiene postre a elección.");
   });
 });

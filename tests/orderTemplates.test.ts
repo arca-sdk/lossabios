@@ -20,7 +20,6 @@ const BIGGEST: OrderLine[] = COMBOS.flatMap((combo) =>
     combo: combo.id,
     vegan,
     quantity: MAX_QUANTITY_PER_LINE,
-    ...(combo.dessertChoice ? { dessert: "gelatina" as const } : {}),
   })),
 );
 
@@ -28,20 +27,33 @@ const order = {
   name: "  María \n González ",
   lines: [
     { combo: "sushi", vegan: false, quantity: 1 },
-    { combo: "chino", vegan: true, quantity: 2, dessert: "frutas" },
+    { combo: "chino", vegan: true, quantity: 2 },
   ] as OrderLine[],
   total: 575_000,
-  pickup: { kind: "coordinate" } as const,
+  pickup: { date: "2026-12-24", time: "13:00" },
 };
 
 describe("order templates", () => {
-  it("are four: received and confirmed, without and with notes", () => {
+  it("are two: the confirmation, without and with notes", () => {
     expect(ORDER_TEMPLATES.map((t) => t.name)).toEqual([
-      "pedido_navidad_recibido",
-      "pedido_navidad_recibido_notas",
       "pedido_navidad_confirmado",
       "pedido_navidad_confirmado_notas",
     ]);
+  });
+
+  it("keep the text Meta was sent, which can't change under the same name", () => {
+    expect(orderTemplate(false).header).toBe("Pedido confirmado");
+    expect(orderTemplate(false).body).toBe(
+      [
+        "Hola {{1}}, tu pedido navideño en Los Sabios está confirmado. ¡Gracias!",
+        "",
+        "Pedido: {{2}}",
+        "Total: {{3}}",
+        "Retiro: {{4}}",
+        "",
+        "Lo retirás en Av. Corrientes 3733, CABA. Para coordinar el retiro o cambiar algo, respondé a este mensaje.",
+      ].join("\n"),
+    );
   });
 
   it("have their variables in order and matching samples", () => {
@@ -57,11 +69,9 @@ describe("order templates", () => {
   });
 
   it("repeat the notes under the order's details", () => {
-    for (const kind of ["received", "confirmed"] as const) {
-      expect(orderTemplate(kind, true).body).toBe(
-        orderTemplate(kind, false).body.replace("Retiro: {{4}}", "Retiro: {{4}}\nNotas: {{5}}"),
-      );
-    }
+    expect(orderTemplate(true).body).toBe(
+      orderTemplate(false).body.replace("Retiro: {{4}}", "Retiro: {{4}}\nNotas: {{5}}"),
+    );
   });
 
   it("never show the order's number or anything like a code", () => {
@@ -97,47 +107,44 @@ describe("order templates", () => {
 
 describe("orderMessage", () => {
   it("fills in the order on one line, without notes", () => {
-    const { template, parameters } = orderMessage("received", order);
-    expect(template.name).toBe("pedido_navidad_recibido");
+    const { template, parameters } = orderMessage(order);
+    expect(template.name).toBe("pedido_navidad_confirmado");
     expect(parameters).toEqual([
       "María González",
-      "1 × Menú navideño de sushi, 2 × Menú navideño chino (versión vegana, postre: ensalada de frutas)",
+      "1 × Menú navideño de sushi, 2 × Menú navideño chino (versión vegana)",
       "$575.000",
-      "a coordinar por WhatsApp",
+      "jueves 24/12/2026 a las 13:00 hs",
     ]);
   });
 
   it("repeats the notes, flattened, in the notes template", () => {
-    const { template, parameters } = orderMessage("confirmed", {
+    const { template, parameters } = orderMessage({
       ...order,
-      notes: "Sin cilantro\n\nUno con ensalada de frutas",
+      notes: "Sin cilantro\n\nLo retira Juan",
     });
     expect(template.name).toBe("pedido_navidad_confirmado_notas");
-    expect(parameters[4]).toBe("Sin cilantro · Uno con ensalada de frutas");
+    expect(parameters[4]).toBe("Sin cilantro · Lo retira Juan");
     for (const parameter of parameters) expect(parameter).not.toMatch(/[\n\t]| {5,}/);
   });
 
   it("ignores notes that are only spaces", () => {
-    expect(orderMessage("received", { ...order, notes: "  \n " }).template.withNotes).toBe(false);
+    expect(orderMessage({ ...order, notes: "  \n " }).template.withNotes).toBe(false);
   });
 
   it("fits WhatsApp's limit with the biggest order and the longest notes", () => {
-    for (const kind of ["received", "confirmed"] as const) {
-      const { template, parameters } = orderMessage(kind, {
-        name: "N".repeat(NAME_MAX_LENGTH),
-        lines: BIGGEST,
-        total: 9_999_999,
-        pickup: { kind: "scheduled", date: "2026-12-23", time: "22:30" },
-        notes: "x".repeat(NOTES_MAX_LENGTH),
-      });
-      expect(fillTemplate(template.body, parameters).length).toBeLessThanOrEqual(MAX_BODY_LENGTH);
-      // Cut short, but still there.
-      if (template.withNotes) expect(parameters[4]).toMatch(/^x+…$/);
-    }
+    const { template, parameters } = orderMessage({
+      name: "N".repeat(NAME_MAX_LENGTH),
+      lines: BIGGEST,
+      total: 9_999_999,
+      pickup: { date: "2026-12-24", time: "16:30" },
+      notes: "x".repeat(NOTES_MAX_LENGTH),
+    });
+    expect(fillTemplate(template.body, parameters).length).toBeLessThanOrEqual(MAX_BODY_LENGTH);
+    expect(template.withNotes).toBe(true);
   });
 
   it("keeps short notes whole", () => {
-    const { parameters } = orderMessage("confirmed", { ...order, notes: "x".repeat(NOTES_MAX_LENGTH) });
+    const { parameters } = orderMessage({ ...order, notes: "x".repeat(NOTES_MAX_LENGTH) });
     expect(parameters[4]).toBe("x".repeat(NOTES_MAX_LENGTH));
   });
 });

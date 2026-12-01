@@ -40,21 +40,16 @@ export function orderChatMessage(order: ChatOrder): string {
   const head = `¡Hola! Hice un pedido navideño a nombre de ${order.name}: ${summary}. Total: ${formatPrice(order.total)}.`;
   const transfer =
     order.paymentMethod === "transfer" && order.paymentStatus !== "paid";
-  const coordinate = order.pickup.kind === "coordinate";
-  const ask =
-    transfer && coordinate
-      ? "Quiero coordinar la transferencia y el día de retiro."
-      : transfer
-        ? `Quiero coordinar la transferencia. Lo retiro el ${formatPickup(order.pickup)}.`
-        : coordinate
-          ? "Quiero coordinar el día de retiro."
-          : "Tengo una consulta.";
+  const ask = transfer
+    ? `Quiero coordinar la transferencia. Lo retiro el ${formatPickup(order.pickup)}.`
+    : "Tengo una consulta.";
   return `${head} ${ask}`;
 }
 
 /**
- * The order as typed, when placing it failed. Without combos there is
- * nothing to order, so the message only says what happened.
+ * The order as typed, when placing it failed; `pickup` is null while no
+ * time is picked. Without combos there is nothing to order, so the message
+ * only says what happened.
  */
 export function typedOrderMessage(
   lines: readonly OrderLine[],
@@ -71,19 +66,16 @@ export function typedOrderMessage(
 
 /**
  * What the staff send in the customer's chat when their transfer arrives:
- * the confirmation, typed for them by /admin/navidad. Transfer orders get no
- * confirmation template, since the transfer was agreed in that chat
- * (`convex/lib/orderTemplates.ts`).
+ * the confirmation, typed for them by /admin/navidad. Orders paid by
+ * transfer get no confirmation template, since the transfer was agreed in
+ * that chat (`convex/lib/orderTemplates.ts`).
  */
 export function transferConfirmedMessage(order: {
   name: string;
   pickup: Pickup;
 }): string {
   const firstName = order.name.replace(/\s+/g, " ").trim().split(" ")[0];
-  const head = `¡Hola ${firstName}! Recibimos tu transferencia: tu pedido navideño está confirmado.`;
-  return order.pickup.kind === "scheduled"
-    ? `${head} Te esperamos el ${formatPickup(order.pickup)} en Av. Corrientes 3733. ¡Gracias!`
-    : `${head} ¿Qué día querés retirarlo? Estamos en Av. Corrientes 3733, de miércoles a lunes de 11:30 a 15:00 y de 19:30 a 23:00.`;
+  return `¡Hola ${firstName}! Recibimos tu transferencia: tu pedido navideño está confirmado. Te esperamos el ${formatPickup(order.pickup)} en Av. Corrientes 3733. ¡Gracias!`;
 }
 
 /** Short status of the payment, for badges. */
@@ -120,8 +112,9 @@ type StagedOrder = {
 };
 
 /**
- * - active: to prepare. Paid, or paying by transfer (the customer is
- *   agreeing it on WhatsApp), or a Mercado Pago payment that needs a look.
+ * - active: to prepare. Paid, or moved to a transfer by the staff (the
+ *   customer agreed it on WhatsApp), or a Mercado Pago payment that needs a
+ *   look.
  * - checkout: started paying with Mercado Pago and didn't finish. Nothing to
  *   prepare until they do.
  * - cancelled.
@@ -140,22 +133,19 @@ export function orderStage(order: StagedOrder): OrderStage {
 }
 
 /**
- * Orders by pickup day, in calendar order and each day by time; those whose
- * day is still to be agreed come first, under `date: null`.
+ * Orders by pickup day, in calendar order and each day by time. Christmas
+ * Eve is the one day customers get; the staff can agree another.
  */
 export function groupByPickup<T extends { pickup: Pickup; number: number }>(
   orders: readonly T[],
-): Array<{ date: string | null; orders: T[] }> {
-  const key = (order: T) =>
-    order.pickup.kind === "scheduled"
-      ? `1 ${order.pickup.date} ${order.pickup.time}`
-      : "0";
+): Array<{ date: string; orders: T[] }> {
+  const key = (order: T) => `${order.pickup.date} ${order.pickup.time}`;
   const sorted = [...orders].sort(
     (a, b) => key(a).localeCompare(key(b)) || a.number - b.number,
   );
-  const groups: Array<{ date: string | null; orders: T[] }> = [];
+  const groups: Array<{ date: string; orders: T[] }> = [];
   for (const order of sorted) {
-    const date = order.pickup.kind === "scheduled" ? order.pickup.date : null;
+    const { date } = order.pickup;
     const last = groups[groups.length - 1];
     if (last && last.date === date) last.orders.push(order);
     else groups.push({ date, orders: [order] });
@@ -164,8 +154,8 @@ export function groupByPickup<T extends { pickup: Pickup; number: number }>(
 }
 
 /**
- * How many of each combo, version and dessert `orders` add up to: what the
- * kitchen prepares. In menu order, the classic version before the vegan one.
+ * How many of each combo and version `orders` add up to: what the kitchen
+ * prepares. In menu order, the classic version before the vegan one.
  */
 export function kitchenTotals(
   orders: readonly { lines: readonly OrderLine[] }[],
@@ -180,7 +170,7 @@ export function kitchenTotals(
     }
   }
   const rank = ({ line }: { line: OrderLine }) =>
-    `${COMBOS.findIndex((c) => c.id === line.combo)} ${line.vegan ? 1 : 0} ${line.dessert ?? ""}`;
+    `${COMBOS.findIndex((c) => c.id === line.combo)} ${line.vegan ? 1 : 0}`;
   return [...totals.values()]
     .sort((a, b) => rank(a).localeCompare(rank(b)))
     .map(({ line, quantity }) => ({ name: lineName(line), quantity }));

@@ -1,16 +1,16 @@
 import { v } from "convex/values";
 import { internalAction, internalMutation, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
-import type { Doc, Id } from "./_generated/dataModel";
-import { orderMessageKindValidator, whatsappStatus } from "./schema";
-import { orderMessage, type OrderMessageKind } from "./lib/orderTemplates";
+import type { Id } from "./_generated/dataModel";
+import { whatsappStatus } from "./schema";
+import { orderMessage } from "./lib/orderTemplates";
 import { describeMessageError, readSending, sendTemplateMessage } from "./lib/ycloud";
 import { mergeWhatsappStatus, parseYCloudStatus, type WhatsappStatus } from "./lib/whatsappStatus";
 
 /**
- * The WhatsApp messages of the Christmas orders (`lib/orderTemplates.ts`),
+ * The WhatsApp confirmation of a Christmas order (`lib/orderTemplates.ts`),
  * sent like the booking confirmations (`whatsapp.ts`): from a background
- * action, with the same retries, and with their delivery status kept up to
+ * action, with the same retries, and with its delivery status kept up to
  * date by YCloud's webhook (`whatsapp.applyStatusUpdate`).
  */
 
@@ -19,60 +19,42 @@ const RETRY_DELAYS_MS = [30_000, 5 * 60_000];
 const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
 
 /**
- * Queues the order's `kind` message unless it already has one, so a
- * customer switching payment methods back and forth gets it once. One that
- * was skipped never reached YCloud, so it can be queued again (a switch to
- * Mercado Pago skipped it, then the customer came back to the transfer).
- * Only active orders get messages. Call it after the change that warrants
- * the message is written.
+ * Queues the order's confirmation unless it already has one, so it is sent
+ * once. One that was skipped never reached YCloud, so it can be queued again
+ * (the payment was refunded before it went out, then the order was paid
+ * again). Only active orders get it. Call it after the payment is written.
  */
-export async function queueOrderMessage(
+export async function queueConfirmation(
   ctx: MutationCtx,
   orderId: Id<"christmasOrders">,
-  kind: OrderMessageKind,
 ): Promise<void> {
   const order = await ctx.db.get(orderId);
-  const existing = order?.whatsapp?.[kind];
+  const existing = order?.whatsapp;
   if (!order || order.status !== "active" || (existing && existing.status !== "skipped")) return;
   await ctx.db.patch(orderId, {
-    whatsapp: {
-      ...order.whatsapp,
-      [kind]: { status: "queued", attempts: 0, updatedAt: Date.now() },
-    },
+    whatsapp: { status: "queued", attempts: 0, updatedAt: Date.now() },
   });
-  await ctx.scheduler.runAfter(0, internal.christmasWhatsapp.send, { orderId, kind });
-}
-
-/** YCloud's `externalId`, which lets its webhooks find the message. */
-function externalIdOf(orderId: Id<"christmasOrders">, kind: OrderMessageKind): string {
-  return `${orderId}:${kind}`;
+  await ctx.scheduler.runAfter(0, internal.christmasWhatsapp.send, { orderId });
 }
 
 /**
- * Sends one queued message. Retries itself on network errors, HTTP 429 and
- * 5xx; other errors (template not approved yet, invalid number, no balance…)
- * are stored on the order and /admin shows them.
+ * Sends the queued confirmation. Retries itself on network errors, HTTP 429
+ * and 5xx; other errors (template not approved yet, invalid number, no
+ * balance…) are stored on the order and /admin shows them.
  */
 export const send = internalAction({
-  args: { orderId: v.id("christmasOrders"), kind: orderMessageKindValidator },
-  handler: async (ctx, { orderId, kind }) => {
+  args: { orderId: v.id("christmasOrders") },
+  handler: async (ctx, { orderId }) => {
     const order = await ctx.runQuery(internal.christmasOrders.load, { orderId });
-    const message = order?.whatsapp?.[kind];
-    // Only queued messages still need sending (guards against re-runs).
+    const message = order?.whatsapp;
+    // Only a queued message still needs sending (guards against re-runs).
     if (!order || !message || message.status !== "queued") return;
-    // What the message says must still be true, as a retry can run minutes
-    // later: "received" asks for a transfer, so not for an order now paid or
-    // paying with Mercado Pago; "confirmed" says it's paid, so not once the
-    // payment was refunded or went to review.
-    const stale =
-      order.status !== "active" ||
-      (kind === "received"
-        ? order.paymentMethod !== "transfer" || order.paymentStatus === "paid"
-        : order.paymentStatus !== "paid");
-    if (stale) {
+    // It says the order is paid, which must still be true, as a retry can
+    // run minutes later: not once the payment was refunded or went to
+    // review, or the order was cancelled.
+    if (order.status !== "active" || order.paymentStatus !== "paid") {
       await ctx.runMutation(internal.christmasWhatsapp.recordSendResult, {
         orderId,
-        kind,
         status: "skipped",
         attempts: message.attempts,
       });
@@ -84,7 +66,6 @@ export const send = internalAction({
       console.warn(`${sending.reason}; skipping the order's WhatsApp.`);
       await ctx.runMutation(internal.christmasWhatsapp.recordSendResult, {
         orderId,
-        kind,
         status: "not_configured",
         attempts: message.attempts,
       });
@@ -92,10 +73,11 @@ export const send = internalAction({
     }
 
     const attempts = message.attempts + 1;
-    const { template, parameters } = orderMessage(kind, order);
+    const { template, parameters } = orderMessage(order);
     const result = await sendTemplateMessage(sending.config, {
       to: order.phone,
-      externalId: externalIdOf(orderId, kind),
+      // Lets YCloud's webhooks find the message (`applyOrderMessageStatus`).
+      externalId: orderId,
       templateName: template.name,
       parameters,
       buttonParameter: order.token,
@@ -105,7 +87,6 @@ export const send = internalAction({
       const status = parseYCloudStatus(result.body?.status) ?? "accepted";
       await ctx.runMutation(internal.christmasWhatsapp.recordSendResult, {
         orderId,
-        kind,
         status,
         attempts,
         messageId: typeof result.body?.id === "string" ? result.body.id : undefined,
@@ -114,11 +95,10 @@ export const send = internalAction({
       return;
     }
 
-    console.error(`Order ${order.number} ${kind} WhatsApp attempt ${attempts} failed: ${result.message}`);
+    console.error(`Order ${order.number} WhatsApp attempt ${attempts} failed: ${result.message}`);
     const retry = result.retryable && attempts < MAX_ATTEMPTS;
     const stored = await ctx.runMutation(internal.christmasWhatsapp.recordSendResult, {
       orderId,
-      kind,
       status: retry ? "queued" : "failed",
       attempts,
       error: result.message,
@@ -127,7 +107,6 @@ export const send = internalAction({
     if (retry && stored === "queued") {
       await ctx.scheduler.runAfter(RETRY_DELAYS_MS[attempts - 1], internal.christmasWhatsapp.send, {
         orderId,
-        kind,
       });
     }
   },
@@ -136,7 +115,6 @@ export const send = internalAction({
 export const recordSendResult = internalMutation({
   args: {
     orderId: v.id("christmasOrders"),
-    kind: orderMessageKindValidator,
     status: whatsappStatus,
     attempts: v.number(),
     messageId: v.optional(v.string()),
@@ -144,7 +122,7 @@ export const recordSendResult = internalMutation({
   },
   handler: async (ctx, args): Promise<WhatsappStatus | null> => {
     const order = await ctx.db.get(args.orderId);
-    const current = order?.whatsapp?.[args.kind];
+    const current = order?.whatsapp;
     if (!order || !current) return null;
     // A status webhook may have landed before this write; never move back
     // (see `whatsapp.recordSendResult`).
@@ -156,15 +134,11 @@ export const recordSendResult = internalMutation({
         : mergeWhatsappStatus(current.status, args.status);
     await ctx.db.patch(args.orderId, {
       whatsapp: {
-        ...order.whatsapp,
-        [args.kind]: {
-          status,
-          attempts: args.attempts,
-          messageId: args.messageId ?? current.messageId,
-          error:
-            status === "queued" || status === "failed" ? (args.error ?? current.error) : undefined,
-          updatedAt: Date.now(),
-        },
+        status,
+        attempts: args.attempts,
+        messageId: args.messageId ?? current.messageId,
+        error: status === "queued" || status === "failed" ? (args.error ?? current.error) : undefined,
+        updatedAt: Date.now(),
       },
     });
     return status;
@@ -172,49 +146,35 @@ export const recordSendResult = internalMutation({
 });
 
 /**
- * Applies a YCloud status update to an order's message, when the message is
- * one; `whatsapp.applyStatusUpdate` calls it for messages that aren't a
- * booking's. Returns whether it found the message.
+ * Applies a YCloud status update to an order's confirmation, when the
+ * message is one; `whatsapp.applyStatusUpdate` calls it for messages that
+ * aren't a booking's. Returns whether it found the message.
  */
 export async function applyOrderMessageStatus(
   ctx: MutationCtx,
   update: { messageId: string; externalId?: string; status: WhatsappStatus; error?: string },
 ): Promise<boolean> {
-  let found: { order: Doc<"christmasOrders">; kind: OrderMessageKind } | null = null;
-  for (const kind of ["received", "confirmed"] as const) {
-    const order = await ctx.db
-      .query("christmasOrders")
-      .withIndex(kind === "received" ? "by_received_message" : "by_confirmed_message", (q) =>
-        q.eq(`whatsapp.${kind}.messageId`, update.messageId),
-      )
-      .first();
-    if (order) {
-      found = { order, kind };
-      break;
-    }
+  let order = await ctx.db
+    .query("christmasOrders")
+    .withIndex("by_whatsapp_message", (q) => q.eq("whatsapp.messageId", update.messageId))
+    .first();
+  if (!order && update.externalId) {
+    // The webhook can beat recordSendResult; externalId is the order's id.
+    const id = ctx.db.normalizeId("christmasOrders", update.externalId);
+    order = id ? await ctx.db.get(id) : null;
   }
-  if (!found && update.externalId) {
-    // The webhook can beat recordSendResult; externalId is "<order id>:<kind>".
-    const [rawId, kind] = update.externalId.split(":");
-    const id = ctx.db.normalizeId("christmasOrders", rawId ?? "");
-    const order = id ? await ctx.db.get(id) : null;
-    if (order && (kind === "received" || kind === "confirmed")) found = { order, kind };
-  }
-  const current = found?.order.whatsapp?.[found.kind];
-  if (!found || !current) return false;
+  const current = order?.whatsapp;
+  if (!order || !current) return false;
 
   const status = mergeWhatsappStatus(current.status, update.status);
   if (status === current.status && current.messageId === update.messageId) return true;
-  await ctx.db.patch(found.order._id, {
+  await ctx.db.patch(order._id, {
     whatsapp: {
-      ...found.order.whatsapp,
-      [found.kind]: {
-        ...current,
-        status,
-        messageId: current.messageId ?? update.messageId,
-        error: status === "failed" ? (update.error ?? current.error) : current.error,
-        updatedAt: Date.now(),
-      },
+      ...current,
+      status,
+      messageId: current.messageId ?? update.messageId,
+      error: status === "failed" ? (update.error ?? current.error) : current.error,
+      updatedAt: Date.now(),
     },
   });
   return true;
