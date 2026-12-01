@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { ChristmasEffect } from "@/components/christmas-effects";
+
 /** Brand colours of the public booking pages. */
 export const brandText = "text-[#5a4830]";
 export const brandAccent = "text-[#7c6344]";
@@ -7,6 +9,7 @@ export const brandAccent = "text-[#7c6344]";
 /**
  * Backdrop of the public booking and Christmas order pages:
  * FONDO.webp with the logo as a watermark, and a centred column on top.
+ * For Christmas, the decoration goes between the two.
  */
 export function BookingPageShell({ children }: { children: ReactNode }) {
   return (
@@ -38,6 +41,8 @@ export function BookingPageShell({ children }: { children: ReactNode }) {
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-0 bg-linear-to-b from-[#f7f1e2]/30 via-transparent to-[#f7f1e2]/40"
       />
+
+      <ChristmasEffect />
 
       <div className="relative z-10 mx-auto max-w-2xl px-4 py-12 sm:px-6 sm:py-16">
         {children}
