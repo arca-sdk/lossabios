@@ -23,7 +23,8 @@ export const closureReasonValidator = v.union(
  * Delivery state of the WhatsApp confirmation, from YCloud.
  * - queued: saved, the send action hasn't run yet (or is retrying).
  * - accepted/sent/delivered/read/failed: YCloud's message status.
- * - not_configured: no YCLOUD_API_KEY on this deployment, nothing was sent.
+ * - not_configured: this deployment doesn't send (no YCLOUD_API_KEY, a local
+ *   dev deployment, or WHATSAPP_SEND=off); nothing was sent.
  * - skipped: added in /admin without a confirmation, nothing was sent.
  */
 export const whatsappStatus = v.union(

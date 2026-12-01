@@ -5,7 +5,7 @@ import { applyOrderMessageStatus } from "./christmasWhatsapp";
 import { whatsappStatus } from "./schema";
 import { newCancelToken } from "./lib/cancelLink";
 import { confirmationMessage } from "./lib/confirmationTemplate";
-import { describeMessageError, readYCloudConfig, sendTemplateMessage } from "./lib/ycloud";
+import { describeMessageError, readSending, sendTemplateMessage } from "./lib/ycloud";
 import { mergeWhatsappStatus, parseYCloudStatus, type WhatsappStatus } from "./lib/whatsappStatus";
 
 /** Delays before the 2nd and 3rd attempt when YCloud is down or throttling. */
@@ -29,9 +29,9 @@ export const sendConfirmation = internalAction({
     // Only queued bookings still need a message (guards against re-runs).
     if (reservation.whatsapp.status !== "queued") return;
 
-    const config = readYCloudConfig();
-    if (!config) {
-      console.warn("YCLOUD_API_KEY is not set; skipping WhatsApp confirmation.");
+    const sending = readSending();
+    if (sending.kind === "off") {
+      console.warn(`${sending.reason}; skipping WhatsApp confirmation.`);
       await ctx.runMutation(internal.whatsapp.recordSendResult, {
         reservationId,
         status: "not_configured",
@@ -49,6 +49,7 @@ export const sendConfirmation = internalAction({
         token: newCancelToken(),
       }));
     if (!cancelToken) return; // Deleted in the meantime.
+    const { config } = sending;
 
     const attempts = reservation.whatsapp.attempts + 1;
     const message = confirmationMessage(reservation);

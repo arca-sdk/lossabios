@@ -4,7 +4,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { orderMessageKindValidator, whatsappStatus } from "./schema";
 import { orderMessage, type OrderMessageKind } from "./lib/orderTemplates";
-import { describeMessageError, readYCloudConfig, sendTemplateMessage } from "./lib/ycloud";
+import { describeMessageError, readSending, sendTemplateMessage } from "./lib/ycloud";
 import { mergeWhatsappStatus, parseYCloudStatus, type WhatsappStatus } from "./lib/whatsappStatus";
 
 /**
@@ -79,9 +79,9 @@ export const send = internalAction({
       return;
     }
 
-    const config = readYCloudConfig();
-    if (!config) {
-      console.warn("YCLOUD_API_KEY is not set; skipping the order's WhatsApp.");
+    const sending = readSending();
+    if (sending.kind === "off") {
+      console.warn(`${sending.reason}; skipping the order's WhatsApp.`);
       await ctx.runMutation(internal.christmasWhatsapp.recordSendResult, {
         orderId,
         kind,
@@ -93,7 +93,7 @@ export const send = internalAction({
 
     const attempts = message.attempts + 1;
     const { template, parameters } = orderMessage(kind, order);
-    const result = await sendTemplateMessage(config, {
+    const result = await sendTemplateMessage(sending.config, {
       to: order.phone,
       externalId: externalIdOf(orderId, kind),
       templateName: template.name,

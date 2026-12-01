@@ -14,7 +14,12 @@ import {
 import { MAX_PARTY_SIZE, NAME_MAX_LENGTH, NOTES_MAX_LENGTH } from "../convex/lib/reservationRules";
 import { mergeWhatsappStatus } from "../convex/lib/whatsappStatus";
 import { signYCloudPayload, verifyYCloudSignature } from "../convex/lib/ycloudSignature";
-import { readYCloudConfig, sendTemplateMessage, ycloudRequest } from "../convex/lib/ycloud";
+import {
+  readSending,
+  readYCloudConfig,
+  sendTemplateMessage,
+  ycloudRequest,
+} from "../convex/lib/ycloud";
 
 describe("mergeWhatsappStatus", () => {
   it("only moves forward", () => {
@@ -254,6 +259,40 @@ describe("readYCloudConfig", () => {
       templateName: "confirmacion_reserva_v3",
       notesTemplateName: "confirmacion_reserva_notas_v3",
     });
+  });
+});
+
+describe("readSending", () => {
+  const cloud = { YCLOUD_API_KEY: "k", CONVEX_CLOUD_URL: "https://happy-otter-123.convex.cloud" };
+  const local = { YCLOUD_API_KEY: "k", CONVEX_CLOUD_URL: "http://127.0.0.1:3210" };
+
+  it("sends from a cloud deployment with a key", () => {
+    expect(readSending(cloud)).toMatchObject({ kind: "on", config: { apiKey: "k" } });
+    // Nothing says where it runs: as in production.
+    expect(readSending({ YCLOUD_API_KEY: "k" }).kind).toBe("on");
+  });
+
+  it("doesn't send from a local dev deployment, where every test would be paid", () => {
+    expect(readSending(local).kind).toBe("off");
+    expect(readSending({ ...local, CONVEX_CLOUD_URL: "http://localhost:3210" }).kind).toBe("off");
+  });
+
+  it("lets WHATSAPP_SEND decide either way", () => {
+    expect(readSending({ ...local, WHATSAPP_SEND: "on" }).kind).toBe("on");
+    expect(readSending({ ...cloud, WHATSAPP_SEND: " OFF " })).toEqual({
+      kind: "off",
+      reason: "WHATSAPP_SEND is off",
+    });
+  });
+
+  it("can't send without a key, whatever the switch says", () => {
+    expect(readSending({ CONVEX_CLOUD_URL: cloud.CONVEX_CLOUD_URL })).toEqual({
+      kind: "off",
+      reason: "YCLOUD_API_KEY is not set",
+    });
+    expect(readSending({ ...local, YCLOUD_API_KEY: undefined, WHATSAPP_SEND: "on" }).kind).toBe(
+      "off",
+    );
   });
 });
 

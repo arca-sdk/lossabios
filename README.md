@@ -78,8 +78,11 @@ the staff.
 
 `pnpm dev` (see *Setting up Convex and Clerk* below; the Convex deployment
 needs `CLERK_FRONTEND_API_URL` and `RESTAURANT_ORG_ID` even for the public
-page). Without `YCLOUD_API_KEY` nothing is sent: the booking is saved and the
-confirmation screen says the WhatsApp could not be delivered. `pnpm test` runs
+page). A local dev deployment sends no WhatsApp messages, since each one is
+paid: the booking or order is saved and the confirmation screen says the
+WhatsApp could not be delivered. To test real messages, run
+`npx convex env set WHATSAPP_SEND on` (and `npx convex env remove
+WHATSAPP_SEND` after). Setting up templates works either way. `pnpm test` runs
 the unit tests in `src/` and `tests/`, and `pnpm typecheck` type-checks the app
 and the Convex functions.
 
@@ -114,6 +117,7 @@ and the Convex functions.
 | --- | --- | --- |
 | `YCLOUD_API_KEY` | yes | none (sending disabled) |
 | `YCLOUD_WEBHOOK_SECRET` | yes, for delivery status | none (webhooks answer 503) |
+| `WHATSAPP_SEND` | no | sends, except on a local dev deployment. `off` stops sending anywhere (a cloud dev or preview deployment); `on` sends from a local one |
 | `WHATSAPP_FROM` | no | `+5491128845383` |
 | `YCLOUD_TEMPLATE_NAME` | no | `confirmacion_reserva_v2` |
 | `YCLOUD_NOTES_TEMPLATE_NAME` | no | `confirmacion_reserva_notas_v2` |
