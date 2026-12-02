@@ -133,6 +133,56 @@ export function refundableCheckouts(
 }
 
 /**
+ * The return of an order's Mercado Pago payment that the staff asked for
+ * (`christmasOrders.refundPayment`), as the order keeps it.
+ */
+export type RefundRequest = {
+  status: "requested" | "accepted" | "failed";
+  /** Names the request: a later one takes over. */
+  requestedAt: number;
+  /** Set while a run of `christmasOrders.sendRefund` talks to Mercado Pago. */
+  runningSince?: number;
+};
+
+/**
+ * How long a run may hold a request: over the ten minutes Convex gives an
+ * action, so one that died without letting go doesn't hold it for good.
+ */
+export const REFUND_RUN_MS = 11 * 60_000;
+
+/**
+ * A run may be asking Mercado Pago for the money right now. Until it ends,
+ * the order can't be restored and the refund can't be asked for again:
+ * what that run sends can no longer be called back.
+ */
+export function refundRunning(refund: RefundRequest | undefined, nowMs: number): boolean {
+  return (
+    refund?.status === "requested" &&
+    refund.runningSince !== undefined &&
+    nowMs - refund.runningSince < REFUND_RUN_MS
+  );
+}
+
+/**
+ * Whether the run sent for the request of `requestedAt` may ask Mercado
+ * Pago for the money. Only for an order that is still cancelled, for the
+ * request that still stands (not one a later request replaced, or that
+ * ended), and never next to another run.
+ */
+export function mayStartRefundRun(
+  order: { status: "active" | "cancelled"; refund?: RefundRequest },
+  requestedAt: number,
+  nowMs: number,
+): boolean {
+  return (
+    order.status === "cancelled" &&
+    order.refund?.status === "requested" &&
+    order.refund.requestedAt === requestedAt &&
+    !refundRunning(order.refund, nowMs)
+  );
+}
+
+/**
  * `checkouts` with `next` in place of the checkout with its id. Returns null
  * when `next` is older than what is stored: Mercado Pago's notifications can
  * be answered out of order, and an older "processing" must not undo a

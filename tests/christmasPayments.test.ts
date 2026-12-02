@@ -4,8 +4,11 @@ import {
   hasEnded,
   holdsNoMoney,
   isCheckoutId,
+  mayStartRefundRun,
   mercadoPagoStatus,
   paymentStatusOf,
+  REFUND_RUN_MS,
+  refundRunning,
   refundableCheckouts,
   timesPaid,
   withCheckout,
@@ -177,6 +180,40 @@ describe("refundableCheckouts", () => {
         checkout("5", "processing"),
       ]),
     ).toEqual([paid]);
+  });
+});
+
+describe("refund runs", () => {
+  const NOW = 1_000_000;
+  const requested = { status: "requested" as const, requestedAt: 5 };
+  const cancelled = { status: "cancelled" as const, refund: requested };
+
+  it("starts for the request that stands, on an order still cancelled", () => {
+    expect(mayStartRefundRun(cancelled, 5, NOW)).toBe(true);
+    // Restored meanwhile: money never goes back for an order that is on.
+    expect(mayStartRefundRun({ ...cancelled, status: "active" }, 5, NOW)).toBe(false);
+    // A later request replaced this run's, or it ended.
+    expect(mayStartRefundRun(cancelled, 4, NOW)).toBe(false);
+    expect(mayStartRefundRun({ ...cancelled, refund: { ...requested, status: "failed" } }, 5, NOW)).toBe(false);
+    expect(mayStartRefundRun({ status: "cancelled" }, 5, NOW)).toBe(false);
+  });
+
+  it("never starts next to another run of the same request", () => {
+    const held = { ...cancelled, refund: { ...requested, runningSince: NOW - 1000 } };
+    expect(refundRunning(held.refund, NOW)).toBe(true);
+    expect(mayStartRefundRun(held, 5, NOW)).toBe(false);
+  });
+
+  it("lets go of a request whose run died without ending it", () => {
+    const dead = { ...requested, runningSince: NOW - REFUND_RUN_MS };
+    expect(refundRunning(dead, NOW)).toBe(false);
+    expect(mayStartRefundRun({ ...cancelled, refund: dead }, 5, NOW)).toBe(true);
+  });
+
+  it("holds nothing before a run starts or once the request ended", () => {
+    expect(refundRunning(undefined, NOW)).toBe(false);
+    expect(refundRunning(requested, NOW)).toBe(false);
+    expect(refundRunning({ ...requested, status: "accepted", runningSince: NOW }, NOW)).toBe(false);
   });
 });
 

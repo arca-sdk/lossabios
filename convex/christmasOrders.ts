@@ -40,7 +40,9 @@ import {
   holdsNoMoney,
   isCheckoutId,
   mercadoPagoStatus,
+  mayStartRefundRun,
   paymentStatusOf,
+  refundRunning,
   refundableCheckouts,
   timesPaid,
   withCheckout,
@@ -913,16 +915,18 @@ async function cancelled(ctx: MutationCtx, order: Doc<"christmasOrders">, userId
  * `refundPayment`, or from Mercado Pago, whose webhook then marks the order
  * as refunded.
  *
- * An order isn't restored while its refund is on its way to Mercado Pago
- * (`sendRefund` and its retries): the money would go back for an order that
- * is on again. Once the request ends, either way, it can be.
+ * An order isn't restored while its refund is being sent to Mercado Pago
+ * (`refundRunning`): the money would go back for an order that is on
+ * again. Restoring one whose refund waits to be tried again drops that
+ * request, so it isn't.
  */
 export const setStatus = mutation({
   args: { id: v.id("christmasOrders"), status: orderStatusValidator },
   handler: async (ctx, { id, status }) => {
     const { orgId, userId } = await requireOrg(ctx);
     const order = await staffOrder(ctx, id, orgId);
-    if (status === "active" && order.status === "cancelled" && order.refund?.status === "requested") {
+    const restoring = status === "active" && order.status === "cancelled";
+    if (restoring && refundRunning(order.refund, Date.now())) {
       throw new ConvexError({
         message:
           "Le estamos devolviendo el pago de este pedido. Esperá a que termine para restaurarlo.",
@@ -939,13 +943,20 @@ export const setStatus = mutation({
             // Restored after a payment brought it back to the list.
             deletedAt: undefined,
             deletedBy: undefined,
+            ...(restoring && order.refund?.status === "requested"
+              ? {
+                  refund: {
+                    status: "failed" as const,
+                    requestedAt: order.refund.requestedAt,
+                    requestedBy: order.refund.requestedBy,
+                    error: "The order was restored before the refund was sent",
+                  },
+                }
+              : {}),
           },
     );
   },
 });
-
-/** Asked again within this, a refund is the one already on its way. */
-const REFUND_REPEAT_MS = 60_000;
 
 /**
  * Returns the order's Mercado Pago payment to the customer, cancelling the
@@ -953,8 +964,9 @@ const REFUND_REPEAT_MS = 60_000;
  * off. What the staff ask for in /admin, never a side effect of cancelling.
  *
  * The return itself is made in the background (`sendRefund`), and the order
- * says how it went (`refund`). A payment made outside Mercado Pago is the
- * staff's to return.
+ * says how it went (`refund`). Asked again, it replaces a request that
+ * waits to be tried again, but not one being sent right now. A payment made
+ * outside Mercado Pago is the staff's to return.
  */
 export const refundPayment = mutation({
   args: { id: v.id("christmasOrders") },
@@ -972,9 +984,9 @@ export const refundPayment = mutation({
       });
     }
     const nowMs = Date.now();
-    if (order.refund?.status === "requested" && nowMs - order.refund.requestedAt < REFUND_REPEAT_MS) {
+    if (refundRunning(order.refund, nowMs)) {
       throw new ConvexError({
-        message: "Ya le pedimos la devolución a Mercado Pago. Esperá un minuto antes de pedirla de nuevo.",
+        message: "Ya le estamos pidiendo la devolución a Mercado Pago. Esperá un momento.",
       });
     }
     await ctx.db.patch(id, {
@@ -996,78 +1008,111 @@ const REFUND_RETRY_DELAYS_MS = [30_000, 5 * 60_000];
  * Asks Mercado Pago to return every payment of the order it can return
  * whole (`refundableCheckouts`; one, unless the customer paid twice), then
  * looks each checkout up so the order shows the return at once, without
- * waiting for the webhook.
+ * waiting for the webhook. A retry sends the same idempotency key, so a
+ * request that did arrive isn't made twice, and a checkout returned
+ * meanwhile is no longer asked about.
  *
- * `requestedAt` names the request: a later one takes over, and a retry
- * sends the same idempotency key, so a request that did arrive isn't made
- * twice. A checkout returned meanwhile is no longer asked about.
- *
- * The order stays cancelled while the request stands: `setStatus` refuses
- * to restore it until `recordRefund` ends the request, so no refund is sent
- * for an order that is on again.
+ * Nothing is sent before `beginRefund` lets this run have the request, and
+ * while it has it the order can't be restored nor the refund asked for
+ * again. So money never goes back for an order that is on, and two runs
+ * never send for the same order at once.
  */
 export const sendRefund = internalAction({
   args: { orderId: v.id("christmasOrders"), requestedAt: v.number(), attempt: v.number() },
   handler: async (ctx, { orderId, requestedAt, attempt }) => {
-    const order = await ctx.runQuery(internal.christmasOrders.load, { orderId });
-    const request = order?.refund;
-    if (!order || request?.status !== "requested" || request.requestedAt !== requestedAt) return;
-    const conclude = (error?: string) =>
-      ctx.runMutation(internal.christmasOrders.recordRefund, { orderId, requestedAt, error });
-    // `setStatus` keeps this from happening; money never goes back for an
-    // order that is on.
-    if (order.status !== "cancelled") {
-      await conclude("The order is not cancelled");
-      return;
-    }
-    const config = readMercadoPagoConfig();
-    if (!config) {
-      await conclude("MERCADOPAGO_ACCESS_TOKEN is not set");
-      return;
-    }
-
-    let failure: { message: string; retryable: boolean } | undefined;
-    // Apart from `failure`: a checkout Mercado Pago refused for good must
-    // not keep another one, which only failed for now, from being retried.
-    let retry = false;
-    for (const checkout of refundableCheckouts(order.mercadoPago.checkouts)) {
-      const result = await refundCheckout(config, checkout.id, `refund-${checkout.id}-${requestedAt}`);
-      if (result.kind === "error") {
-        console.error(
-          `Refunding Mercado Pago checkout ${checkout.id} of order ${order.number} failed (attempt ${attempt}): ${result.message}`,
-        );
-        retry ||= result.retryable;
-        // One that can't be retried is what the staff need to read.
-        if (!failure || failure.retryable) failure = result;
+    const run = await ctx.runMutation(internal.christmasOrders.beginRefund, { orderId, requestedAt });
+    if (!run) return;
+    const end = (outcome: { error?: string; retryInMs?: number }) =>
+      ctx.runMutation(internal.christmasOrders.endRefund, {
+        orderId,
+        requestedAt,
+        attempt,
+        ...outcome,
+      });
+    try {
+      const config = readMercadoPagoConfig();
+      if (!config) {
+        await end({ error: "MERCADOPAGO_ACCESS_TOKEN is not set" });
+        return;
       }
-      await syncMercadoPagoCheckout(ctx, checkout.id, orderId);
-    }
 
-    if (retry && attempt <= REFUND_RETRY_DELAYS_MS.length) {
-      await ctx.scheduler.runAfter(
-        REFUND_RETRY_DELAYS_MS[attempt - 1],
-        internal.christmasOrders.sendRefund,
-        { orderId, requestedAt, attempt: attempt + 1 },
-      );
-      return;
+      let failure: { message: string; retryable: boolean } | undefined;
+      // Apart from `failure`: a checkout Mercado Pago refused for good must
+      // not keep another one, which only failed for now, from being retried.
+      let retry = false;
+      for (const checkoutId of run.checkoutIds) {
+        const result = await refundCheckout(config, checkoutId, `refund-${checkoutId}-${requestedAt}`);
+        if (result.kind === "error") {
+          console.error(
+            `Refunding Mercado Pago checkout ${checkoutId} of order ${run.number} failed (attempt ${attempt}): ${result.message}`,
+          );
+          retry ||= result.retryable;
+          // One that can't be retried is what the staff need to read.
+          if (!failure || failure.retryable) failure = result;
+        }
+        await syncMercadoPagoCheckout(ctx, checkoutId, orderId);
+      }
+
+      await end({
+        error: failure?.message,
+        retryInMs: retry ? REFUND_RETRY_DELAYS_MS[attempt - 1] : undefined,
+      });
+    } catch (error) {
+      // Never leave the request held: the order couldn't be restored.
+      await end({ error: error instanceof Error ? error.message : String(error) });
+      throw error;
     }
-    await conclude(failure?.message);
   },
 });
 
-/** How the refund asked for at `requestedAt` went, unless a later one took over. */
-export const recordRefund = internalMutation({
+/**
+ * Lets a run of `sendRefund` have the request it was sent for, if it may
+ * (`mayStartRefundRun`), and says which checkouts to ask Mercado Pago
+ * about. Null when it may not: the run then sends nothing.
+ */
+export const beginRefund = internalMutation({
+  args: { orderId: v.id("christmasOrders"), requestedAt: v.number() },
+  handler: async (ctx, { orderId, requestedAt }) => {
+    const order = await ctx.db.get(orderId);
+    const nowMs = Date.now();
+    if (!order?.refund || !mayStartRefundRun(order, requestedAt, nowMs)) return null;
+    await ctx.db.patch(orderId, { refund: { ...order.refund, runningSince: nowMs } });
+    return {
+      number: order.number,
+      checkoutIds: refundableCheckouts(order.mercadoPago.checkouts).map((c) => c.id),
+    };
+  },
+});
+
+/**
+ * A run of `sendRefund` lets go of its request and says how it went: with
+ * `retryInMs`, to be tried again then; else it's over, accepted or (with
+ * `error`) failed. Nothing changes if the request is no longer this one.
+ */
+export const endRefund = internalMutation({
   args: {
     orderId: v.id("christmasOrders"),
     requestedAt: v.number(),
+    attempt: v.number(),
     error: v.optional(v.string()),
+    retryInMs: v.optional(v.number()),
   },
-  handler: async (ctx, { orderId, requestedAt, error }) => {
+  handler: async (ctx, { orderId, requestedAt, attempt, error, retryInMs }) => {
     const request = (await ctx.db.get(orderId))?.refund;
     if (request?.status !== "requested" || request.requestedAt !== requestedAt) return;
+    const { runningSince: _, ...released } = request;
+    if (retryInMs !== undefined) {
+      await ctx.db.patch(orderId, { refund: released });
+      await ctx.scheduler.runAfter(retryInMs, internal.christmasOrders.sendRefund, {
+        orderId,
+        requestedAt,
+        attempt: attempt + 1,
+      });
+      return;
+    }
     await ctx.db.patch(orderId, {
       refund: {
-        ...request,
+        ...released,
         status: error === undefined ? "accepted" : "failed",
         error: error?.slice(0, 500),
       },

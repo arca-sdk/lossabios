@@ -93,7 +93,7 @@ export const orderStatusValidator = v.union(v.literal("active"), v.literal("canc
  * The staff asked in /admin for an order's Mercado Pago payment to be
  * returned (`christmasOrders.refundPayment`).
  *
- * - requested: on its way to Mercado Pago.
+ * - requested: on its way to Mercado Pago, or waiting to be tried again.
  * - accepted: Mercado Pago took it. The payment status turns to `refunded`
  *   when the checkout says so; this stays, as the record of who asked.
  * - failed: Mercado Pago refused, or didn't answer after the retries.
@@ -103,6 +103,11 @@ export const refundRequestValidator = v.object({
   requestedAt: v.number(),
   /** Clerk user id of the staff member who asked. */
   requestedBy: v.string(),
+  /**
+   * Set while a run of `sendRefund` talks to Mercado Pago
+   * (`lib/christmasPayments.ts`, `refundRunning`).
+   */
+  runningSince: v.optional(v.number()),
   /** Why it failed, as Mercado Pago said it. */
   error: v.optional(v.string()),
 });
