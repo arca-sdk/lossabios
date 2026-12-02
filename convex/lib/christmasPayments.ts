@@ -145,10 +145,27 @@ export type RefundRequest = {
 };
 
 /**
- * How long a run may hold a request: over the ten minutes Convex gives an
- * action, so one that died without letting go doesn't hold it for good.
+ * How long a run holds a request at most, so one that died without letting
+ * go doesn't hold it for good. A run keeps to it by itself
+ * (`refundRunOutOfTime`), whatever time the platform gives an action.
  */
-export const REFUND_RUN_MS = 11 * 60_000;
+export const REFUND_RUN_MS = 5 * 60_000;
+
+/**
+ * Kept free at the end of the hold: more than a request to Mercado Pago
+ * can take (`lib/mercadoPago.ts` gives up after 15 s), so one begun in time
+ * is over before the hold is.
+ */
+const REFUND_LAST_SEND_MS = 60_000;
+
+/**
+ * The run that got the request at `startedAt` must not ask Mercado Pago for
+ * anything more: its hold is about to end, and with it what keeps the order
+ * from being restored. What is left is for another run.
+ */
+export function refundRunOutOfTime(startedAt: number, nowMs: number): boolean {
+  return nowMs - startedAt >= REFUND_RUN_MS - REFUND_LAST_SEND_MS;
+}
 
 /**
  * A run may be asking Mercado Pago for the money right now. Until it ends,

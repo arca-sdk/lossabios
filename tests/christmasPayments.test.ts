@@ -8,6 +8,7 @@ import {
   mercadoPagoStatus,
   paymentStatusOf,
   REFUND_RUN_MS,
+  refundRunOutOfTime,
   refundRunning,
   refundableCheckouts,
   timesPaid,
@@ -208,6 +209,19 @@ describe("refund runs", () => {
     const dead = { ...requested, runningSince: NOW - REFUND_RUN_MS };
     expect(refundRunning(dead, NOW)).toBe(false);
     expect(mayStartRefundRun({ ...cancelled, refund: dead }, 5, NOW)).toBe(true);
+    // Held up to the last millisecond.
+    expect(refundRunning({ ...requested, runningSince: NOW - REFUND_RUN_MS + 1 }, NOW)).toBe(true);
+  });
+
+  it("stops a run from sending well before its hold ends", () => {
+    expect(refundRunOutOfTime(NOW, NOW)).toBe(false);
+    expect(refundRunOutOfTime(NOW, NOW + REFUND_RUN_MS - 60_001)).toBe(false);
+    // A request to Mercado Pago gives up after 15 s: one begun before this
+    // is over while the request is still held.
+    const lastStart = NOW + REFUND_RUN_MS - 60_001;
+    expect(refundRunning({ ...requested, runningSince: NOW }, lastStart + 15_000)).toBe(true);
+    expect(refundRunOutOfTime(NOW, NOW + REFUND_RUN_MS - 60_000)).toBe(true);
+    expect(refundRunOutOfTime(NOW, NOW + REFUND_RUN_MS)).toBe(true);
   });
 
   it("holds nothing before a run starts or once the request ended", () => {

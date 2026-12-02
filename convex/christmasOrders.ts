@@ -42,6 +42,7 @@ import {
   mercadoPagoStatus,
   mayStartRefundRun,
   paymentStatusOf,
+  refundRunOutOfTime,
   refundRunning,
   refundableCheckouts,
   timesPaid,
@@ -1014,8 +1015,10 @@ const REFUND_RETRY_DELAYS_MS = [30_000, 5 * 60_000];
  *
  * Nothing is sent before `beginRefund` lets this run have the request, and
  * while it has it the order can't be restored nor the refund asked for
- * again. So money never goes back for an order that is on, and two runs
- * never send for the same order at once.
+ * again. The run sends nothing once that hold is about to end
+ * (`refundRunOutOfTime`), however long the action is let run. So money
+ * never goes back for an order that is on, and two runs never send for the
+ * same order at once.
  */
 export const sendRefund = internalAction({
   args: { orderId: v.id("christmasOrders"), requestedAt: v.number(), attempt: v.number() },
@@ -1041,6 +1044,12 @@ export const sendRefund = internalAction({
       // not keep another one, which only failed for now, from being retried.
       let retry = false;
       for (const checkoutId of run.checkoutIds) {
+        // Past its time, the hold no longer keeps the order cancelled.
+        if (refundRunOutOfTime(run.startedAt, Date.now())) {
+          retry = true;
+          failure ??= { message: "Ran out of time before asking for every payment", retryable: true };
+          break;
+        }
         const result = await refundCheckout(config, checkoutId, `refund-${checkoutId}-${requestedAt}`);
         if (result.kind === "error") {
           console.error(
@@ -1079,6 +1088,7 @@ export const beginRefund = internalMutation({
     await ctx.db.patch(orderId, { refund: { ...order.refund, runningSince: nowMs } });
     return {
       number: order.number,
+      startedAt: nowMs,
       checkoutIds: refundableCheckouts(order.mercadoPago.checkouts).map((c) => c.id),
     };
   },
