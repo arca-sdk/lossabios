@@ -47,6 +47,7 @@ import {
   serviceTotals,
   type ServiceTotals,
 } from "@/lib/admin-bookings";
+import { RESTAURANT_TIME_ZONE, formatMoment } from "@/lib/admin-moment";
 import {
   SERVICE_LABELS,
   formatClosureDay,
@@ -165,34 +166,14 @@ const CONFIRMATIONS: Record<
   },
 };
 
-const TIME_ZONE = "America/Argentina/Buenos_Aires";
-
 const submittedAt = new Intl.DateTimeFormat("es-AR", {
-  timeZone: TIME_ZONE,
+  timeZone: RESTAURANT_TIME_ZONE,
   day: "2-digit",
   month: "2-digit",
   hour: "2-digit",
   minute: "2-digit",
   hourCycle: "h23",
 });
-
-const momentDay = new Intl.DateTimeFormat("es-AR", {
-  timeZone: TIME_ZONE,
-  day: "2-digit",
-  month: "2-digit",
-});
-
-const momentTime = new Intl.DateTimeFormat("es-AR", {
-  timeZone: TIME_ZONE,
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
-
-/** "el 24/10 a las 18:32", in the restaurant's time. */
-function formatMoment(ms: number): string {
-  return `el ${momentDay.format(ms)} a las ${momentTime.format(ms)}`;
-}
 
 /**
  * The confirmation that got furthest among the booking and its repeats.

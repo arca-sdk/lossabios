@@ -26,6 +26,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { customerChatUrl } from "@/lib/admin-bookings";
+import { formatMoment } from "@/lib/admin-moment";
 import { formatClosureDay } from "@/lib/booking-closures";
 import {
   groupByPickup,
@@ -252,6 +253,12 @@ function OrderRow({
         >
           {formatWhatsappNumber(order.phone)}
         </a>
+      </p>
+      <p className="text-sm text-muted-foreground">
+        Pedido {formatMoment(order._creationTime)}
+        {order.cancelledAt !== undefined
+          ? ` · cancelado ${formatMoment(order.cancelledAt)}`
+          : ""}
       </p>
       {order.notes ? <p className="text-sm">Notas: {order.notes}</p> : null}
       <WhatsappLine order={order} />
