@@ -158,6 +158,36 @@ export function paymentLabel(
  * /admin/navidad
  * ------------------------------------------------------------------------ */
 
+/**
+ * What cancelling an order does about its payment, for the question /admin
+ * asks first. Cancelling returns nothing (`christmasOrders.setStatus`): the
+ * staff return a payment themselves.
+ */
+export function cancelConsequence(order: {
+  total: number;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+}): string {
+  const restore = "Lo podés restaurar después desde «Cancelados».";
+  switch (order.paymentStatus) {
+    case "paid":
+      return order.paymentMethod === "transfer"
+        ? `Ya pagó ${formatPrice(order.total)} por fuera de Mercado Pago. Cancelarlo no devuelve el pago: arreglá la devolución con el cliente.`
+        : `Ya pagó ${formatPrice(order.total)} con Mercado Pago. Cancelarlo no devuelve el pago: devolvelo vos desde Mercado Pago.`;
+    case "in_process":
+      return "Tiene un pago en proceso en Mercado Pago. Cancelarlo no lo frena: si se aprueba, devolvelo vos desde Mercado Pago.";
+    case "review":
+      return "Tiene un pago para revisar en Mercado Pago. Cancelarlo no lo devuelve: revisalo ahí.";
+    case "refunded":
+      return `El pago ya se devolvió. ${restore}`;
+    case "unpaid":
+    case "rejected":
+      return order.paymentMethod === "transfer"
+        ? `Todavía no pagó nada. ${restore}`
+        : `Todavía no pagó nada, y su link de pago deja de funcionar. ${restore}`;
+  }
+}
+
 type StagedOrder = {
   status: "active" | "cancelled";
   paymentMethod: PaymentMethod;

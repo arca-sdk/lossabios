@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  cancelConsequence,
   groupByPickup,
   kitchenTotals,
   orderChatMessage,
@@ -57,6 +58,30 @@ describe("paymentLabel", () => {
     expect(paymentLabel("transfer", "paid")).toBe("Pago recibido");
     expect(paymentLabel("mercadopago", "paid")).toBe("Pagado con Mercado Pago");
     expect(paymentLabel("transfer", "unpaid")).toBe("Falta el pago");
+  });
+});
+
+describe("cancelConsequence", () => {
+  it("says a payment is not returned by cancelling, and who returns it", () => {
+    expect(
+      cancelConsequence({ total: 75_000, paymentMethod: "mercadopago", paymentStatus: "paid" }),
+    ).toBe(
+      "Ya pagó $75.000 con Mercado Pago. Cancelarlo no devuelve el pago: devolvelo vos desde Mercado Pago.",
+    );
+    expect(
+      cancelConsequence({ total: 75_000, paymentMethod: "transfer", paymentStatus: "paid" }),
+    ).toContain("arreglá la devolución con el cliente");
+  });
+
+  it("says nothing was paid, and that the payment link stops working", () => {
+    expect(
+      cancelConsequence({ total: 75_000, paymentMethod: "mercadopago", paymentStatus: "rejected" }),
+    ).toBe(
+      "Todavía no pagó nada, y su link de pago deja de funcionar. Lo podés restaurar después desde «Cancelados».",
+    );
+    expect(
+      cancelConsequence({ total: 75_000, paymentMethod: "transfer", paymentStatus: "unpaid" }),
+    ).toBe("Todavía no pagó nada. Lo podés restaurar después desde «Cancelados».");
   });
 });
 
