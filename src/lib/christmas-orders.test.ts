@@ -62,25 +62,39 @@ describe("paymentLabel", () => {
 });
 
 describe("cancelConsequence", () => {
+  const order = { total: 75_000, refundable: false };
+
+  it("offers to return a Mercado Pago payment that can be returned", () => {
+    expect(
+      cancelConsequence({ ...order, refundable: true, paymentMethod: "mercadopago", paymentStatus: "paid" }),
+    ).toBe(
+      "Ya pagó $75.000 con Mercado Pago. Podés devolvérselo ahora, o cancelar sin devolverlo y devolverlo después. Una devolución no se puede deshacer.",
+    );
+    // Paid twice, once outside Mercado Pago: only that payment can go back from here.
+    expect(
+      cancelConsequence({ ...order, refundable: true, paymentMethod: "transfer", paymentStatus: "paid" }),
+    ).toContain("Tiene un pago hecho con Mercado Pago.");
+  });
+
   it("says a payment is not returned by cancelling, and who returns it", () => {
     expect(
-      cancelConsequence({ total: 75_000, paymentMethod: "mercadopago", paymentStatus: "paid" }),
+      cancelConsequence({ ...order, paymentMethod: "mercadopago", paymentStatus: "paid" }),
     ).toBe(
       "Ya pagó $75.000 con Mercado Pago. Cancelarlo no devuelve el pago: devolvelo vos desde Mercado Pago.",
     );
     expect(
-      cancelConsequence({ total: 75_000, paymentMethod: "transfer", paymentStatus: "paid" }),
+      cancelConsequence({ ...order, paymentMethod: "transfer", paymentStatus: "paid" }),
     ).toContain("arreglá la devolución con el cliente");
   });
 
   it("says nothing was paid, and that the payment link stops working", () => {
     expect(
-      cancelConsequence({ total: 75_000, paymentMethod: "mercadopago", paymentStatus: "rejected" }),
+      cancelConsequence({ ...order, paymentMethod: "mercadopago", paymentStatus: "rejected" }),
     ).toBe(
       "Todavía no pagó nada, y su link de pago deja de funcionar. Lo podés restaurar después desde «Cancelados».",
     );
     expect(
-      cancelConsequence({ total: 75_000, paymentMethod: "transfer", paymentStatus: "unpaid" }),
+      cancelConsequence({ ...order, paymentMethod: "transfer", paymentStatus: "unpaid" }),
     ).toBe("Todavía no pagó nada. Lo podés restaurar después desde «Cancelados».");
   });
 });

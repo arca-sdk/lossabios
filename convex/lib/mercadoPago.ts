@@ -6,6 +6,7 @@
  *
  * - `createCheckout`: the checkout a customer is sent to, for one order.
  * - `cancelCheckout`: ends a checkout nobody paid, so its link stops working.
+ * - `refundCheckout`: returns a paid checkout's whole payment.
  * - `fetchCheckout`: a checkout as Mercado Pago has it. Notifications and the
  *   customer's return only say which checkout to look at; its status always
  *   comes from here, so neither can be forged into a paid order.
@@ -212,6 +213,44 @@ export async function cancelCheckout(
   if (status === 409) {
     return errorCode(json) === "order_already_canceled" ? { kind: "ok" } : { kind: "in_use" };
   }
+  return {
+    kind: "error",
+    message: describeFailure(status, json),
+    retryable: status === 429 || status >= 500,
+  };
+}
+
+/** Mercado Pago's answers for a payment that is returned, or on its way back. */
+const REFUND_DONE_CODES = ["order_already_refunded", "order_refund_already_in_process"];
+
+/**
+ * Returns a checkout's whole payment to the customer
+ * (`POST /v1/orders/{id}/refund`). No body: a body asks for a partial
+ * refund. Mercado Pago takes refunds up to 180 days after the payment, out
+ * of the account's available balance, and not with test credentials.
+ *
+ * - ok: returned now, or already, or a return is under way. What the
+ *   checkout says afterwards (`fetchCheckout`) is what counts.
+ * - error: network errors, 429 and 5xx are worth retrying, with the same
+ *   idempotency key so a request that did arrive isn't made twice.
+ *
+ * See https://www.mercadopago.com.ar/developers/es/docs/checkout-pro-orders/refunds-cancellations
+ */
+export async function refundCheckout(
+  config: MercadoPagoConfig,
+  checkoutId: string,
+  idempotencyKey: string,
+): Promise<{ kind: "ok" } | { kind: "error"; message: string; retryable: boolean }> {
+  if (!isCheckoutId(checkoutId)) {
+    return { kind: "error", message: `Not a checkout id: ${checkoutId}`, retryable: false };
+  }
+  const result = await request(config, "POST", `/v1/orders/${checkoutId}/refund`, {
+    idempotencyKey,
+  });
+  if ("error" in result) return { kind: "error", message: result.error, retryable: true };
+  const { status, json } = result;
+  if (status >= 200 && status < 300) return { kind: "ok" };
+  if (REFUND_DONE_CODES.includes(errorCode(json) ?? "")) return { kind: "ok" };
   return {
     kind: "error",
     message: describeFailure(status, json),

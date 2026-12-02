@@ -237,6 +237,21 @@ it off /admin/navidad (`deletedAt`), and only once the restaurant holds none
 of the customer's money (nothing paid, or returned); if a payment does turn
 up, the order is listed again until it's returned.
 
+Cancelling an order returns nothing by itself. When the order has a
+Mercado Pago payment, /admin's question before cancelling offers **Cancelar
+y devolver el pago** next to **Cancelar sin devolver**, and a cancelled
+order that is still paid has **Devolver el pago**
+(`christmasOrders.refundPayment`, which cancels the order if it's still
+on). The refund is a whole one, of every paid checkout of the order
+(`POST /v1/orders/{id}/refund` with no body), made from a background action
+with retries; the checkout is then looked up, so the order says "Pago
+devuelto" without waiting for the webhook. The order keeps who asked and
+how it went (`refund`): if Mercado Pago refuses (no balance in the account,
+more than 180 days since the payment, test credentials, which can't
+refund), /admin says so and the staff return it from Mercado Pago. A
+payment made outside Mercado Pago, or one partly returned already, is
+theirs to return.
+
 Sending the form again after a timeout, unchanged and without reloading the
 page, doesn't place a second order: the form gives each order as typed an
 id, and the backend answers a repeat (for 24 h) with the order it already
@@ -248,7 +263,7 @@ pedido" does the same, for a save whose answer was lost.
 | `convex/lib/christmasMenu.ts` | The combos, prices and contents, and what an order may contain. |
 | `convex/lib/christmasPickup.ts` | The pickup day and its slots, the last day to order, and the staff's rules for changing a pickup. The closures from /admin are about tables and don't apply. |
 | `convex/lib/christmasPayments.ts` | Whether an order is paid, from a payment the staff received and the Mercado Pago checkouts it keeps (past 20, the oldest that moved no money are dropped; it isn't a full log of attempts). |
-| `convex/lib/mercadoPago.ts` | Mercado Pago's Orders API over REST: making, fetching and ending a checkout, and the webhook signature. |
+| `convex/lib/mercadoPago.ts` | Mercado Pago's Orders API over REST: making, fetching and ending a checkout, refunding a paid one, and the webhook signature. |
 | `convex/christmasOrders.ts` | `place`, the order page's `byToken` / `checkout` / `confirmReturn`, payments, and the admin's functions, `add` among them. |
 | `convex/lib/orderTemplates.ts` | Text of the WhatsApp template `pedido_navidad_confirmado`, also in a `_notas` version that repeats the customer's notes, both with a "Ver pedido" button to the order's page. |
 | `convex/christmasWhatsapp.ts` | Sends it (at most once per order), retries, and applies YCloud's delivery updates, which arrive through the bookings' webhook. |

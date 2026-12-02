@@ -6,6 +6,7 @@ import {
   createCheckout,
   fetchCheckout,
   orderPageUrl,
+  refundCheckout,
   signMercadoPagoNotification,
   verifyMercadoPagoSignature,
 } from "../convex/lib/mercadoPago";
@@ -295,5 +296,46 @@ describe("cancelCheckout", () => {
     });
     expect(await cancelCheckout(config, CHECKOUT_ID, "k")).toMatchObject({ retryable: true });
     expect(await cancelCheckout(config, "123-abc", "k")).toMatchObject({ retryable: false });
+  });
+});
+
+describe("refundCheckout", () => {
+  it("asks Mercado Pago for the whole payment back, with no body", async () => {
+    const fetchMock = answer(201, { id: CHECKOUT_ID, status: "refunded", status_detail: "refunded" });
+    expect(await refundCheckout(config, CHECKOUT_ID, "refund-key")).toEqual({ kind: "ok" });
+    const request = sent(fetchMock);
+    expect(request.url).toBe(`https://api.mercadopago.com/v1/orders/${CHECKOUT_ID}/refund`);
+    expect(request.method).toBe("POST");
+    expect(request.headers["X-Idempotency-Key"]).toBe("refund-key");
+    // A body would ask for a partial refund.
+    expect(request.body).toBeUndefined();
+  });
+
+  it("takes a payment already returned, or on its way back, as done", async () => {
+    answer(409, { errors: [{ code: "order_already_refunded" }] });
+    expect(await refundCheckout(config, CHECKOUT_ID, "k")).toEqual({ kind: "ok" });
+    answer(400, { errors: [{ code: "order_refund_already_in_process" }] });
+    expect(await refundCheckout(config, CHECKOUT_ID, "k")).toEqual({ kind: "ok" });
+  });
+
+  it("says why Mercado Pago refused, and retries only what can be retried", async () => {
+    answer(409, { errors: [{ code: "cannot_refund_order", message: "Order cannot be refunded." }] });
+    expect(await refundCheckout(config, CHECKOUT_ID, "k")).toEqual({
+      kind: "error",
+      retryable: false,
+      message: "Mercado Pago answered 409: cannot_refund_order: Order cannot be refunded.",
+    });
+    // Test credentials can't refund.
+    answer(401, { errors: [{ code: "invalid_credentials" }] });
+    expect(await refundCheckout(config, CHECKOUT_ID, "k")).toMatchObject({ retryable: false });
+    answer(500, { errors: [{ code: "internal_error" }] });
+    expect(await refundCheckout(config, CHECKOUT_ID, "k")).toMatchObject({ retryable: true });
+    answer(429, { errors: [{ code: "too_many_requests" }] });
+    expect(await refundCheckout(config, CHECKOUT_ID, "k")).toMatchObject({ retryable: true });
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("fetch failed");
+    });
+    expect(await refundCheckout(config, CHECKOUT_ID, "k")).toMatchObject({ retryable: true });
+    expect(await refundCheckout(config, "123-abc", "k")).toMatchObject({ retryable: false });
   });
 });

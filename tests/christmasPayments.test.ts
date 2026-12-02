@@ -6,6 +6,7 @@ import {
   isCheckoutId,
   mercadoPagoStatus,
   paymentStatusOf,
+  refundableCheckouts,
   timesPaid,
   withCheckout,
   type MercadoPagoCheckout,
@@ -161,6 +162,21 @@ describe("timesPaid", () => {
     expect(
       timesPaid({ checkouts: [checkout("1", "processed"), checkout("2", "processed")] }),
     ).toBe(2);
+  });
+});
+
+describe("refundableCheckouts", () => {
+  it("takes the paid checkouts, but not one partly returned already", () => {
+    const paid = checkout("2", "processed");
+    expect(
+      refundableCheckouts([
+        checkout("1", "failed"),
+        paid,
+        checkout("3", "processed", { statusDetail: "partially_refunded" }),
+        checkout("4", "refunded"),
+        checkout("5", "processing"),
+      ]),
+    ).toEqual([paid]);
   });
 });
 

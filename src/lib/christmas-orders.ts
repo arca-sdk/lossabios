@@ -160,15 +160,25 @@ export function paymentLabel(
 
 /**
  * What cancelling an order does about its payment, for the question /admin
- * asks first. Cancelling returns nothing (`christmasOrders.setStatus`): the
- * staff return a payment themselves.
+ * asks first. Cancelling alone returns nothing (`christmasOrders.setStatus`).
+ * A Mercado Pago payment that can be returned from /admin (`refundable`,
+ * `christmasOrders.refundPayment`) is the staff's choice, made with the
+ * question; any other payment they return themselves.
  */
 export function cancelConsequence(order: {
   total: number;
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
+  refundable: boolean;
 }): string {
   const restore = "Lo podés restaurar después desde «Cancelados».";
+  if (order.refundable) {
+    const paid =
+      order.paymentStatus === "paid" && order.paymentMethod === "mercadopago"
+        ? `Ya pagó ${formatPrice(order.total)} con Mercado Pago.`
+        : "Tiene un pago hecho con Mercado Pago.";
+    return `${paid} Podés devolvérselo ahora, o cancelar sin devolverlo y devolverlo después. Una devolución no se puede deshacer.`;
+  }
   switch (order.paymentStatus) {
     case "paid":
       return order.paymentMethod === "transfer"

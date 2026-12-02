@@ -3,7 +3,8 @@
  * stores the result on the order, and by the pages that word it; free of
  * React and of Convex server imports.
  *
- * Customers pay with Mercado Pago Checkout Pro. Until December 2026 the
+ * Customers pay with Mercado Pago Checkout Pro, and the staff can return
+ * that payment from /admin (`christmasOrders.refundPayment`). Until December 2026 the
  * staff could also move an order to a bank transfer agreed on WhatsApp; the
  * orders moved then are marked as received in /admin when it arrives. An
  * order can go
@@ -116,6 +117,19 @@ export function canChangePaymentMethod(status: PaymentStatus): boolean {
  */
 export function holdsNoMoney(status: PaymentStatus): boolean {
   return canChangePaymentMethod(status) || status === "refunded";
+}
+
+/**
+ * The checkouts whose payment Mercado Pago can return whole: paid, and not
+ * partly returned already (that one the staff sort out in Mercado Pago, like
+ * anything else under "review").
+ */
+export function refundableCheckouts(
+  checkouts: readonly MercadoPagoCheckout[],
+): MercadoPagoCheckout[] {
+  return checkouts.filter(
+    (c) => c.status === "processed" && c.statusDetail !== "partially_refunded",
+  );
 }
 
 /**

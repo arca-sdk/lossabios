@@ -309,8 +309,11 @@ function OrderRow({
   // Set once this row marked the payment as received: offers the chat with
   // the confirmation typed, the order's only confirmation.
   const [confirmPayment, setConfirmPayment] = useState(false);
-  /** Cancelling or deleting, asked about in the row before it's done. */
-  const [confirming, setConfirming] = useState<"cancel" | "remove">();
+  /**
+   * Cancelling, deleting or returning the payment, asked about in the row
+   * before it's done.
+   */
+  const [confirming, setConfirming] = useState<ConfirmedAction>();
   const run = useMutation({
     mutationFn: async (action: () => Promise<unknown>) => action(),
   });
@@ -318,6 +321,11 @@ function OrderRow({
   const setPickedUp = useConvexMutation(api.christmasOrders.setPickedUp);
   const setStatus = useConvexMutation(api.christmasOrders.setStatus);
   const remove = useConvexMutation(api.christmasOrders.remove);
+  const refundPayment = useConvexMutation(api.christmasOrders.refundPayment);
+  const confirmed = (action: () => Promise<unknown>) => {
+    run.mutate(action);
+    setConfirming(undefined);
+  };
 
   const active = order.status === "active";
   const paid = order.paymentStatus === "paid";
@@ -371,19 +379,15 @@ function OrderRow({
       <WhatsappLine order={order} />
 
       <OrderWarnings order={order} />
+      <RefundLine order={order} />
 
       {confirming ? (
         <ConfirmAction
           order={order}
           action={confirming}
-          onConfirm={() => {
-            run.mutate(() =>
-              confirming === "cancel"
-                ? setStatus({ id: order._id, status: "cancelled" })
-                : remove({ id: order._id }),
-            );
-            setConfirming(undefined);
-          }}
+          onCancel={() => confirmed(() => setStatus({ id: order._id, status: "cancelled" }))}
+          onRefund={() => confirmed(() => refundPayment({ id: order._id }))}
+          onRemove={() => confirmed(() => remove({ id: order._id }))}
           onDismiss={() => setConfirming(undefined)}
         />
       ) : (
@@ -427,6 +431,11 @@ function OrderRow({
               onClick={() => run.mutate(() => setPickedUp({ id: order._id, pickedUp: !pickedUp }))}
             >
               {pickedUp ? "No lo retiró todavía" : "Lo retiró"}
+            </Button>
+          ) : null}
+          {!active && order.refundable ? (
+            <Button size="sm" disabled={run.isPending} onClick={() => setConfirming("refund")}>
+              Devolver el pago
             </Button>
           ) : null}
           {!active ? (
@@ -631,49 +640,117 @@ function WhatsappLine({ order }: { order: Order }) {
   );
 }
 
+type ConfirmedAction = "cancel" | "remove" | "refund";
+
 /**
- * Asks before cancelling or deleting an order, in its row like the bookings
- * do. Cancelling says what happens to a payment: it is not returned.
+ * Asks before cancelling or deleting an order, or returning its payment, in
+ * its row like the bookings do. Cancelling says what happens to a payment,
+ * and offers to return one made with Mercado Pago: that is always chosen
+ * here, never done by cancelling alone.
  */
 function ConfirmAction({
   order,
   action,
-  onConfirm,
+  onCancel,
+  onRefund,
+  onRemove,
   onDismiss,
 }: {
   order: Order;
-  action: "cancel" | "remove";
-  onConfirm: () => void;
+  action: ConfirmedAction;
+  onCancel: () => void;
+  onRefund: () => void;
+  onRemove: () => void;
   onDismiss: () => void;
 }) {
+  const whose = `#${order.number} de ${order.name}`;
+  const { label, question, detail } = {
+    cancel: {
+      label: "Cancelar el pedido",
+      question: `¿Cancelar el pedido ${whose}?`,
+      detail: cancelConsequence(order),
+    },
+    remove: {
+      label: "Borrar el pedido",
+      question: `¿Borrar el pedido ${whose}?`,
+      detail: "Deja de aparecer en esta página.",
+    },
+    refund: {
+      label: "Devolver el pago",
+      question: `¿Devolver el pago del pedido ${whose}?`,
+      detail:
+        "Se le devuelve por Mercado Pago lo que pagó con Mercado Pago. No se puede deshacer.",
+    },
+  }[action];
   return (
     <div
       role="group"
-      aria-label={action === "cancel" ? "Cancelar el pedido" : "Borrar el pedido"}
+      aria-label={label}
       className="flex flex-col items-start gap-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm"
     >
       <div className="flex flex-col gap-1">
-        <p className="font-medium">
-          {action === "cancel"
-            ? `¿Cancelar el pedido #${order.number} de ${order.name}?`
-            : `¿Borrar el pedido #${order.number} de ${order.name}?`}
-        </p>
-        <p className="text-muted-foreground">
-          {action === "cancel"
-            ? cancelConsequence(order)
-            : "Deja de aparecer en esta página."}
-        </p>
+        <p className="font-medium">{question}</p>
+        <p className="text-muted-foreground">{detail}</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" variant="destructive" onClick={onConfirm}>
-          {action === "cancel" ? "Sí, cancelar el pedido" : "Sí, borrarlo"}
-        </Button>
+        {action === "cancel" && order.refundable ? (
+          <>
+            <Button type="button" size="sm" variant="destructive" onClick={onRefund}>
+              Cancelar y devolver el pago
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={onCancel}>
+              Cancelar sin devolver
+            </Button>
+          </>
+        ) : (
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            onClick={{ cancel: onCancel, remove: onRemove, refund: onRefund }[action]}
+          >
+            {
+              {
+                cancel: "Sí, cancelar el pedido",
+                remove: "Sí, borrarlo",
+                refund: "Sí, devolver el pago",
+              }[action]
+            }
+          </Button>
+        )}
         {/* Focused, so Enter right after opening this changes nothing. */}
         <Button type="button" size="sm" variant="outline" autoFocus onClick={onDismiss}>
           No
         </Button>
       </div>
     </div>
+  );
+}
+
+/**
+ * How the return of the payment the staff asked for is going
+ * (`christmasOrders.refundPayment`), until the payment's badge says
+ * «Pago devuelto».
+ */
+function RefundLine({ order }: { order: Order }) {
+  // Nothing left to return: the badge says the rest.
+  if (!order.refund || !order.refundable) return null;
+  if (order.refund.status === "failed") {
+    // Restored since: there is nothing to try again while it's on.
+    if (order.status === "active") return null;
+    return (
+      <p role="alert" className="text-sm text-destructive" title={order.refund.error}>
+        Mercado Pago no devolvió el pago. Probá de nuevo o devolvelo desde tu
+        cuenta de Mercado Pago.
+      </p>
+    );
+  }
+  return (
+    <p role="status" className="text-sm text-muted-foreground">
+      {order.refund.status === "requested"
+        ? "Devolviendo el pago por Mercado Pago…"
+        : "Mercado Pago aceptó la devolución; todavía no figura devuelta."}
+    </p>
   );
 }
 
@@ -685,7 +762,12 @@ function OrderWarnings({ order }: { order: Order }) {
       `Pagó ${order.timesPaid} veces. Devolvé lo que sobra desde Mercado Pago.`,
     );
   }
-  if (order.status === "cancelled" && order.paymentStatus === "paid") {
+  // Once a return was asked for, `RefundLine` says how it's going.
+  if (
+    order.status === "cancelled" &&
+    order.paymentStatus === "paid" &&
+    !(order.refund && order.refundable)
+  ) {
     warnings.push("Está cancelado pero pagado: devolvé el pago.");
   }
   // Kept with the orders to prepare until the staff decide: a full refund
