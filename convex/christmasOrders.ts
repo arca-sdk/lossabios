@@ -159,16 +159,9 @@ export const insert = internalMutation({
     const phoneResult = normalizeWhatsappNumber(args.phone);
     const requestId = args.requestId && REQUEST_ID.test(args.requestId) ? args.requestId : undefined;
 
-    // The same submission again: the order it saved (see `place`). Mutations
-    // are serializable, so a retry racing the first call still sees it.
+    // The same submission again: the order it saved (see `place`).
     if (requestId && phoneResult.ok) {
-      const recent = await ctx.db
-        .query("christmasOrders")
-        .withIndex("by_phone", (q) =>
-          q.eq("phone", phoneResult.e164).gt("_creationTime", nowMs - 24 * HOUR_MS),
-        )
-        .collect();
-      const saved = recent.find((order) => order.requestId === requestId);
+      const saved = await savedByRequest(ctx, phoneResult.e164, requestId, nowMs);
       if (saved) return { orderId: saved._id, token: saved.token, paymentMethod: saved.paymentMethod };
     }
 
@@ -233,6 +226,24 @@ export const insert = internalMutation({
   },
 });
 
+/**
+ * The order a form submission saved in the last 24 h, found by its phone
+ * and `requestId`. Mutations are serializable, so a retry racing the first
+ * call still sees it.
+ */
+async function savedByRequest(
+  ctx: MutationCtx,
+  phone: string,
+  requestId: string,
+  nowMs: number,
+): Promise<Doc<"christmasOrders"> | undefined> {
+  const recent = await ctx.db
+    .query("christmasOrders")
+    .withIndex("by_phone", (q) => q.eq("phone", phone).gt("_creationTime", nowMs - 24 * HOUR_MS))
+    .collect();
+  return recent.find((order) => order.requestId === requestId);
+}
+
 /** The next order's number. Mutations are serializable, so two orders never get the same. */
 async function nextNumber(ctx: MutationCtx, orgId: string): Promise<number> {
   const last = await ctx.db
@@ -261,6 +272,11 @@ const staffOrderArgs = {
   notes: v.optional(v.string()),
   /** The customer already paid (say, they sent the transfer with the order). */
   paid: v.boolean(),
+  /**
+   * Names the form's submission, as for `place`: sent again (a retry after
+   * a lost answer), it gets the order already saved, not a second one.
+   */
+  requestId: v.optional(v.string()),
 };
 
 /**
@@ -289,6 +305,16 @@ export const insertByStaff = internalMutation({
   handler: async (ctx, args): Promise<{ number: number; phone: string }> => {
     // The staff member who called `add`: actions pass their caller on.
     const { orgId, userId } = await requireOrg(ctx);
+    const nowMs = Date.now();
+    const phone = normalizeWhatsappNumber(args.phone);
+    const requestId = args.requestId && REQUEST_ID.test(args.requestId) ? args.requestId : undefined;
+    // An action's answer can be lost after it saved (the phone's connection
+    // drops), and the staff then save again: the order it saved.
+    if (requestId && phone.ok) {
+      const saved = await savedByRequest(ctx, phone.e164, requestId, nowMs);
+      if (saved) return { number: saved.number, phone: saved.phone };
+    }
+
     const name = args.name.replace(/\s+/g, " ").trim();
     const notes = (args.notes ?? "").trim();
     const pickupError = validateStaffPickup(args.pickup.date, args.pickup.time, restaurantNow());
@@ -301,10 +327,8 @@ export const insertByStaff = internalMutation({
     for (const [field, message] of checks) {
       if (message) throw new ConvexError<StaffOrderError>({ field, message });
     }
-    const phone = normalizeWhatsappNumber(args.phone);
     if (!phone.ok) throw new ConvexError<StaffOrderError>({ field: "phone", message: phone.error });
 
-    const nowMs = Date.now();
     const number = await nextNumber(ctx, orgId);
     const total = orderTotal(args.lines);
     const transferPaidAt = args.paid ? nowMs : undefined;
@@ -312,6 +336,7 @@ export const insertByStaff = internalMutation({
       orgId,
       number,
       token: args.token,
+      requestId,
       name,
       phone: phone.e164,
       lines: args.lines,

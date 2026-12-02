@@ -99,6 +99,20 @@ function ChristmasOrdersPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [addKey, setAddKey] = useState(0);
   const [added, setAdded] = useState<AddedOrder>();
+  // The order just added as it is now: its row may have moved its pickup or
+  // marked its payment since. As saved until it reaches the list.
+  const addedNow = useMemo((): AddedOrder | undefined => {
+    const row = added && orders?.find((order) => order.number === added.number);
+    if (!added || !row) return added;
+    return {
+      ...added,
+      name: row.name,
+      lines: row.lines,
+      total: row.total,
+      pickup: row.pickup,
+      paid: row.paymentStatus === "paid",
+    };
+  }, [added, orders]);
 
   return (
     <>
@@ -145,7 +159,7 @@ function ChristmasOrdersPage() {
         />
       ) : null}
 
-      {added ? <AddedAlert order={added} /> : null}
+      {addedNow ? <AddedAlert order={addedNow} /> : null}
 
       {isError ? (
         <Alert variant="destructive">

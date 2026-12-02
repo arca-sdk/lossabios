@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm, useStore } from "@tanstack/react-form";
 import { useMutation } from "@tanstack/react-query";
 import { useRouteContext } from "@tanstack/react-router";
@@ -78,6 +78,7 @@ type OrderValues = {
   pickup: Pickup;
   notes: string | undefined;
   paid: boolean;
+  requestId: string;
 };
 
 /**
@@ -137,6 +138,21 @@ function OrderForm({
 }) {
   // An action (it makes the order's token), so through the client.
   const { convexClient } = useRouteContext({ from: "__root__" });
+
+  // One id per order as typed, as on /navidad. An action's answer can be
+  // lost after it saved (the phone's connection drops); saved again, `add`
+  // answers with that order instead of a second one. Changing anything
+  // makes it a new order.
+  const lastRequest = useRef<{ order: string; id: string } | null>(null);
+  function requestIdFor(order: object): string {
+    const typed = JSON.stringify(order);
+    if (lastRequest.current?.order !== typed) {
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      const id = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      lastRequest.current = { order: typed, id };
+    }
+    return lastRequest.current.id;
+  }
   const save = useMutation({
     // From the values sent, not the form: it can change while saving.
     mutationFn: async (values: OrderValues): Promise<AddedOrder> => {
@@ -175,17 +191,15 @@ function OrderForm({
       // Now, not from the effect after the next render: a close request in
       // between would get past the dialog's guard.
       onSavingChange(true);
-      save.mutate(
-        {
-          name: value.name,
-          phone: value.phone,
-          lines: linesOf(value.quantities),
-          pickup: { date: value.date, time: value.time },
-          notes: value.notes.trim() || undefined,
-          paid: value.paid,
-        },
-        { onSuccess: onAdded },
-      );
+      const order = {
+        name: value.name,
+        phone: value.phone,
+        lines: linesOf(value.quantities),
+        pickup: { date: value.date, time: value.time },
+        notes: value.notes.trim() || undefined,
+        paid: value.paid,
+      };
+      save.mutate({ ...order, requestId: requestIdFor(order) }, { onSuccess: onAdded });
     },
   });
 

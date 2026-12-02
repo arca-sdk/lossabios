@@ -240,7 +240,8 @@ up, the order is listed again until it's returned.
 Sending the form again after a timeout, unchanged and without reloading the
 page, doesn't place a second order: the form gives each order as typed an
 id, and the backend answers a repeat (for 24 h) with the order it already
-saved. Reloading, or changing anything, makes it a new order.
+saved. Reloading, or changing anything, makes it a new order. "Agregar
+pedido" does the same, for a save whose answer was lost.
 
 | File | What it does |
 | --- | --- |
