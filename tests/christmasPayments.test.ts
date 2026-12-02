@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   canChangePaymentMethod,
   hasEnded,
+  holdsNoMoney,
   isCheckoutId,
   mercadoPagoStatus,
   paymentStatusOf,
@@ -105,6 +106,15 @@ describe("paymentStatusOf", () => {
     expect(canChangePaymentMethod("rejected")).toBe(true);
     expect(canChangePaymentMethod("in_process")).toBe(false);
     expect(canChangePaymentMethod("paid")).toBe(false);
+  });
+
+  it("holds no money with nothing paid, or once it was returned", () => {
+    expect(holdsNoMoney("unpaid")).toBe(true);
+    expect(holdsNoMoney("rejected")).toBe(true);
+    expect(holdsNoMoney("refunded")).toBe(true);
+    expect(holdsNoMoney("paid")).toBe(false);
+    expect(holdsNoMoney("in_process")).toBe(false);
+    expect(holdsNoMoney("review")).toBe(false);
   });
 });
 

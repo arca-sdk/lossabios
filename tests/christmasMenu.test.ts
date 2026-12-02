@@ -8,7 +8,9 @@ import {
   lineName,
   lineNameZh,
   orderTotal,
+  STAFF_MAX_QUANTITY_PER_LINE,
   validateLines,
+  validateStaffLines,
 } from "../convex/lib/christmasMenu";
 
 describe("the menu", () => {
@@ -117,6 +119,24 @@ describe("validateLines", () => {
     // No longer on the menu.
     expect(validateLines([{ combo: "cartagena" as never, vegan: false, quantity: 1 }])).toBe(
       "Elegí los combos de la lista.",
+    );
+  });
+});
+
+describe("validateStaffLines", () => {
+  it("takes bigger orders than the page, up to its own cap", () => {
+    const line = (quantity: number) => [{ combo: "chino" as const, vegan: false, quantity }];
+    expect(validateStaffLines(line(MAX_QUANTITY_PER_LINE + 1))).toBeUndefined();
+    expect(validateStaffLines(line(STAFF_MAX_QUANTITY_PER_LINE))).toBeUndefined();
+    expect(validateStaffLines(line(STAFF_MAX_QUANTITY_PER_LINE + 1))).toBe(
+      "Hasta 100 de cada combo y versión.",
+    );
+  });
+
+  it("checks the rest like the page", () => {
+    expect(validateStaffLines([])).toBe("Elegí al menos un combo.");
+    expect(validateStaffLines([{ combo: "sushi", vegan: false, quantity: 0 }])).toBe(
+      "Revisá las cantidades.",
     );
   });
 });

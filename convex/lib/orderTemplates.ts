@@ -4,9 +4,10 @@
  * (`confirmationTemplate.ts`): "Pedido confirmado", once Mercado Pago
  * approves the payment. One paid message per order.
  *
- * An unfinished checkout gets nothing, and neither does an order the staff
- * moved to a transfer: they confirm it in the chat where it was agreed, for
- * free (/admin opens it with the message typed).
+ * An unfinished checkout gets nothing, and neither does an order paid outside
+ * Mercado Pago (the staff added it, or moved it to a transfer): they confirm
+ * it in the chat where the payment was agreed, for free (/admin opens it
+ * with the message typed).
  *
  * Like the bookings, it has a second template that repeats the customer's
  * notes, so they see the notes were saved; WhatsApp rejects empty

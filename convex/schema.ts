@@ -59,6 +59,12 @@ export const orderLineValidator = v.object({
 /** The day (`YYYY-MM-DD`) and slot (`HH:MM`) to pick it up. */
 export const pickupValidator = v.object({ date: v.string(), time: v.string() });
 
+/**
+ * `transfer`: paid outside Mercado Pago, as agreed with the staff (a
+ * transfer, cash…), who mark it received in /admin. The orders the staff add,
+ * and those they moved off Mercado Pago while /admin offered it. The name is
+ * from then; stored orders carry it.
+ */
 export const paymentMethodValidator = v.union(v.literal("mercadopago"), v.literal("transfer"));
 
 export const paymentStatusValidator = v.union(
@@ -183,7 +189,8 @@ export default defineSchema({
     /**
      * Ends the address of the order's page (`/navidad/pedido/<token>`), where
      * the customer pays and follows it. 256 random bits, like the cancel
-     * links of bookings; never sent to /admin.
+     * links of bookings. /admin only gets it inside the payment link of an
+     * order still to pay (`christmasOrders.list`).
      */
     token: v.string(),
     /**
@@ -199,10 +206,15 @@ export default defineSchema({
     total: v.number(),
     pickup: pickupValidator,
     notes: v.optional(v.string()),
+    /**
+     * Clerk user id of the staff member who added it in /admin
+     * (`christmasOrders.add`). Unset for orders placed on /navidad.
+     */
+    addedBy: v.optional(v.string()),
     paymentMethod: paymentMethodValidator,
     /** Derived from the fields below (`paymentStatusOf`); kept for /admin. */
     paymentStatus: paymentStatusValidator,
-    /** Set by the staff in /admin when the transfer arrives. */
+    /** Set by the staff in /admin when a `transfer` payment arrives. */
     transferPaidAt: v.optional(v.number()),
     transferPaidBy: v.optional(v.string()),
     mercadoPago: v.object({
@@ -219,6 +231,13 @@ export default defineSchema({
     status: orderStatusValidator,
     cancelledBy: v.optional(v.string()),
     cancelledAt: v.optional(v.number()),
+    /**
+     * A cancelled order the staff deleted in /admin (`christmasOrders.remove`):
+     * gone from the list, kept here. Never deleted for real, since a payment
+     * can still arrive for it.
+     */
+    deletedAt: v.optional(v.number()),
+    deletedBy: v.optional(v.string()),
     /** Set in /admin when the customer takes the order away. */
     pickedUpAt: v.optional(v.number()),
     pickedUpBy: v.optional(v.string()),

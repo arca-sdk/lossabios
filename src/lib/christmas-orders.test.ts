@@ -5,7 +5,9 @@ import {
   orderChatMessage,
   orderStage,
   paymentLabel,
-  transferConfirmedMessage,
+  addedOrderMessage,
+  paymentLinkMessage,
+  paymentReceivedMessage,
   typedOrderMessage,
 } from "./christmas-orders";
 
@@ -22,13 +24,13 @@ const order = {
 };
 
 describe("orderChatMessage", () => {
-  it("asks for the transfer, saying the order", () => {
+  it("asks to arrange the payment, saying the order", () => {
     expect(orderChatMessage(order)).toBe(
-      "¡Hola! Hice un pedido navideño a nombre de María: 1 × Menú navideño de sushi, 1 × Sabia picada navideña (versión vegana). Total: $150.000. Quiero coordinar la transferencia. Lo retiro el jueves 24/12/2026 a las 13:00 hs.",
+      "¡Hola! Hice un pedido navideño a nombre de María: 1 × Menú navideño de sushi, 1 × Sabia picada navideña (versión vegana). Total: $150.000. Quiero coordinar el pago. Lo retiro el jueves 24/12/2026 a las 13:00 hs.",
     );
   });
 
-  it("only has a question when no transfer is due", () => {
+  it("only has a question when no payment is due outside Mercado Pago", () => {
     expect(orderChatMessage({ ...order, paymentStatus: "paid" })).toMatch(/Tengo una consulta\.$/);
     expect(orderChatMessage({ ...order, paymentMethod: "mercadopago" })).toMatch(
       /Tengo una consulta\.$/,
@@ -52,9 +54,9 @@ describe("typedOrderMessage", () => {
 
 describe("paymentLabel", () => {
   it("names the way it was paid", () => {
-    expect(paymentLabel("transfer", "paid")).toBe("Transferencia recibida");
+    expect(paymentLabel("transfer", "paid")).toBe("Pago recibido");
     expect(paymentLabel("mercadopago", "paid")).toBe("Pagado con Mercado Pago");
-    expect(paymentLabel("transfer", "unpaid")).toBe("Falta la transferencia");
+    expect(paymentLabel("transfer", "unpaid")).toBe("Falta el pago");
   });
 });
 
@@ -123,15 +125,49 @@ describe("kitchenTotals", () => {
   });
 });
 
-describe("transferConfirmedMessage", () => {
+describe("paymentReceivedMessage", () => {
   it("confirms the order and the pickup, by first name", () => {
     expect(
-      transferConfirmedMessage({
+      paymentReceivedMessage({
         name: " María  González ",
         pickup: { date: "2026-12-24", time: "13:00" },
       }),
     ).toBe(
-      "¡Hola María! Recibimos tu transferencia: tu pedido navideño está confirmado. Te esperamos el jueves 24/12/2026 a las 13:00 hs en Av. Corrientes 3733. ¡Gracias!",
+      "¡Hola María! Recibimos tu pago: tu pedido navideño está confirmado. Te esperamos el jueves 24/12/2026 a las 13:00 hs en Av. Corrientes 3733. ¡Gracias!",
+    );
+  });
+});
+
+describe("paymentLinkMessage", () => {
+  it("reminds them, by first name, with the link to pay", () => {
+    expect(
+      paymentLinkMessage(
+        { name: "Karina Yang", pickup: { date: "2026-12-24", time: "16:30" } },
+        "https://lossabios.com.ar/navidad/pedido/abc",
+      ),
+    ).toBe(
+      "¡Hola Karina! Tu pedido navideño para retirar el jueves 24/12/2026 a las 16:30 hs todavía no está pagado. Para confirmarlo, pagalo con Mercado Pago desde acá: https://lossabios.com.ar/navidad/pedido/abc",
+    );
+  });
+});
+
+describe("addedOrderMessage", () => {
+  const added = {
+    name: "Rosa Fernández",
+    lines: [{ combo: "chino" as const, vegan: false, quantity: 12 }],
+    total: 3_000_000,
+    pickup: { date: "2026-12-24", time: "13:00" },
+  };
+
+  it("says what was written down, and that the payment is due", () => {
+    expect(addedOrderMessage({ ...added, paid: false })).toBe(
+      "¡Hola Rosa! Anotamos tu pedido navideño: 12 × Menú navideño chino. Total: $3.000.000. Queda confirmado cuando recibamos el pago. Lo retirás el jueves 24/12/2026 a las 13:00 hs en Av. Corrientes 3733. ¡Gracias!",
+    );
+  });
+
+  it("confirms it when it's paid", () => {
+    expect(addedOrderMessage({ ...added, paid: true })).toBe(
+      "¡Hola Rosa! Anotamos tu pedido navideño: 12 × Menú navideño chino. Total: $3.000.000. Recibimos tu pago: está confirmado. Te esperamos el jueves 24/12/2026 a las 13:00 hs en Av. Corrientes 3733. ¡Gracias!",
     );
   });
 });
