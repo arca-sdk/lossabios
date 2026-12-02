@@ -3,6 +3,7 @@ import {
   formatLine,
   formatPrice,
   lineName,
+  type ComboId,
   type OrderLine,
 } from "../../convex/lib/christmasMenu";
 import { formatPickup, type Pickup } from "../../convex/lib/christmasPickup";
@@ -16,6 +17,23 @@ import type {
  * order's page and /admin/navidad. Kept out of the routes so they can be
  * tested without React.
  * ------------------------------------------------------------------------ */
+
+/** `sushi:clasica`, `sushi:vegana`… one per combo and version, as the forms count them. */
+export type LineKey = `${ComboId}:${"clasica" | "vegana"}`;
+
+export function lineKey(combo: ComboId, vegan: boolean): LineKey {
+  return `${combo}:${vegan ? "vegana" : "clasica"}`;
+}
+
+/** The order's rows, in menu order, from the quantities in a form. */
+export function linesOf(quantities: Partial<Record<LineKey, number>>): OrderLine[] {
+  return COMBOS.flatMap((combo) =>
+    [false, true].flatMap((vegan): OrderLine[] => {
+      const quantity = quantities[lineKey(combo.id, vegan)] ?? 0;
+      return quantity > 0 ? [{ combo: combo.id, vegan, quantity }] : [];
+    }),
+  );
+}
 
 /**
  * What the WhatsApp messages need from an order. Not its number, which the
@@ -38,10 +56,10 @@ type ChatOrder = {
 export function orderChatMessage(order: ChatOrder): string {
   const summary = order.lines.map(formatLine).join(", ");
   const head = `¡Hola! Hice un pedido navideño a nombre de ${order.name}: ${summary}. Total: ${formatPrice(order.total)}.`;
-  const transfer =
+  const paymentDue =
     order.paymentMethod === "transfer" && order.paymentStatus !== "paid";
-  const ask = transfer
-    ? `Quiero coordinar la transferencia. Lo retiro el ${formatPickup(order.pickup)}.`
+  const ask = paymentDue
+    ? `Quiero coordinar el pago. Lo retiro el ${formatPickup(order.pickup)}.`
     : "Tengo una consulta.";
   return `${head} ${ask}`;
 }
@@ -64,17 +82,39 @@ export function typedOrderMessage(
   return `¡Hola! Quería hacer un pedido navideño: ${summary}.${when} ${problem}`;
 }
 
+const RESTAURANT_ADDRESS = "Av. Corrientes 3733";
+
 /**
- * What the staff send in the customer's chat when their transfer arrives:
- * the confirmation, typed for them by /admin/navidad. Orders paid by
- * transfer get no confirmation template, since the transfer was agreed in
- * that chat (`convex/lib/orderTemplates.ts`).
+ * What the staff send in the customer's chat when a payment outside Mercado
+ * Pago arrives: the confirmation, typed for them by /admin/navidad. These
+ * orders get no confirmation template, since the payment was agreed in that
+ * chat (`convex/lib/orderTemplates.ts`).
  */
-export function transferConfirmedMessage(order: {
+export function paymentReceivedMessage(order: {
   name: string;
   pickup: Pickup;
 }): string {
-  return `¡Hola ${firstName(order.name)}! Recibimos tu transferencia: tu pedido navideño está confirmado. Te esperamos el ${formatPickup(order.pickup)} en Av. Corrientes 3733. ¡Gracias!`;
+  return `¡Hola ${firstName(order.name)}! Recibimos tu pago: tu pedido navideño está confirmado. Te esperamos el ${formatPickup(order.pickup)} en ${RESTAURANT_ADDRESS}. ¡Gracias!`;
+}
+
+/**
+ * What the staff send in the customer's chat after adding their order in
+ * /admin/navidad: what was written down, so they can check it, and whether
+ * the payment is still due.
+ */
+export function addedOrderMessage(order: {
+  name: string;
+  lines: readonly OrderLine[];
+  total: number;
+  pickup: Pickup;
+  paid: boolean;
+}): string {
+  const summary = order.lines.map(formatLine).join(", ");
+  const head = `¡Hola ${firstName(order.name)}! Anotamos tu pedido navideño: ${summary}. Total: ${formatPrice(order.total)}.`;
+  const pickup = `${formatPickup(order.pickup)} en ${RESTAURANT_ADDRESS}`;
+  return order.paid
+    ? `${head} Recibimos tu pago: está confirmado. Te esperamos el ${pickup}. ¡Gracias!`
+    : `${head} Queda confirmado cuando recibamos el pago. Lo retirás el ${pickup}. ¡Gracias!`;
 }
 
 /**
@@ -100,11 +140,9 @@ export function paymentLabel(
 ): string {
   switch (status) {
     case "paid":
-      return method === "transfer"
-        ? "Transferencia recibida"
-        : "Pagado con Mercado Pago";
+      return method === "transfer" ? "Pago recibido" : "Pagado con Mercado Pago";
     case "unpaid":
-      return method === "transfer" ? "Falta la transferencia" : "Sin pagar";
+      return method === "transfer" ? "Falta el pago" : "Sin pagar";
     case "in_process":
       return "Pago en proceso";
     case "rejected":
@@ -127,9 +165,9 @@ type StagedOrder = {
 };
 
 /**
- * - active: to prepare. Paid, or moved to a transfer by the staff (the
- *   customer agreed it on WhatsApp), or a Mercado Pago payment that needs a
- *   look.
+ * - active: to prepare. Paid, or paid outside Mercado Pago as agreed with the
+ *   staff (they added it, or moved it to a transfer), or a Mercado Pago
+ *   payment that needs a look.
  * - checkout: started paying with Mercado Pago and didn't finish. Nothing to
  *   prepare until they do.
  * - cancelled.

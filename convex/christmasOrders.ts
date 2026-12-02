@@ -24,7 +24,7 @@ import {
 // Order pages are keyed like the cancel links: 256 random bits, made in an
 // action where randomness is real.
 import { isCancelToken as isOrderToken, newCancelToken as newOrderToken } from "./lib/cancelLink";
-import { orderTotal, validateLines } from "./lib/christmasMenu";
+import { orderTotal, validateLines, validateStaffLines } from "./lib/christmasMenu";
 import {
   ORDERS_CLOSED_MESSAGE,
   PICKUP_DATE,
@@ -211,16 +211,10 @@ export const insert = internalMutation({
       });
     }
 
-    // Mutations are serializable, so two orders never get the same number.
-    const last = await ctx.db
-      .query("christmasOrders")
-      .withIndex("by_org_and_number", (q) => q.eq("orgId", orgId))
-      .order("desc")
-      .first();
     const total = orderTotal(args.lines);
     const orderId = await ctx.db.insert("christmasOrders", {
       orgId,
-      number: (last?.number ?? 0) + 1,
+      number: await nextNumber(ctx, orgId),
       token: args.token,
       requestId,
       name,
@@ -236,6 +230,108 @@ export const insert = internalMutation({
     });
     // Its WhatsApp goes out once it's paid (`applyCheckout`).
     return { orderId, token: args.token, paymentMethod: "mercadopago" };
+  },
+});
+
+/** The next order's number. Mutations are serializable, so two orders never get the same. */
+async function nextNumber(ctx: MutationCtx, orgId: string): Promise<number> {
+  const last = await ctx.db
+    .query("christmasOrders")
+    .withIndex("by_org_and_number", (q) => q.eq("orgId", orgId))
+    .order("desc")
+    .first();
+  return (last?.number ?? 0) + 1;
+}
+
+/* --------------------------------------------------------------------------
+ * Orders the staff add (/admin/navidad)
+ * ------------------------------------------------------------------------ */
+
+/** Shape of `ConvexError.data` thrown to the staff's form; `field` is where it shows. */
+export type StaffOrderError = {
+  message: string;
+  field?: "lines" | "name" | "phone" | "date" | "time" | "notes";
+};
+
+const staffOrderArgs = {
+  name: v.string(),
+  phone: v.string(),
+  lines: v.array(orderLineValidator),
+  pickup: pickupValidator,
+  notes: v.optional(v.string()),
+  /** The customer already paid (say, they sent the transfer with the order). */
+  paid: v.boolean(),
+};
+
+/**
+ * An order taken over WhatsApp or the phone, for a customer who can't order
+ * on /navidad. As for the bookings the staff add (`reservations.add`), the
+ * online limits don't apply: up to `STAFF_MAX_QUANTITY_PER_LINE` of each
+ * combo, the pickup agreed with the customer (`validateStaffPickup`), after
+ * orders close too, and no rate limit.
+ *
+ * It's paid outside Mercado Pago, as agreed in the chat, and the staff mark
+ * it received in /admin (`paid` when it already is): no checkout, and no
+ * WhatsApp template, since the staff are already in the chat. An action, so
+ * the order's token is made where randomness is real.
+ */
+export const add = action({
+  args: staffOrderArgs,
+  handler: async (ctx, args): Promise<{ number: number; phone: string }> =>
+    await ctx.runMutation(internal.christmasOrders.insertByStaff, {
+      ...args,
+      token: newOrderToken(),
+    }),
+});
+
+export const insertByStaff = internalMutation({
+  args: { ...staffOrderArgs, token: v.string() },
+  handler: async (ctx, args): Promise<{ number: number; phone: string }> => {
+    // The staff member who called `add`: actions pass their caller on.
+    const { orgId, userId } = await requireOrg(ctx);
+    const name = args.name.replace(/\s+/g, " ").trim();
+    const notes = (args.notes ?? "").trim();
+    const pickupError = validateStaffPickup(args.pickup.date, args.pickup.time, restaurantNow());
+    const checks: Array<[StaffOrderError["field"], string | undefined]> = [
+      ["name", validateName(name)],
+      ["lines", validateStaffLines(args.lines)],
+      [pickupError?.field, pickupError?.message],
+      ["notes", validateNotes(notes)],
+    ];
+    for (const [field, message] of checks) {
+      if (message) throw new ConvexError<StaffOrderError>({ field, message });
+    }
+    const phone = normalizeWhatsappNumber(args.phone);
+    if (!phone.ok) throw new ConvexError<StaffOrderError>({ field: "phone", message: phone.error });
+
+    const nowMs = Date.now();
+    const number = await nextNumber(ctx, orgId);
+    const total = orderTotal(args.lines);
+    const transferPaidAt = args.paid ? nowMs : undefined;
+    await ctx.db.insert("christmasOrders", {
+      orgId,
+      number,
+      token: args.token,
+      name,
+      phone: phone.e164,
+      lines: args.lines,
+      total,
+      pickup: { date: args.pickup.date, time: args.pickup.time },
+      notes: notes || undefined,
+      addedBy: userId,
+      paymentMethod: "transfer",
+      paymentStatus: paymentStatusOf({
+        paymentMethod: "transfer",
+        transferPaidAt,
+        checkouts: [],
+        total,
+      }),
+      transferPaidAt,
+      transferPaidBy: args.paid ? userId : undefined,
+      mercadoPago: { checkouts: [] },
+      status: "active",
+    });
+    return { number, phone: phone.e164 };
   },
 });
 
@@ -690,6 +786,7 @@ export const list = query({
         pickedUpAt: row.pickedUpAt,
         editedAt: row.editedAt,
         whatsapp: row.whatsapp && { status: row.whatsapp.status, error: row.whatsapp.error },
+        addedByStaff: row.addedBy !== undefined,
         /**
          * What the staff send a customer who didn't finish paying: the order's
          * page, which opens a checkout that can still be paid (the open one, or
@@ -715,13 +812,17 @@ async function staffOrder(ctx: MutationCtx, id: Id<"christmasOrders">, orgId: st
   return order;
 }
 
-/** The transfer arrived (or, `paid: false`, was marked by mistake). */
+/**
+ * A payment outside Mercado Pago arrived (or, `paid: false`, was marked by
+ * mistake).
+ */
 export const setTransferPaid = mutation({
   args: { id: v.id("christmasOrders"), paid: v.boolean() },
   handler: async (ctx, { id, paid }) => {
     const { orgId, userId } = await requireOrg(ctx);
     const order = await staffOrder(ctx, id, orgId);
-    // Only the orders the staff moved to a transfer while /admin offered it.
+    // Orders paid outside Mercado Pago: the ones the staff add, and those
+    // they moved to a transfer while /admin offered it.
     if (paid && order.paymentMethod !== "transfer") {
       throw new ConvexError({ message: "Este pedido se paga con Mercado Pago." });
     }
@@ -744,7 +845,7 @@ export const setTransferPaid = mutation({
       ),
     );
     // No "confirmed" WhatsApp: the staff are already in the chat where the
-    // transfer was agreed, and confirm it there (/admin opens the chat with
+    // payment was agreed, and confirm it there (/admin opens the chat with
     // the message typed), which is free; a template would be a paid repeat.
   },
 });

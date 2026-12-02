@@ -60,9 +60,10 @@ export const orderLineValidator = v.object({
 export const pickupValidator = v.object({ date: v.string(), time: v.string() });
 
 /**
- * `transfer`: the staff moved the order off Mercado Pago, to a bank transfer
- * agreed on WhatsApp, while /admin offered it (until December 2026), and
- * mark it received there.
+ * `transfer`: paid outside Mercado Pago, as agreed with the staff (a
+ * transfer, cash…), who mark it received in /admin. The orders the staff add,
+ * and those they moved off Mercado Pago while /admin offered it. The name is
+ * from then; stored orders carry it.
  */
 export const paymentMethodValidator = v.union(v.literal("mercadopago"), v.literal("transfer"));
 
@@ -205,10 +206,15 @@ export default defineSchema({
     total: v.number(),
     pickup: pickupValidator,
     notes: v.optional(v.string()),
+    /**
+     * Clerk user id of the staff member who added it in /admin
+     * (`christmasOrders.add`). Unset for orders placed on /navidad.
+     */
+    addedBy: v.optional(v.string()),
     paymentMethod: paymentMethodValidator,
     /** Derived from the fields below (`paymentStatusOf`); kept for /admin. */
     paymentStatus: paymentStatusValidator,
-    /** Set by the staff in /admin when the transfer arrives. */
+    /** Set by the staff in /admin when a `transfer` payment arrives. */
     transferPaidAt: v.optional(v.number()),
     transferPaidBy: v.optional(v.string()),
     mercadoPago: v.object({

@@ -5,7 +5,12 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import { ConvexError } from "convex/values";
 import type { FunctionReturnType } from "convex/server";
+import { Plus } from "lucide-react";
 
+import {
+  ChristmasOrderDialog,
+  type AddedOrder,
+} from "@/components/christmas-order-form";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -29,12 +34,13 @@ import { customerChatUrl } from "@/lib/admin-bookings";
 import { formatMoment } from "@/lib/admin-moment";
 import { formatClosureDay } from "@/lib/booking-closures";
 import {
+  addedOrderMessage,
   groupByPickup,
   kitchenTotals,
   orderStage,
   paymentLabel,
   paymentLinkMessage,
-  transferConfirmedMessage,
+  paymentReceivedMessage,
 } from "@/lib/christmas-orders";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -70,7 +76,7 @@ const toneClass = {
   problem: "bg-destructive/10 text-destructive",
 };
 
-/** The Christmas take-away orders from /navidad. */
+/** The Christmas take-away orders from /navidad, and those the staff add. */
 function ChristmasOrdersPage() {
   // Wait for Convex to have the Clerk token: asked before, `list` would
   // fail as signed out. "skip", not React Query's `enabled`: the Convex
@@ -87,21 +93,59 @@ function ChristmasOrdersPage() {
   }, [orders]);
   const days = useMemo(() => groupByPickup(stages.active), [stages.active]);
 
+  // `adding` outlives `addOpen` while the dialog animates out; each opening
+  // gets a new key, so it starts from a blank form.
+  const [adding, setAdding] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [addKey, setAddKey] = useState(0);
+  const [added, setAdded] = useState<AddedOrder>();
+
   return (
     <>
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">
-          Pedidos de Navidad
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Los pedidos para llevar de la página{" "}
-          <a href="/navidad" target="_blank" rel="noreferrer" className="underline underline-offset-4">
-            /navidad
-          </a>
-          , por día de retiro. Se pagan con Mercado Pago; a quien no terminó
-          de pagar podés mandarle el link de pago por WhatsApp.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-2xl font-semibold tracking-tight">
+            Pedidos de Navidad
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Los pedidos para llevar de la página{" "}
+            <a href="/navidad" target="_blank" rel="noreferrer" className="underline underline-offset-4">
+              /navidad
+            </a>
+            , por día de retiro. Se pagan con Mercado Pago; a quien no terminó
+            de pagar podés mandarle el link de pago por WhatsApp. Los que
+            tomás por WhatsApp o por teléfono agregalos con «Agregar pedido»:
+            se pagan por fuera de Mercado Pago y marcás el pago cuando llega.
+          </p>
+        </div>
+        <Button
+          type="button"
+          onClick={() => {
+            setAdded(undefined);
+            setAdding(true);
+            setAddOpen(true);
+            setAddKey((key) => key + 1);
+          }}
+        >
+          <Plus />
+          Agregar pedido
+        </Button>
       </div>
+
+      {adding ? (
+        <ChristmasOrderDialog
+          key={addKey}
+          open={addOpen}
+          onAdded={(order) => {
+            setAdded(order);
+            setAddOpen(false);
+          }}
+          onClose={() => setAddOpen(false)}
+          onClosed={() => setAdding(false)}
+        />
+      ) : null}
+
+      {added ? <AddedAlert order={added} /> : null}
 
       {isError ? (
         <Alert variant="destructive">
@@ -148,6 +192,37 @@ function ChristmasOrdersPage() {
         </>
       )}
     </>
+  );
+}
+
+/**
+ * The order just added, and the chat to send the customer what was written
+ * down, typed for the staff.
+ */
+function AddedAlert({ order }: { order: AddedOrder }) {
+  return (
+    <Alert>
+      <AlertTitle>Pedido #{order.number} agregado</AlertTitle>
+      <AlertDescription className="flex flex-col items-start gap-3">
+        <p>
+          {order.name}, {formatPrice(order.total)}, retiro el{" "}
+          {formatClosureDay(order.pickup.date)} a las {order.pickup.time} hs.{" "}
+          {order.paid
+            ? "Ya figura como pagado."
+            : "Figura con «Falta el pago» hasta que marques que lo recibiste."}{" "}
+          No le mandamos nada: mandale el resumen por WhatsApp para que lo
+          revise.
+        </p>
+        <a
+          href={customerChatUrl(order.phone, addedOrderMessage(order))}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={buttonVariants({ size: "sm" })}
+        >
+          Mandarle el resumen por WhatsApp
+        </a>
+      </AlertDescription>
+    </Alert>
   );
 }
 
@@ -203,9 +278,9 @@ function OrderRow({
   showPickupDay: boolean;
 }) {
   const [editingPickup, setEditingPickup] = useState(false);
-  // Set once this row marked the transfer as received: offers the chat with
+  // Set once this row marked the payment as received: offers the chat with
   // the confirmation typed, the order's only confirmation.
-  const [confirmTransfer, setConfirmTransfer] = useState(false);
+  const [confirmPayment, setConfirmPayment] = useState(false);
   const run = useMutation({
     mutationFn: async (action: () => Promise<unknown>) => action(),
   });
@@ -244,7 +319,7 @@ function OrderRow({
       </ul>
       <p className="text-sm text-muted-foreground">
         {formatPrice(order.total)} ·{" "}
-        {order.paymentMethod === "transfer" ? "Transferencia" : "Mercado Pago"}{" "}
+        {order.paymentMethod === "transfer" ? "Pago manual" : "Mercado Pago"}{" "}
         ·{" "}
         <a
           href={customerChatUrl(order.phone)}
@@ -256,7 +331,8 @@ function OrderRow({
         </a>
       </p>
       <p className="text-sm text-muted-foreground">
-        Pedido {formatMoment(order._creationTime)}
+        {order.addedByStaff ? "Lo agregó el equipo" : "Pedido"}{" "}
+        {formatMoment(order._creationTime)}
         {order.cancelledAt !== undefined
           ? ` · cancelado ${formatMoment(order.cancelledAt)}`
           : ""}
@@ -273,11 +349,11 @@ function OrderRow({
             disabled={run.isPending}
             onClick={() =>
               run.mutate(() => setTransferPaid({ id: order._id, paid: true }), {
-                onSuccess: () => setConfirmTransfer(true),
+                onSuccess: () => setConfirmPayment(true),
               })
             }
           >
-            Recibí la transferencia
+            Recibí el pago
           </Button>
         ) : null}
         {order.paymentUrl ? (
@@ -323,7 +399,7 @@ function OrderRow({
             disabled={run.isPending}
             onClick={() => run.mutate(() => setTransferPaid({ id: order._id, paid: false }))}
           >
-            Desmarcar transferencia
+            Desmarcar el pago
           </Button>
         ) : null}
         <a
@@ -379,17 +455,17 @@ function OrderRow({
           </Button>
         ) : null}
       </div>
-      {confirmTransfer && paid && order.paymentMethod === "transfer" ? (
+      {confirmPayment && paid && order.paymentMethod === "transfer" ? (
         <div
           role="status"
           className="flex flex-wrap items-center gap-3 rounded-md border border-[#2f7a45]/30 bg-[#e7f4ea] p-3 text-sm text-[#1f5a33]"
         >
           <span>
-            Transferencia recibida. Confirmale el pedido por WhatsApp; el
-            mensaje ya está escrito.
+            Pago recibido. Confirmale el pedido por WhatsApp; el mensaje ya
+            está escrito.
           </span>
           <a
-            href={customerChatUrl(order.phone, transferConfirmedMessage(order))}
+            href={customerChatUrl(order.phone, paymentReceivedMessage(order))}
             target="_blank"
             rel="noopener noreferrer"
             className={buttonVariants({ size: "sm" })}

@@ -306,7 +306,7 @@ function OrderStatus({
             title="¡Pedido confirmado!"
             text={`${
               order.paymentMethod === "transfer"
-                ? "Recibimos tu transferencia."
+                ? "Recibimos tu pago."
                 : "Recibimos tu pago con Mercado Pago."
             } ${pickupLine}`}
           />
@@ -354,7 +354,7 @@ function OrderStatus({
         );
       }
       return order.paymentMethod === "transfer" ? (
-        <TransferPending token={token} chat={chat} />
+        <PaymentAgreed token={token} chat={chat} />
       ) : (
         <CheckoutPending
           token={token}
@@ -365,16 +365,19 @@ function OrderStatus({
   }
 }
 
-/** The staff moved the order to a transfer, agreed in the WhatsApp chat. */
-function TransferPending({ token, chat }: { token: string; chat: string }) {
+/**
+ * Paid outside Mercado Pago, as agreed with the staff on WhatsApp: they
+ * added the order, or moved it to a transfer.
+ */
+function PaymentAgreed({ token, chat }: { token: string; chat: string }) {
   return (
     <>
       <Notice
         tone="wait"
-        title="Falta la transferencia"
-        text="Acordamos por WhatsApp que lo pagás por transferencia. Tu pedido queda confirmado cuando la recibimos."
+        title="Falta el pago"
+        text="Acordamos el pago por WhatsApp. Tu pedido queda confirmado cuando lo recibimos."
       />
-      <WhatsappButton message={chat} label="Coordinar la transferencia por WhatsApp" />
+      <WhatsappButton message={chat} label="Coordinar el pago por WhatsApp" />
       <PayButton token={token} />
     </>
   );
@@ -416,8 +419,8 @@ function CheckoutPending({
 }
 
 /**
- * Opens Mercado Pago's checkout for the order. Not `primary` on an order the
- * staff moved to a transfer, where it is the way back.
+ * Opens Mercado Pago's checkout for the order. Not `primary` on an order paid
+ * as agreed with the staff, where it is the other way to pay.
  */
 function PayButton({ token, primary = false }: { token: string; primary?: boolean }) {
   const { convexClient } = Route.useRouteContext();
@@ -548,7 +551,7 @@ function undelivered(status: WhatsappStatus): boolean {
 /**
  * How the order's WhatsApp confirmation went: that it's on its way or
  * arrived, or that it didn't arrive. Nothing when there was no message (an
- * order paid by transfer is confirmed in the chat).
+ * order paid outside Mercado Pago is confirmed in the chat).
  */
 function WhatsappNote({
   status,

@@ -28,7 +28,6 @@ import {
   formatPrice,
   lineNameZh,
   orderTotal,
-  type ComboId,
   type OrderLine,
 } from "../../convex/lib/christmasMenu";
 import {
@@ -84,7 +83,12 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { buildWhatsappUrl } from "@/lib/booking";
-import { typedOrderMessage } from "@/lib/christmas-orders";
+import {
+  lineKey,
+  linesOf,
+  typedOrderMessage,
+  type LineKey,
+} from "@/lib/christmas-orders";
 import {
   formatDateZh,
   formatDayMonth,
@@ -153,13 +157,6 @@ const labelZhClass = "text-sm tracking-normal";
 const cardClass =
   "border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md";
 
-/** `sushi:clasica`, `sushi:vegana`… one per row of steppers. */
-type LineKey = `${ComboId}:${"clasica" | "vegana"}`;
-
-function lineKey(combo: ComboId, vegan: boolean): LineKey {
-  return `${combo}:${vegan ? "vegana" : "clasica"}`;
-}
-
 type OrderFormValues = {
   quantities: Partial<Record<LineKey, number>>;
   /** The slot on `PICKUP_DATE`. */
@@ -176,16 +173,6 @@ const defaultValues: OrderFormValues = {
   phone: "",
   notes: "",
 };
-
-/** The order's rows, in menu order, from the steppers. */
-function linesOf(quantities: OrderFormValues["quantities"]): OrderLine[] {
-  return COMBOS.flatMap((combo) =>
-    [false, true].flatMap((vegan): OrderLine[] => {
-      const quantity = quantities[lineKey(combo.id, vegan)] ?? 0;
-      return quantity > 0 ? [{ combo: combo.id, vegan, quantity }] : [];
-    }),
-  );
-}
 
 /** The pickup as typed, or null while no time is picked. */
 function pickupOf(values: OrderFormValues): Pickup | null {

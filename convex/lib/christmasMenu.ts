@@ -197,6 +197,12 @@ export type OrderLine = {
 export const MAX_QUANTITY_PER_LINE = 10;
 export const MAX_QUANTITY_MESSAGE = `Para pedir más de ${MAX_QUANTITY_PER_LINE} iguales, escribinos por WhatsApp.`;
 
+/**
+ * Per row of an order the staff add in /admin: the big ones come over
+ * WhatsApp, after talking to the kitchen. Still a cap, against typos.
+ */
+export const STAFF_MAX_QUANTITY_PER_LINE = 100;
+
 export function findCombo(id: string): Combo | undefined {
   return COMBOS.find((combo) => combo.id === id);
 }
@@ -234,6 +240,23 @@ export function formatPrice(pesos: number): string {
  * customer, or undefined when the order can be taken as is.
  */
 export function validateLines(lines: readonly OrderLine[]): string | undefined {
+  return checkLines(lines, MAX_QUANTITY_PER_LINE, MAX_QUANTITY_MESSAGE);
+}
+
+/** The same for an order the staff add (`christmasOrders.add`). */
+export function validateStaffLines(lines: readonly OrderLine[]): string | undefined {
+  return checkLines(
+    lines,
+    STAFF_MAX_QUANTITY_PER_LINE,
+    `Hasta ${STAFF_MAX_QUANTITY_PER_LINE} de cada combo y versión.`,
+  );
+}
+
+function checkLines(
+  lines: readonly OrderLine[],
+  maxPerLine: number,
+  tooMany: string,
+): string | undefined {
   if (lines.length === 0) return "Elegí al menos un combo.";
   const seen = new Set<string>();
   for (const line of lines) {
@@ -244,7 +267,7 @@ export function validateLines(lines: readonly OrderLine[]): string | undefined {
     if (!Number.isInteger(line.quantity) || line.quantity < 1) {
       return "Revisá las cantidades.";
     }
-    if (line.quantity > MAX_QUANTITY_PER_LINE) return MAX_QUANTITY_MESSAGE;
+    if (line.quantity > maxPerLine) return tooMany;
   }
   return undefined;
 }
