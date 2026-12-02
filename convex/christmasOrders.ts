@@ -664,6 +664,7 @@ export const list = query({
       .order("desc")
       .collect();
     const siteUrl = readSiteUrl();
+    const nowMs = Date.now();
     return rows.map((row) => ({
       _id: row._id,
       _creationTime: row._creationTime,
@@ -687,13 +688,14 @@ export const list = query({
        * What the staff send a customer who didn't finish paying: the order's
        * page, which opens a checkout that can still be paid (the open one, or
        * a new one once that ended). Mercado Pago's own link would stop
-       * working after a rejected payment. Only while the order is waiting
-       * for its payment, so a token is out here no longer than it's needed.
+       * working after a rejected payment. Only while the page can still open
+       * a checkout (`checkoutRefusal`: active, unpaid, and its pickup far
+       * enough off), so a token is out here no longer than it's needed. The
+       * time is when the query ran: a link sent later from a page left open
+       * gets the order page's own refusal.
        */
       paymentUrl:
-        row.status === "active" &&
-        row.paymentMethod === "mercadopago" &&
-        canChangePaymentMethod(row.paymentStatus)
+        row.paymentMethod === "mercadopago" && checkoutRefusal(row, nowMs) === null
           ? orderPageUrl(siteUrl, row.token)
           : undefined,
     }));

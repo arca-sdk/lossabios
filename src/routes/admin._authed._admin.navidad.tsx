@@ -137,7 +137,7 @@ function ChristmasOrdersPage() {
           {stages.checkout.length > 0 ? (
             <OrderGroup
               title="Sin pagar en Mercado Pago"
-              description="Empezaron a pagar con Mercado Pago y no terminaron (o se les rechazó el pago). No hay que prepararlos. Con «Enviar link de pago» les escribís por WhatsApp con el link para pagarlo."
+              description="Empezaron a pagar con Mercado Pago y no terminaron (o se les rechazó el pago). No hay que prepararlos. Con «Enviar link de pago» les escribís por WhatsApp con el link para pagarlo; si ya pasó su horario de retiro, cambialo primero."
               orders={stages.checkout}
             />
           ) : null}

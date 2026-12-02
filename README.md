@@ -176,7 +176,9 @@ and **Copiar link**. The link is the order's page: its "Pagar con Mercado
 Pago" opens a checkout that can still be paid (the open one, or a new one
 once that ended), so the link keeps working after a rejected card, where
 Mercado Pago's own link wouldn't. /admin only gets the link (and the
-order's token in it) while the order waits for its payment.
+order's token in it) while the order waits for its payment and its pickup
+is more than 10 minutes away, as the page needs to open a checkout. Past
+that, the staff move the pickup first.
 
 Until December 2026 the staff could move an order to a bank transfer agreed
 on WhatsApp ("Pasar a transferencia"). Orders moved then stay that way:
