@@ -1007,19 +1007,23 @@ export const sendRefund = internalAction({
     }
 
     let failure: { message: string; retryable: boolean } | undefined;
+    // Apart from `failure`: a checkout Mercado Pago refused for good must
+    // not keep another one, which only failed for now, from being retried.
+    let retry = false;
     for (const checkout of refundableCheckouts(order.mercadoPago.checkouts)) {
       const result = await refundCheckout(config, checkout.id, `refund-${checkout.id}-${requestedAt}`);
       if (result.kind === "error") {
         console.error(
           `Refunding Mercado Pago checkout ${checkout.id} of order ${order.number} failed (attempt ${attempt}): ${result.message}`,
         );
+        retry ||= result.retryable;
         // One that can't be retried is what the staff need to read.
         if (!failure || failure.retryable) failure = result;
       }
       await syncMercadoPagoCheckout(ctx, checkout.id, orderId);
     }
 
-    if (failure?.retryable && attempt <= REFUND_RETRY_DELAYS_MS.length) {
+    if (retry && attempt <= REFUND_RETRY_DELAYS_MS.length) {
       await ctx.scheduler.runAfter(
         REFUND_RETRY_DELAYS_MS[attempt - 1],
         internal.christmasOrders.sendRefund,
