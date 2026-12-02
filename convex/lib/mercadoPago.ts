@@ -37,8 +37,12 @@ export type MercadoPagoConfig = { accessToken: string; siteUrl: string };
 export function readMercadoPagoConfig(): MercadoPagoConfig | null {
   const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN?.trim();
   if (!accessToken) return null;
-  const siteUrl = (process.env.SITE_URL?.trim() || DEFAULT_SITE_URL).replace(/\/+$/, "");
-  return { accessToken, siteUrl };
+  return { accessToken, siteUrl: readSiteUrl() };
+}
+
+/** The public site the order pages live on, without a trailing slash. */
+export function readSiteUrl(): string {
+  return (process.env.SITE_URL?.trim() || DEFAULT_SITE_URL).replace(/\/+$/, "");
 }
 
 /** The order's page, `src/routes/navidad_.pedido.$token.tsx`. */

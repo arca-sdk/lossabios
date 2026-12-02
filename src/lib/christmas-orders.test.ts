@@ -5,6 +5,7 @@ import {
   orderChatMessage,
   orderStage,
   paymentLabel,
+  paymentLinkMessage,
   transferConfirmedMessage,
   typedOrderMessage,
 } from "./christmas-orders";
@@ -132,6 +133,19 @@ describe("transferConfirmedMessage", () => {
       }),
     ).toBe(
       "¡Hola María! Recibimos tu transferencia: tu pedido navideño está confirmado. Te esperamos el jueves 24/12/2026 a las 13:00 hs en Av. Corrientes 3733. ¡Gracias!",
+    );
+  });
+});
+
+describe("paymentLinkMessage", () => {
+  it("reminds them, by first name, with the link to pay", () => {
+    expect(
+      paymentLinkMessage(
+        { name: "Karina Yang", pickup: { date: "2026-12-24", time: "16:30" } },
+        "https://lossabios.com.ar/navidad/pedido/abc",
+      ),
+    ).toBe(
+      "¡Hola Karina! Tu pedido navideño para retirar el jueves 24/12/2026 a las 16:30 hs todavía no está pagado. Para confirmarlo, pagalo con Mercado Pago desde acá: https://lossabios.com.ar/navidad/pedido/abc",
     );
   });
 });

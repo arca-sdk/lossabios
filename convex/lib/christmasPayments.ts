@@ -3,9 +3,10 @@
  * stores the result on the order, and by the pages that word it; free of
  * React and of Convex server imports.
  *
- * Customers pay with Mercado Pago Checkout Pro. When one can't and agrees a
- * bank transfer on WhatsApp, the staff move the order to a transfer in
- * /admin and mark it as received when it arrives. An order can go
+ * Customers pay with Mercado Pago Checkout Pro. Until December 2026 the
+ * staff could also move an order to a bank transfer agreed on WhatsApp; the
+ * orders moved then are marked as received in /admin when it arrives. An
+ * order can go
  * through several Mercado Pago checkouts (one ends with a rejected card or
  * expires, and paying again opens another), so every checkout Mercado Pago
  * reports is kept and the status is derived from all of them.

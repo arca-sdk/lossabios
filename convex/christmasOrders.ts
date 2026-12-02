@@ -50,6 +50,7 @@ import {
   fetchCheckout,
   orderPageUrl,
   readMercadoPagoConfig,
+  readSiteUrl,
 } from "./lib/mercadoPago";
 import { formatWhatsappNumber, normalizeWhatsappNumber } from "./lib/phone";
 import { restaurantNow, validateName, validateNotes } from "./lib/reservationRules";
@@ -565,8 +566,8 @@ export const applyCheckout = internalMutation({
 
 /**
  * The order's Mercado Pago fields without its open checkout, which is ended
- * right after (`endCheckout`): an order switched to a transfer, or
- * cancelled, must not be paid there too, from a tab left open. Paying online
+ * right after (`endCheckout`): a cancelled order must not be paid there,
+ * nor a moved one past its new pickup, from a tab left open. Paying online
  * again makes a new checkout. What the checkouts reported stays.
  */
 async function withoutCheckout(
@@ -662,6 +663,7 @@ export const list = query({
       .withIndex("by_org_and_number", (q) => q.eq("orgId", orgId))
       .order("desc")
       .collect();
+    const siteUrl = readSiteUrl();
     return rows.map((row) => ({
       _id: row._id,
       _creationTime: row._creationTime,
@@ -681,6 +683,19 @@ export const list = query({
       pickedUpAt: row.pickedUpAt,
       editedAt: row.editedAt,
       whatsapp: row.whatsapp && { status: row.whatsapp.status, error: row.whatsapp.error },
+      /**
+       * What the staff send a customer who didn't finish paying: the order's
+       * page, which opens a checkout that can still be paid (the open one, or
+       * a new one once that ended). Mercado Pago's own link would stop
+       * working after a rejected payment. Only while the order is waiting
+       * for its payment, so a token is out here no longer than it's needed.
+       */
+      paymentUrl:
+        row.status === "active" &&
+        row.paymentMethod === "mercadopago" &&
+        canChangePaymentMethod(row.paymentStatus)
+          ? orderPageUrl(siteUrl, row.token)
+          : undefined,
     }));
   },
 });
@@ -698,12 +713,9 @@ export const setTransferPaid = mutation({
   handler: async (ctx, { id, paid }) => {
     const { orgId, userId } = await requireOrg(ctx);
     const order = await staffOrder(ctx, id, orgId);
-    // A Mercado Pago order is switched first (`switchToTransfer`), which
-    // ends its checkout.
+    // Only the orders the staff moved to a transfer while /admin offered it.
     if (paid && order.paymentMethod !== "transfer") {
-      throw new ConvexError({
-        message: "Este pedido se paga con Mercado Pago. Pasalo a transferencia primero.",
-      });
+      throw new ConvexError({ message: "Este pedido se paga con Mercado Pago." });
     }
     // Undoing a mistaken receipt: a Mercado Pago payment that arrived after
     // it (`applyCheckout` kept the transfer) is now how the order is paid.
@@ -766,30 +778,6 @@ export const setStatus = mutation({
             mercadoPago: await withoutCheckout(ctx, order),
           }
         : { status, cancelledBy: undefined, cancelledAt: undefined },
-    );
-  },
-});
-
-/**
- * The customer agreed on WhatsApp to pay by transfer instead, which only the
- * staff can set. Ends the order's checkout, so it can't be paid there too,
- * and sends no WhatsApp: the staff are already in the chat.
- */
-export const switchToTransfer = mutation({
-  args: { id: v.id("christmasOrders") },
-  handler: async (ctx, { id }) => {
-    const { orgId } = await requireOrg(ctx);
-    const order = await staffOrder(ctx, id, orgId);
-    if (order.paymentMethod === "transfer") return;
-    if (order.status !== "active" || !canChangePaymentMethod(order.paymentStatus)) {
-      throw new ConvexError({ message: "Este pedido ya tiene un pago de Mercado Pago en curso." });
-    }
-    await ctx.db.patch(
-      id,
-      withStatus(order, {
-        paymentMethod: "transfer",
-        mercadoPago: await withoutCheckout(ctx, order),
-      }),
     );
   },
 });

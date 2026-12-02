@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -33,6 +33,7 @@ import {
   kitchenTotals,
   orderStage,
   paymentLabel,
+  paymentLinkMessage,
   transferConfirmedMessage,
 } from "@/lib/christmas-orders";
 import { api } from "../../convex/_generated/api";
@@ -96,9 +97,8 @@ function ChristmasOrdersPage() {
           <a href="/navidad" target="_blank" rel="noreferrer" className="underline underline-offset-4">
             /navidad
           </a>
-          , por día de retiro. Se pagan con Mercado Pago; si acordás una
-          transferencia por WhatsApp, pasá el pedido a transferencia y
-          marcala como recibida cuando llegue.
+          , por día de retiro. Se pagan con Mercado Pago; a quien no terminó
+          de pagar podés mandarle el link de pago por WhatsApp.
         </p>
       </div>
 
@@ -137,7 +137,7 @@ function ChristmasOrdersPage() {
           {stages.checkout.length > 0 ? (
             <OrderGroup
               title="Sin pagar en Mercado Pago"
-              description="Empezaron a pagar con Mercado Pago y no terminaron (o se les rechazó el pago). No hay que prepararlos. Si te dicen por WhatsApp que prefieren transferir, usá «Pasar a transferencia»."
+              description="Empezaron a pagar con Mercado Pago y no terminaron (o se les rechazó el pago). No hay que prepararlos. Con «Enviar link de pago» les escribís por WhatsApp con el link para pagarlo."
               orders={stages.checkout}
             />
           ) : null}
@@ -209,7 +209,6 @@ function OrderRow({
     mutationFn: async (action: () => Promise<unknown>) => action(),
   });
   const setTransferPaid = useConvexMutation(api.christmasOrders.setTransferPaid);
-  const switchToTransfer = useConvexMutation(api.christmasOrders.switchToTransfer);
   const setPickedUp = useConvexMutation(api.christmasOrders.setPickedUp);
   const setStatus = useConvexMutation(api.christmasOrders.setStatus);
 
@@ -279,24 +278,21 @@ function OrderRow({
             Recibí la transferencia
           </Button>
         ) : null}
-        {/* When a customer says on WhatsApp they'd rather transfer. */}
-        {active && unpaid && order.paymentMethod === "mercadopago" ? (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={run.isPending}
-            onClick={() => {
-              if (
-                window.confirm(
-                  `¿El pedido #${order.number} se va a pagar por transferencia? Su link de pago de Mercado Pago deja de funcionar.`,
-                )
-              ) {
-                run.mutate(() => switchToTransfer({ id: order._id }));
-              }
-            }}
-          >
-            Pasar a transferencia
-          </Button>
+        {order.paymentUrl ? (
+          <>
+            <a
+              href={customerChatUrl(
+                order.phone,
+                paymentLinkMessage(order, order.paymentUrl),
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonVariants({ size: "sm" })}
+            >
+              Enviar link de pago
+            </a>
+            <CopyLinkButton url={order.paymentUrl} />
+          </>
         ) : null}
         {active && paid ? (
           <Button
@@ -394,6 +390,37 @@ function OrderRow({
         />
       ) : null}
     </li>
+  );
+}
+
+/**
+ * Copies the payment link, to send it some other way than the WhatsApp
+ * chat. Where the clipboard can't be written, the link is shown to copy by
+ * hand.
+ */
+function CopyLinkButton({ url }: { url: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      onClick={async () => {
+        try {
+          // Missing outside https.
+          await navigator.clipboard.writeText(url);
+          setCopied(true);
+        } catch {
+          window.prompt("Copiá el link de pago:", url);
+        }
+      }}
+    >
+      {copied ? "Link copiado" : "Copiar link"}
+    </Button>
   );
 }
 

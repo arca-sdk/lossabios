@@ -160,8 +160,8 @@ form ──► christmasOrders.place (action: validate, save, open the checkout)
           Mercado Pago ──► POST <CONVEX_SITE_URL>/webhooks/mercadopago
                             (http.ts: check signature, fetch the checkout)
 staff ──► /admin/navidad: what to prepare per day, picked up, change the
-          pickup, cancel, and for a transfer agreed on WhatsApp: switch to
-          transfer, transfer received
+          pickup, send an unpaid order its payment link, cancel, and for an
+          order moved to a transfer earlier: transfer received
 WhatsApp (christmasWhatsapp.ts, through YCloud like the bookings), one
 paid message per order:
    Mercado Pago approved ──► "Pedido confirmado"
@@ -169,10 +169,19 @@ paid message per order:
       confirmation typed; the staff send it (free, no template)
 ```
 
-Customers can't choose a transfer. It is the staff's way out when one can't
-pay online and agrees it on WhatsApp: "Pasar a transferencia" in /admin,
-then "Recibí la transferencia" when it arrives. The order's page then says
-a transfer is due, and still lets the customer pay with Mercado Pago
+Customers pay on the page with Mercado Pago only. One who didn't finish
+paying is listed under "Sin pagar en Mercado Pago", with **Enviar link de
+pago**, which opens their WhatsApp chat with a reminder and the link typed,
+and **Copiar link**. The link is the order's page: its "Pagar con Mercado
+Pago" opens a checkout that can still be paid (the open one, or a new one
+once that ended), so the link keeps working after a rejected card, where
+Mercado Pago's own link wouldn't. /admin only gets the link (and the
+order's token in it) while the order waits for its payment.
+
+Until December 2026 the staff could move an order to a bank transfer agreed
+on WhatsApp ("Pasar a transferencia"). Orders moved then stay that way:
+"Recibí la transferencia" marks it when it arrives, and the order's page
+says a transfer is due and still lets the customer pay with Mercado Pago
 instead.
 
 A *checkout* here is what Mercado Pago's Orders API calls an order
@@ -193,11 +202,11 @@ what Mercado Pago said of every checkout it had. Before sending a customer
 back to a checkout made earlier, the backend asks Mercado Pago for it: one
 that ended there (a rejected payment, its expiry) is replaced by a new one,
 and one that was paid marks the order instead of charging again.
-Switching it to a transfer (the staff, with "Pasar a transferencia"), cancelling
-it, or moving its pickup drops it from the order and ends it in Mercado Pago
-right after, from a background action, so a tab left open soon can't pay it
-twice or past its pickup; paying online again makes a new one. Until that
-call goes through, the old link still works. A checkout made while the order changed (two tabs, or a
+Cancelling an order, or moving its pickup, drops its open checkout and ends
+it in Mercado Pago right after, from a background action, so a tab left
+open soon can't pay it twice or past its pickup; paying online again makes
+a new one. Until that call goes through, the old link still works. A
+checkout made while the order changed (two tabs, or a
 cancellation mid-way) is ended instead of stored. "Recibí la transferencia"
 only appears on transfer orders. Mercado Pago refuses to end a checkout
 where a payment was made or tried; it is then looked up, so the payment is

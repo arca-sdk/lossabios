@@ -59,6 +59,11 @@ export const orderLineValidator = v.object({
 /** The day (`YYYY-MM-DD`) and slot (`HH:MM`) to pick it up. */
 export const pickupValidator = v.object({ date: v.string(), time: v.string() });
 
+/**
+ * `transfer`: the staff moved the order off Mercado Pago, to a bank transfer
+ * agreed on WhatsApp, while /admin offered it (until December 2026), and
+ * mark it received there.
+ */
 export const paymentMethodValidator = v.union(v.literal("mercadopago"), v.literal("transfer"));
 
 export const paymentStatusValidator = v.union(
@@ -183,7 +188,8 @@ export default defineSchema({
     /**
      * Ends the address of the order's page (`/navidad/pedido/<token>`), where
      * the customer pays and follows it. 256 random bits, like the cancel
-     * links of bookings; never sent to /admin.
+     * links of bookings. /admin only gets it inside the payment link of an
+     * order still to pay (`christmasOrders.list`).
      */
     token: v.string(),
     /**

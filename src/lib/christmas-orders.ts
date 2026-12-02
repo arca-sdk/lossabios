@@ -74,8 +74,23 @@ export function transferConfirmedMessage(order: {
   name: string;
   pickup: Pickup;
 }): string {
-  const firstName = order.name.replace(/\s+/g, " ").trim().split(" ")[0];
-  return `¡Hola ${firstName}! Recibimos tu transferencia: tu pedido navideño está confirmado. Te esperamos el ${formatPickup(order.pickup)} en Av. Corrientes 3733. ¡Gracias!`;
+  return `¡Hola ${firstName(order.name)}! Recibimos tu transferencia: tu pedido navideño está confirmado. Te esperamos el ${formatPickup(order.pickup)} en Av. Corrientes 3733. ¡Gracias!`;
+}
+
+/**
+ * What the staff send in the customer's chat when an order is still to pay:
+ * the link to pay it (`christmasOrders.list`'s `paymentUrl`), typed for them
+ * by /admin/navidad.
+ */
+export function paymentLinkMessage(
+  order: { name: string; pickup: Pickup },
+  paymentUrl: string,
+): string {
+  return `¡Hola ${firstName(order.name)}! Tu pedido navideño para retirar el ${formatPickup(order.pickup)} todavía no está pagado. Para confirmarlo, pagalo con Mercado Pago desde acá: ${paymentUrl}`;
+}
+
+function firstName(name: string): string {
+  return name.replace(/\s+/g, " ").trim().split(" ")[0];
 }
 
 /** Short status of the payment, for badges. */
