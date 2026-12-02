@@ -248,7 +248,9 @@ with retries; the checkout is then looked up, so the order says "Pago
 devuelto" without waiting for the webhook. The order keeps who asked and
 how it went (`refund`): if Mercado Pago refuses (no balance in the account,
 more than 180 days since the payment, test credentials, which can't
-refund), /admin says so and the staff return it from Mercado Pago. A
+refund), /admin says so and the staff return it from Mercado Pago. While
+the request is on its way, retries included, the order can't be restored,
+so money never goes back for an order that is on again. A
 payment made outside Mercado Pago, or one partly returned already, is
 theirs to return.
 

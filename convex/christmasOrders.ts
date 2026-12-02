@@ -912,12 +912,22 @@ async function cancelled(ctx: MutationCtx, order: Doc<"christmasOrders">, userId
  * refunded here: the staff return a Mercado Pago payment with
  * `refundPayment`, or from Mercado Pago, whose webhook then marks the order
  * as refunded.
+ *
+ * An order isn't restored while its refund is on its way to Mercado Pago
+ * (`sendRefund` and its retries): the money would go back for an order that
+ * is on again. Once the request ends, either way, it can be.
  */
 export const setStatus = mutation({
   args: { id: v.id("christmasOrders"), status: orderStatusValidator },
   handler: async (ctx, { id, status }) => {
     const { orgId, userId } = await requireOrg(ctx);
     const order = await staffOrder(ctx, id, orgId);
+    if (status === "active" && order.status === "cancelled" && order.refund?.status === "requested") {
+      throw new ConvexError({
+        message:
+          "Le estamos devolviendo el pago de este pedido. Esperá a que termine para restaurarlo.",
+      });
+    }
     await ctx.db.patch(
       id,
       status === "cancelled"
@@ -991,6 +1001,10 @@ const REFUND_RETRY_DELAYS_MS = [30_000, 5 * 60_000];
  * `requestedAt` names the request: a later one takes over, and a retry
  * sends the same idempotency key, so a request that did arrive isn't made
  * twice. A checkout returned meanwhile is no longer asked about.
+ *
+ * The order stays cancelled while the request stands: `setStatus` refuses
+ * to restore it until `recordRefund` ends the request, so no refund is sent
+ * for an order that is on again.
  */
 export const sendRefund = internalAction({
   args: { orderId: v.id("christmasOrders"), requestedAt: v.number(), attempt: v.number() },
@@ -1000,6 +1014,12 @@ export const sendRefund = internalAction({
     if (!order || request?.status !== "requested" || request.requestedAt !== requestedAt) return;
     const conclude = (error?: string) =>
       ctx.runMutation(internal.christmasOrders.recordRefund, { orderId, requestedAt, error });
+    // `setStatus` keeps this from happening; money never goes back for an
+    // order that is on.
+    if (order.status !== "cancelled") {
+      await conclude("The order is not cancelled");
+      return;
+    }
     const config = readMercadoPagoConfig();
     if (!config) {
       await conclude("MERCADOPAGO_ACCESS_TOKEN is not set");

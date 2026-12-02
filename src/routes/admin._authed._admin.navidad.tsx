@@ -762,11 +762,12 @@ function OrderWarnings({ order }: { order: Order }) {
       `Pagó ${order.timesPaid} veces. Devolvé lo que sobra desde Mercado Pago.`,
     );
   }
-  // Once a return was asked for, `RefundLine` says how it's going.
+  // Once a return was asked for, `RefundLine` says how it's going. Not
+  // for a payment received outside Mercado Pago, which that doesn't return.
   if (
     order.status === "cancelled" &&
     order.paymentStatus === "paid" &&
-    !(order.refund && order.refundable)
+    !(order.refund && order.refundable && order.transferPaidAt === undefined)
   ) {
     warnings.push("Está cancelado pero pagado: devolvé el pago.");
   }
