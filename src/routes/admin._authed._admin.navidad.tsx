@@ -42,6 +42,7 @@ import { formatLine, formatPrice } from "../../convex/lib/christmasMenu";
 import { PICKUP_SLOTS, type Pickup } from "../../convex/lib/christmasPickup";
 import {
   canChangePaymentMethod,
+  holdsNoMoney,
   type PaymentStatus,
 } from "../../convex/lib/christmasPayments";
 import { formatWhatsappNumber } from "../../convex/lib/phone";
@@ -211,6 +212,7 @@ function OrderRow({
   const setTransferPaid = useConvexMutation(api.christmasOrders.setTransferPaid);
   const setPickedUp = useConvexMutation(api.christmasOrders.setPickedUp);
   const setStatus = useConvexMutation(api.christmasOrders.setStatus);
+  const remove = useConvexMutation(api.christmasOrders.remove);
 
   const active = order.status === "active";
   const paid = order.paymentStatus === "paid";
@@ -356,6 +358,26 @@ function OrderRow({
             Restaurar
           </Button>
         )}
+        {/* An order with money to return stays until it's returned. */}
+        {!active && holdsNoMoney(order.paymentStatus) ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-destructive"
+            disabled={run.isPending}
+            onClick={() => {
+              if (
+                window.confirm(
+                  `¿Borrar el pedido #${order.number}? Deja de aparecer en esta página.`,
+                )
+              ) {
+                run.mutate(() => remove({ id: order._id }));
+              }
+            }}
+          >
+            Borrar
+          </Button>
+        ) : null}
       </div>
       {confirmTransfer && paid && order.paymentMethod === "transfer" ? (
         <div

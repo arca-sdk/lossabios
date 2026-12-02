@@ -110,6 +110,15 @@ export function canChangePaymentMethod(status: PaymentStatus): boolean {
 }
 
 /**
+ * The restaurant holds none of the customer's money: nothing was paid or is
+ * under way, or it was returned. A cancelled order like that can be taken
+ * off /admin; one with money still has it to return.
+ */
+export function holdsNoMoney(status: PaymentStatus): boolean {
+  return canChangePaymentMethod(status) || status === "refunded";
+}
+
+/**
  * `checkouts` with `next` in place of the checkout with its id. Returns null
  * when `next` is older than what is stored: Mercado Pago's notifications can
  * be answered out of order, and an older "processing" must not undo a

@@ -160,8 +160,9 @@ form ──► christmasOrders.place (action: validate, save, open the checkout)
           Mercado Pago ──► POST <CONVEX_SITE_URL>/webhooks/mercadopago
                             (http.ts: check signature, fetch the checkout)
 staff ──► /admin/navidad: what to prepare per day, picked up, change the
-          pickup, send an unpaid order its payment link, cancel, and for an
-          order moved to a transfer earlier: transfer received
+          pickup, send an unpaid order its payment link, cancel, delete a
+          cancelled one, and for an order moved to a transfer earlier:
+          transfer received
 WhatsApp (christmasWhatsapp.ts, through YCloud like the bookings), one
 paid message per order:
    Mercado Pago approved ──► "Pedido confirmado"
@@ -214,9 +215,12 @@ only appears on transfer orders. Mercado Pago refuses to end a checkout
 where a payment was made or tried; it is then looked up, so the payment is
 on the order at once. If ending a checkout fails (Mercado Pago down, after
 retries), a payment made there still reaches the order and /admin says it
-was paid twice. That's also why orders are only cancelled,
-never deleted: a payment made before its checkout ended can arrive later,
-and needs its order to be returned.
+was paid twice. That's also why orders are never deleted from the
+database: a payment made before its checkout ended can arrive later, and
+needs its order to be returned. **Borrar** on a cancelled order only takes
+it off /admin/navidad (`deletedAt`), and only once the restaurant holds none
+of the customer's money (nothing paid, or returned); if a payment does turn
+up, the order is listed again until it's returned.
 
 Sending the form again after a timeout, unchanged and without reloading the
 page, doesn't place a second order: the form gives each order as typed an

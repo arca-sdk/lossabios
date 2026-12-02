@@ -37,6 +37,7 @@ import {
 import {
   canChangePaymentMethod,
   hasEnded,
+  holdsNoMoney,
   isCheckoutId,
   mercadoPagoStatus,
   paymentStatusOf,
@@ -653,6 +654,9 @@ function withStatus(
  * of them, uncapped: a cap would silently drop orders still to prepare from
  * the list and the kitchen totals. A season brings dozens, and the hourly
  * limit keeps it far below what one query can read.
+ *
+ * Except those the staff deleted (`remove`), unless a payment turned up
+ * there after all: then it's back, to be returned.
  */
 export const list = query({
   args: {},
@@ -665,40 +669,42 @@ export const list = query({
       .collect();
     const siteUrl = readSiteUrl();
     const nowMs = Date.now();
-    return rows.map((row) => ({
-      _id: row._id,
-      _creationTime: row._creationTime,
-      number: row.number,
-      name: row.name,
-      phone: row.phone,
-      lines: row.lines,
-      total: row.total,
-      pickup: row.pickup,
-      notes: row.notes,
-      paymentMethod: row.paymentMethod,
-      paymentStatus: row.paymentStatus,
-      transferPaidAt: row.transferPaidAt,
-      timesPaid: timesPaid({ ...row, checkouts: row.mercadoPago.checkouts }),
-      status: row.status,
-      cancelledAt: row.cancelledAt,
-      pickedUpAt: row.pickedUpAt,
-      editedAt: row.editedAt,
-      whatsapp: row.whatsapp && { status: row.whatsapp.status, error: row.whatsapp.error },
-      /**
-       * What the staff send a customer who didn't finish paying: the order's
-       * page, which opens a checkout that can still be paid (the open one, or
-       * a new one once that ended). Mercado Pago's own link would stop
-       * working after a rejected payment. Only while the page can still open
-       * a checkout (`checkoutRefusal`: active, unpaid, and its pickup far
-       * enough off), so a token is out here no longer than it's needed. The
-       * time is when the query ran: a link sent later from a page left open
-       * gets the order page's own refusal.
-       */
-      paymentUrl:
-        row.paymentMethod === "mercadopago" && checkoutRefusal(row, nowMs) === null
-          ? orderPageUrl(siteUrl, row.token)
-          : undefined,
-    }));
+    return rows
+      .filter((row) => row.deletedAt === undefined || !holdsNoMoney(row.paymentStatus))
+      .map((row) => ({
+        _id: row._id,
+        _creationTime: row._creationTime,
+        number: row.number,
+        name: row.name,
+        phone: row.phone,
+        lines: row.lines,
+        total: row.total,
+        pickup: row.pickup,
+        notes: row.notes,
+        paymentMethod: row.paymentMethod,
+        paymentStatus: row.paymentStatus,
+        transferPaidAt: row.transferPaidAt,
+        timesPaid: timesPaid({ ...row, checkouts: row.mercadoPago.checkouts }),
+        status: row.status,
+        cancelledAt: row.cancelledAt,
+        pickedUpAt: row.pickedUpAt,
+        editedAt: row.editedAt,
+        whatsapp: row.whatsapp && { status: row.whatsapp.status, error: row.whatsapp.error },
+        /**
+         * What the staff send a customer who didn't finish paying: the order's
+         * page, which opens a checkout that can still be paid (the open one, or
+         * a new one once that ended). Mercado Pago's own link would stop
+         * working after a rejected payment. Only while the page can still
+         * open a checkout (`checkoutRefusal`: active, unpaid, and its pickup
+         * far enough off), so a token is out here no longer than it's needed.
+         * The time is when the query ran: a link sent later from a page left
+         * open gets the order page's own refusal.
+         */
+        paymentUrl:
+          row.paymentMethod === "mercadopago" && checkoutRefusal(row, nowMs) === null
+            ? orderPageUrl(siteUrl, row.token)
+            : undefined,
+      }));
   },
 });
 
@@ -779,8 +785,42 @@ export const setStatus = mutation({
             // checkout when the customer pays.
             mercadoPago: await withoutCheckout(ctx, order),
           }
-        : { status, cancelledBy: undefined, cancelledAt: undefined },
+        : {
+            status,
+            cancelledBy: undefined,
+            cancelledAt: undefined,
+            // Restored after a payment brought it back to the list.
+            deletedAt: undefined,
+            deletedBy: undefined,
+          },
     );
+  },
+});
+
+/**
+ * Deletes a cancelled order from /admin's list. It stays in the database
+ * (`deletedAt`): a payment made before its checkout ended can still arrive,
+ * and its order must be there to return it; `list` then shows it again.
+ * Its page still tells the customer it was cancelled.
+ *
+ * Only once the restaurant holds none of the customer's money, so a payment
+ * to return never leaves the list.
+ */
+export const remove = mutation({
+  args: { id: v.id("christmasOrders") },
+  handler: async (ctx, { id }) => {
+    const { orgId, userId } = await requireOrg(ctx);
+    const order = await staffOrder(ctx, id, orgId);
+    if (order.status !== "cancelled") {
+      throw new ConvexError({ message: "Cancelá el pedido antes de borrarlo." });
+    }
+    if (!holdsNoMoney(order.paymentStatus)) {
+      throw new ConvexError({
+        message: "Este pedido tiene un pago. Devolvelo desde Mercado Pago antes de borrarlo.",
+      });
+    }
+    if (order.deletedAt !== undefined) return;
+    await ctx.db.patch(id, { deletedAt: Date.now(), deletedBy: userId });
   },
 });
 

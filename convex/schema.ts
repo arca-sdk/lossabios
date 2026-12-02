@@ -225,6 +225,13 @@ export default defineSchema({
     status: orderStatusValidator,
     cancelledBy: v.optional(v.string()),
     cancelledAt: v.optional(v.number()),
+    /**
+     * A cancelled order the staff deleted in /admin (`christmasOrders.remove`):
+     * gone from the list, kept here. Never deleted for real, since a payment
+     * can still arrive for it.
+     */
+    deletedAt: v.optional(v.number()),
+    deletedBy: v.optional(v.string()),
     /** Set in /admin when the customer takes the order away. */
     pickedUpAt: v.optional(v.number()),
     pickedUpBy: v.optional(v.string()),
