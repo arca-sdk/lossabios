@@ -465,7 +465,7 @@ function OrderRow({
                 <DropdownMenuItem
                   onClick={() => run.mutate(() => setTransferPaid({ id: order._id, paid: false }))}
                 >
-                  Desmarcar el pago
+                  Marcar como no pagado
                 </DropdownMenuItem>
               ) : null}
               {active ? (
