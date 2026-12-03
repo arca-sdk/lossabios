@@ -430,7 +430,7 @@ function OrderRow({
               disabled={run.isPending}
               onClick={() => run.mutate(() => setPickedUp({ id: order._id, pickedUp: !pickedUp }))}
             >
-              {pickedUp ? "No lo retiró todavía" : "Lo retiró"}
+              {pickedUp ? "Marcar como no retirado" : "Marcar como retirado"}
             </Button>
           ) : null}
           {!active && order.refundable ? (
