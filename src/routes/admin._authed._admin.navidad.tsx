@@ -5,12 +5,16 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import { ConvexError } from "convex/values";
 import type { FunctionReturnType } from "convex/server";
-import { Plus } from "lucide-react";
+import { Ban, ChevronDown, Plus } from "lucide-react";
 
 import {
   ChristmasOrderDialog,
   type AddedOrder,
 } from "@/components/christmas-order-form";
+import {
+  ConfirmationMark,
+  type ConfirmationMarkStyle,
+} from "@/components/confirmation-mark";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -21,6 +25,14 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLinkItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -35,6 +47,7 @@ import { formatMoment } from "@/lib/admin-moment";
 import { formatClosureDay } from "@/lib/booking-closures";
 import {
   addedOrderMessage,
+  cancelConsequence,
   groupByPickup,
   kitchenTotals,
   orderStage,
@@ -42,6 +55,7 @@ import {
   paymentLinkMessage,
   paymentReceivedMessage,
 } from "@/lib/christmas-orders";
+import { cn } from "@/lib/utils";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatLine, formatPrice } from "../../convex/lib/christmasMenu";
@@ -295,6 +309,11 @@ function OrderRow({
   // Set once this row marked the payment as received: offers the chat with
   // the confirmation typed, the order's only confirmation.
   const [confirmPayment, setConfirmPayment] = useState(false);
+  /**
+   * Cancelling, deleting or returning the payment, asked about in the row
+   * before it's done.
+   */
+  const [confirming, setConfirming] = useState<ConfirmedAction>();
   const run = useMutation({
     mutationFn: async (action: () => Promise<unknown>) => action(),
   });
@@ -302,6 +321,11 @@ function OrderRow({
   const setPickedUp = useConvexMutation(api.christmasOrders.setPickedUp);
   const setStatus = useConvexMutation(api.christmasOrders.setStatus);
   const remove = useConvexMutation(api.christmasOrders.remove);
+  const refundPayment = useConvexMutation(api.christmasOrders.refundPayment);
+  const confirmed = (action: () => Promise<unknown>) => {
+    run.mutate(action);
+    setConfirming(undefined);
+  };
 
   const active = order.status === "active";
   const paid = order.paymentStatus === "paid";
@@ -355,120 +379,130 @@ function OrderRow({
       <WhatsappLine order={order} />
 
       <OrderWarnings order={order} />
+      <RefundLine order={order} />
 
-      <div className="flex flex-wrap gap-2">
-        {active && unpaid && order.paymentMethod === "transfer" ? (
-          <Button
-            size="sm"
-            disabled={run.isPending}
-            onClick={() =>
-              run.mutate(() => setTransferPaid({ id: order._id, paid: true }), {
-                onSuccess: () => setConfirmPayment(true),
-              })
-            }
-          >
-            Recibí el pago
-          </Button>
-        ) : null}
-        {order.paymentUrl ? (
-          <>
-            <a
-              href={customerChatUrl(
-                order.phone,
-                paymentLinkMessage(order, order.paymentUrl),
-              )}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={buttonVariants({ size: "sm" })}
+      {confirming ? (
+        <ConfirmAction
+          order={order}
+          action={confirming}
+          onCancel={() => confirmed(() => setStatus({ id: order._id, status: "cancelled" }))}
+          onRefund={() => confirmed(() => refundPayment({ id: order._id }))}
+          onRemove={() => confirmed(() => remove({ id: order._id }))}
+          onDismiss={() => setConfirming(undefined)}
+        />
+      ) : (
+        // The order's next step as a button; what is done now and then
+        // goes under «Más», the cancellation last and apart.
+        <div className="flex flex-wrap gap-2">
+          {active && unpaid && order.paymentMethod === "transfer" ? (
+            <Button
+              size="sm"
+              disabled={run.isPending}
+              onClick={() =>
+                run.mutate(() => setTransferPaid({ id: order._id, paid: true }), {
+                  onSuccess: () => setConfirmPayment(true),
+                })
+              }
             >
-              Enviar link de pago
-            </a>
-            <CopyLinkButton url={order.paymentUrl} />
-          </>
-        ) : null}
-        {active && paid ? (
-          <Button
-            size="sm"
-            variant={pickedUp ? "outline" : "default"}
-            disabled={run.isPending}
-            onClick={() => run.mutate(() => setPickedUp({ id: order._id, pickedUp: !pickedUp }))}
-          >
-            {pickedUp ? "No lo retiró todavía" : "Lo retiró"}
-          </Button>
-        ) : null}
-        {active && !pickedUp ? (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setEditingPickup((open) => !open)}
-            aria-expanded={editingPickup}
-          >
-            Cambiar retiro
-          </Button>
-        ) : null}
-        {order.transferPaidAt !== undefined ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={run.isPending}
-            onClick={() => run.mutate(() => setTransferPaid({ id: order._id, paid: false }))}
-          >
-            Desmarcar el pago
-          </Button>
-        ) : null}
-        <a
-          href={customerChatUrl(order.phone)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={buttonVariants({ size: "sm", variant: "outline" })}
-        >
-          Escribirle
-        </a>
-        {active ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-destructive"
-            disabled={run.isPending}
-            onClick={() => {
-              if (window.confirm(`¿Cancelar el pedido #${order.number}?`)) {
-                run.mutate(() => setStatus({ id: order._id, status: "cancelled" }));
-              }
-            }}
-          >
-            Cancelar pedido
-          </Button>
-        ) : (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={run.isPending}
-            onClick={() => run.mutate(() => setStatus({ id: order._id, status: "active" }))}
-          >
-            Restaurar
-          </Button>
-        )}
-        {/* An order with money to return stays until it's returned. */}
-        {!active && holdsNoMoney(order.paymentStatus) ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-destructive"
-            disabled={run.isPending}
-            onClick={() => {
-              if (
-                window.confirm(
-                  `¿Borrar el pedido #${order.number}? Deja de aparecer en esta página.`,
-                )
-              ) {
-                run.mutate(() => remove({ id: order._id }));
-              }
-            }}
-          >
-            Borrar
-          </Button>
-        ) : null}
-      </div>
+              Recibí el pago
+            </Button>
+          ) : null}
+          {order.paymentUrl ? (
+            <>
+              <a
+                href={customerChatUrl(
+                  order.phone,
+                  paymentLinkMessage(order, order.paymentUrl),
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={buttonVariants({ size: "sm" })}
+              >
+                Enviar link de pago
+              </a>
+              <CopyLinkButton url={order.paymentUrl} />
+            </>
+          ) : null}
+          {active && paid ? (
+            <Button
+              size="sm"
+              variant={pickedUp ? "outline" : "default"}
+              disabled={run.isPending}
+              onClick={() => run.mutate(() => setPickedUp({ id: order._id, pickedUp: !pickedUp }))}
+            >
+              {pickedUp ? "No lo retiró todavía" : "Lo retiró"}
+            </Button>
+          ) : null}
+          {!active && order.refundable ? (
+            <Button size="sm" disabled={run.isPending} onClick={() => setConfirming("refund")}>
+              Devolver el pago
+            </Button>
+          ) : null}
+          {!active ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={run.isPending}
+              onClick={() => run.mutate(() => setStatus({ id: order._id, status: "active" }))}
+            >
+              Restaurar
+            </Button>
+          ) : null}
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              disabled={run.isPending}
+              render={<Button size="sm" variant="outline" />}
+            >
+              Más
+              <ChevronDown aria-hidden />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent className="w-auto min-w-48 [&_[role=menuitem]]:py-2">
+              <DropdownMenuLinkItem
+                href={customerChatUrl(order.phone)}
+                target="_blank"
+                rel="noopener noreferrer"
+                closeOnClick
+              >
+                Escribirle por WhatsApp
+              </DropdownMenuLinkItem>
+              {active && !pickedUp ? (
+                <DropdownMenuItem onClick={() => setEditingPickup(true)}>
+                  Cambiar el retiro
+                </DropdownMenuItem>
+              ) : null}
+              {order.transferPaidAt !== undefined ? (
+                <DropdownMenuItem
+                  onClick={() => run.mutate(() => setTransferPaid({ id: order._id, paid: false }))}
+                >
+                  Marcar como no pagado
+                </DropdownMenuItem>
+              ) : null}
+              {active ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => setConfirming("cancel")}
+                  >
+                    Cancelar el pedido
+                  </DropdownMenuItem>
+                </>
+              ) : // An order with money to return stays until it's returned.
+              holdsNoMoney(order.paymentStatus) ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => setConfirming("remove")}
+                  >
+                    Borrar el pedido
+                  </DropdownMenuItem>
+                </>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
       {confirmPayment && paid && order.paymentMethod === "transfer" ? (
         <div
           role="status"
@@ -536,38 +570,186 @@ function CopyLinkButton({ url }: { url: string }) {
   );
 }
 
-const WHATSAPP_STATUS_LABELS: Record<WhatsappStatus, string> = {
-  queued: "enviando",
-  accepted: "enviando",
-  sent: "enviado",
-  delivered: "entregado",
-  read: "leído",
-  failed: "no le llegó",
-  not_configured: "sin enviar (WhatsApp no configurado)",
-  // No longer true when it was due to go out: the order was cancelled, or
-  // its payment was refunded.
-  skipped: "no enviado",
+/**
+ * An order's confirmation that never went out, in place of the bookings'
+ * "Por el equipo": by the time it was due the order was cancelled, or its
+ * payment refunded.
+ */
+const SKIPPED_MARK: ConfirmationMarkStyle = {
+  label: "No se envió",
+  icon: Ban,
+  tone: "pending",
+};
+
+/** What each mark means, for whoever hovers it. */
+const CONFIRMATION_DETAILS: Record<WhatsappStatus, string> = {
+  read: "Le llegó por WhatsApp y la leyó.",
+  delivered: "Le llegó por WhatsApp; todavía no la leyó.",
+  sent: "Se la mandamos por WhatsApp; todavía no figura como entregada.",
+  accepted: "Se la estamos mandando por WhatsApp.",
+  queued: "Se la estamos mandando por WhatsApp.",
+  failed: "No le llegó el WhatsApp. El pedido está hecho igual.",
+  not_configured:
+    "No se mandó el WhatsApp porque el envío no está configurado. El pedido está hecho igual.",
+  skipped:
+    "No se le mandó: para cuando tocaba, el pedido estaba cancelado o el pago devuelto.",
 };
 
 /**
- * The order's WhatsApp confirmation and how it went, like the bookings'
- * in /admin. One that didn't arrive is in red: write to the customer from
- * the chat.
+ * The order's WhatsApp confirmation and how it went, with the ticks the
+ * bookings have in /admin. One that didn't arrive is in red, with the chat
+ * to confirm the order by hand.
  */
 function WhatsappLine({ order }: { order: Order }) {
   const message = order.whatsapp;
   if (!message) return null;
   const problem =
     message.status === "failed" || message.status === "not_configured";
+  // What the typed message says must still be true.
+  const confirmable =
+    problem && order.status === "active" && order.paymentStatus === "paid";
   return (
-    <p className="text-sm text-muted-foreground">
-      WhatsApp: confirmación{" "}
-      <span
-        className={problem ? "text-destructive" : undefined}
-        title={message.error}
+    <div className="flex flex-col items-start gap-2">
+      <p
+        className="flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground"
+        title={message.error ?? CONFIRMATION_DETAILS[message.status]}
       >
-        {WHATSAPP_STATUS_LABELS[message.status]}
-      </span>
+        Confirmación por WhatsApp:
+        <ConfirmationMark
+          status={message.status}
+          mark={message.status === "skipped" ? SKIPPED_MARK : undefined}
+          className="text-sm"
+        />
+      </p>
+      {confirmable ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+          <span>El pedido está hecho igual: confirmáselo vos.</span>
+          <a
+            href={customerChatUrl(order.phone, paymentReceivedMessage(order))}
+            target="_blank"
+            rel="noopener noreferrer"
+            // Through `cn`, like `Button`: the outline's border has to
+            // replace the base's `border-transparent`.
+            className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+          >
+            Escribirle por WhatsApp
+          </a>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+type ConfirmedAction = "cancel" | "remove" | "refund";
+
+/**
+ * Asks before cancelling or deleting an order, or returning its payment, in
+ * its row like the bookings do. Cancelling says what happens to a payment,
+ * and offers to return one made with Mercado Pago: that is always chosen
+ * here, never done by cancelling alone.
+ */
+function ConfirmAction({
+  order,
+  action,
+  onCancel,
+  onRefund,
+  onRemove,
+  onDismiss,
+}: {
+  order: Order;
+  action: ConfirmedAction;
+  onCancel: () => void;
+  onRefund: () => void;
+  onRemove: () => void;
+  onDismiss: () => void;
+}) {
+  const whose = `#${order.number} de ${order.name}`;
+  const { label, question, detail } = {
+    cancel: {
+      label: "Cancelar el pedido",
+      question: `¿Cancelar el pedido ${whose}?`,
+      detail: cancelConsequence(order),
+    },
+    remove: {
+      label: "Borrar el pedido",
+      question: `¿Borrar el pedido ${whose}?`,
+      detail: "Deja de aparecer en esta página.",
+    },
+    refund: {
+      label: "Devolver el pago",
+      question: `¿Devolver el pago del pedido ${whose}?`,
+      detail:
+        "Se le devuelve por Mercado Pago lo que pagó con Mercado Pago. No se puede deshacer.",
+    },
+  }[action];
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className="flex flex-col items-start gap-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm"
+    >
+      <div className="flex flex-col gap-1">
+        <p className="font-medium">{question}</p>
+        <p className="text-muted-foreground">{detail}</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {action === "cancel" && order.refundable ? (
+          <>
+            <Button type="button" size="sm" variant="destructive" onClick={onRefund}>
+              Cancelar y devolver el pago
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={onCancel}>
+              Cancelar sin devolver
+            </Button>
+          </>
+        ) : (
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            onClick={{ cancel: onCancel, remove: onRemove, refund: onRefund }[action]}
+          >
+            {
+              {
+                cancel: "Sí, cancelar el pedido",
+                remove: "Sí, borrarlo",
+                refund: "Sí, devolver el pago",
+              }[action]
+            }
+          </Button>
+        )}
+        {/* Focused, so Enter right after opening this changes nothing. */}
+        <Button type="button" size="sm" variant="outline" autoFocus onClick={onDismiss}>
+          No
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * How the return of the payment the staff asked for is going
+ * (`christmasOrders.refundPayment`), until the payment's badge says
+ * «Pago devuelto».
+ */
+function RefundLine({ order }: { order: Order }) {
+  // Nothing left to return: the badge says the rest.
+  if (!order.refund || !order.refundable) return null;
+  if (order.refund.status === "failed") {
+    // Restored since: there is nothing to try again while it's on.
+    if (order.status === "active") return null;
+    return (
+      <p role="alert" className="text-sm text-destructive" title={order.refund.error}>
+        Mercado Pago no devolvió el pago. Probá de nuevo o devolvelo desde tu
+        cuenta de Mercado Pago.
+      </p>
+    );
+  }
+  return (
+    <p role="status" className="text-sm text-muted-foreground">
+      {order.refund.status === "requested"
+        ? "Devolviendo el pago por Mercado Pago…"
+        : "Mercado Pago aceptó la devolución; todavía no figura devuelta."}
     </p>
   );
 }
@@ -580,7 +762,13 @@ function OrderWarnings({ order }: { order: Order }) {
       `Pagó ${order.timesPaid} veces. Devolvé lo que sobra desde Mercado Pago.`,
     );
   }
-  if (order.status === "cancelled" && order.paymentStatus === "paid") {
+  // Once a return was asked for, `RefundLine` says how it's going. Not
+  // for a payment received outside Mercado Pago, which that doesn't return.
+  if (
+    order.status === "cancelled" &&
+    order.paymentStatus === "paid" &&
+    !(order.refund && order.refundable && order.transferPaidAt === undefined)
+  ) {
     warnings.push("Está cancelado pero pagado: devolvé el pago.");
   }
   // Kept with the orders to prepare until the staff decide: a full refund

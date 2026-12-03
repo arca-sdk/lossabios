@@ -3,7 +3,8 @@
  * stores the result on the order, and by the pages that word it; free of
  * React and of Convex server imports.
  *
- * Customers pay with Mercado Pago Checkout Pro. Until December 2026 the
+ * Customers pay with Mercado Pago Checkout Pro, and the staff can return
+ * that payment from /admin (`christmasOrders.refundPayment`). Until December 2026 the
  * staff could also move an order to a bank transfer agreed on WhatsApp; the
  * orders moved then are marked as received in /admin when it arrives. An
  * order can go
@@ -116,6 +117,86 @@ export function canChangePaymentMethod(status: PaymentStatus): boolean {
  */
 export function holdsNoMoney(status: PaymentStatus): boolean {
   return canChangePaymentMethod(status) || status === "refunded";
+}
+
+/**
+ * The checkouts whose payment Mercado Pago can return whole: paid, and not
+ * partly returned already (that one the staff sort out in Mercado Pago, like
+ * anything else under "review").
+ */
+export function refundableCheckouts(
+  checkouts: readonly MercadoPagoCheckout[],
+): MercadoPagoCheckout[] {
+  return checkouts.filter(
+    (c) => c.status === "processed" && c.statusDetail !== "partially_refunded",
+  );
+}
+
+/**
+ * The return of an order's Mercado Pago payment that the staff asked for
+ * (`christmasOrders.refundPayment`), as the order keeps it.
+ */
+export type RefundRequest = {
+  status: "requested" | "accepted" | "failed";
+  /** Names the request: a later one takes over. */
+  requestedAt: number;
+  /** Set while a run of `christmasOrders.sendRefund` talks to Mercado Pago. */
+  runningSince?: number;
+};
+
+/**
+ * How long a run holds a request at most, so one that died without letting
+ * go doesn't hold it for good. A run keeps to it by itself
+ * (`refundRunOutOfTime`), whatever time the platform gives an action.
+ */
+export const REFUND_RUN_MS = 5 * 60_000;
+
+/**
+ * Kept free at the end of the hold: more than a request to Mercado Pago
+ * can take (`lib/mercadoPago.ts` gives up after 15 s), so one begun in time
+ * is over before the hold is.
+ */
+const REFUND_LAST_SEND_MS = 60_000;
+
+/**
+ * The run that got the request at `startedAt` must not ask Mercado Pago for
+ * anything more: its hold is about to end, and with it what keeps the order
+ * from being restored. What is left is for another run.
+ */
+export function refundRunOutOfTime(startedAt: number, nowMs: number): boolean {
+  return nowMs - startedAt >= REFUND_RUN_MS - REFUND_LAST_SEND_MS;
+}
+
+/**
+ * A run may be asking Mercado Pago for the money right now. Until it ends,
+ * the order can't be restored and the refund can't be asked for again:
+ * what that run sends can no longer be called back.
+ */
+export function refundRunning(refund: RefundRequest | undefined, nowMs: number): boolean {
+  return (
+    refund?.status === "requested" &&
+    refund.runningSince !== undefined &&
+    nowMs - refund.runningSince < REFUND_RUN_MS
+  );
+}
+
+/**
+ * Whether the run sent for the request of `requestedAt` may ask Mercado
+ * Pago for the money. Only for an order that is still cancelled, for the
+ * request that still stands (not one a later request replaced, or that
+ * ended), and never next to another run.
+ */
+export function mayStartRefundRun(
+  order: { status: "active" | "cancelled"; refund?: RefundRequest },
+  requestedAt: number,
+  nowMs: number,
+): boolean {
+  return (
+    order.status === "cancelled" &&
+    order.refund?.status === "requested" &&
+    order.refund.requestedAt === requestedAt &&
+    !refundRunning(order.refund, nowMs)
+  );
 }
 
 /**

@@ -4,24 +4,14 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import {
-  Check,
-  CheckCheck,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  CircleAlert,
-  Clock,
-  Plus,
-  UserRound,
-  type LucideIcon,
-} from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 
 import {
   BookingDialog,
   type AddedBooking,
   type BookingToEdit,
 } from "@/components/booking-form";
+import { ConfirmationMark } from "@/components/confirmation-mark";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -99,71 +89,23 @@ const DELIVERY_ORDER: WhatsappStatus[] = [
 ];
 
 /**
- * What the WhatsApp confirmation did. It takes the place of the column where
- * the staff's old spreadsheet said who confirmed the booking: the list shows
- * `label` with WhatsApp's own ticks, and the booking's details `detail`.
+ * What the WhatsApp confirmation did, in the booking's details. It takes the
+ * place of the column where the staff's old spreadsheet said who confirmed
+ * the booking: the list shows `ConfirmationMark`, with WhatsApp's own ticks.
  */
-const CONFIRMATIONS: Record<
-  WhatsappStatus,
-  {
-    label: string;
-    icon: LucideIcon;
-    tone: "read" | "pending" | "problem";
-    detail: string;
-  }
-> = {
-  read: {
-    label: "Leída",
-    icon: CheckCheck,
-    tone: "read",
-    detail: "Le llegó por WhatsApp y la leyó.",
-  },
-  delivered: {
-    label: "Entregada",
-    icon: CheckCheck,
-    tone: "pending",
-    detail: "Le llegó por WhatsApp; todavía no la leyó.",
-  },
-  sent: {
-    label: "Enviada",
-    icon: Check,
-    tone: "pending",
-    detail: "Se la mandamos por WhatsApp; todavía no figura como entregada.",
-  },
-  accepted: {
-    label: "Enviando",
-    icon: Clock,
-    tone: "pending",
-    detail: "Se la estamos mandando por WhatsApp.",
-  },
-  queued: {
-    label: "Enviando",
-    icon: Clock,
-    tone: "pending",
-    detail: "Se la estamos mandando por WhatsApp.",
-  },
-  failed: {
-    label: "No le llegó",
-    icon: CircleAlert,
-    tone: "problem",
-    detail:
-      "No le llegó el WhatsApp. La reserva está hecha igual: escribile para confirmársela.",
-  },
-  not_configured: {
-    label: "Sin enviar",
-    icon: CircleAlert,
-    tone: "problem",
-    detail:
-      "No se mandó el WhatsApp porque el envío no está configurado. La reserva está hecha igual: escribile para confirmársela.",
-  },
+const CONFIRMATION_DETAILS: Record<WhatsappStatus, string> = {
+  read: "Le llegó por WhatsApp y la leyó.",
+  delivered: "Le llegó por WhatsApp; todavía no la leyó.",
+  sent: "Se la mandamos por WhatsApp; todavía no figura como entregada.",
+  accepted: "Se la estamos mandando por WhatsApp.",
+  queued: "Se la estamos mandando por WhatsApp.",
+  failed:
+    "No le llegó el WhatsApp. La reserva está hecha igual: escribile para confirmársela.",
+  not_configured:
+    "No se mandó el WhatsApp porque el envío no está configurado. La reserva está hecha igual: escribile para confirmársela.",
   // Added in /admin with the box unticked: the staff confirmed it themselves.
-  skipped: {
-    label: "Por el equipo",
-    icon: UserRound,
-    tone: "pending",
-    detail:
-      "No se le mandó WhatsApp: el equipo la agregó sin enviar la confirmación.",
-  },
+  skipped:
+    "No se le mandó WhatsApp: el equipo la agregó sin enviar la confirmación.",
 };
 
 const submittedAt = new Intl.DateTimeFormat("es-AR", {
@@ -727,31 +669,6 @@ function ServiceBookings({
   );
 }
 
-/** The confirmation's column: WhatsApp's ticks, or what went wrong. */
-function ConfirmationMark({ status }: { status: WhatsappStatus }) {
-  const { label, icon: Icon, tone } = CONFIRMATIONS[status];
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1 text-xs",
-        tone === "problem"
-          ? "font-medium text-destructive"
-          : "text-muted-foreground",
-      )}
-    >
-      <Icon
-        aria-hidden
-        className={cn(
-          "size-3.5 shrink-0",
-          // WhatsApp's blue ticks.
-          tone === "read" && "text-sky-600 dark:text-sky-400",
-        )}
-      />
-      {label}
-    </span>
-  );
-}
-
 /** One labelled fact in a booking's details. */
 function Detail({
   label,
@@ -905,7 +822,7 @@ function BookingRow({
             {!cancelled ? (
               <Detail label="Confirmación">
                 <span title={undelivered ? booking.whatsappError : undefined}>
-                  {CONFIRMATIONS[delivery].detail}
+                  {CONFIRMATION_DETAILS[delivery]}
                 </span>
               </Detail>
             ) : null}
