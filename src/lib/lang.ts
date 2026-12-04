@@ -2,9 +2,10 @@
  * The site's two languages: Spanish, and Chinese for the pages that have it
  * (/navidad and the banner that leads to it).
  *
- * The public pages are prerendered once, in both languages, and a script in
- * the page's head (`LANG_INIT_SCRIPT`) picks the visitor's language before
- * anything is painted, as `data-lang` on `<html>`. From there:
+ * The public pages are rendered once for everyone (prerendered, or kept by
+ * Vercel: `lib/isr.ts`), in both languages, and a script in the page's head
+ * (`LANG_INIT_SCRIPT`) picks the visitor's language before anything is
+ * painted, as `data-lang` on `<html>`. From there:
  *
  *   - text on the page is written twice, as `<Es>` and `<Zh>`
  *     (`components/lang.tsx`), and CSS shows the one that applies

@@ -131,6 +131,84 @@ Abuse limits (in `convex/reservations.ts`): 3 bookings per phone number per
 24 h and 40 bookings per hour overall; above that the form asks the customer
 to write on WhatsApp.
 
+# The menu and the notices
+
+The staff change what `/menu` shows in **Menú** (`/admin/menu`) and the
+notices at the top of the public pages in **Avisos** (`/admin/avisos`),
+without a deploy. Both live in Convex.
+
+## The menu
+
+`/admin/menu` edits the whole menu: the buffet's price for each service of
+each weekday (by the kilo, all you can eat with an optional take-away price
+by the kilo, or closed), the ramen, the planchas and the drinks with their
+flavors. Anything can be marked **Agotado**: `/menu` keeps it, crossed out,
+so customers know it exists. A section left empty disappears from the page.
+
+The staff edit a copy and save it whole (`menu.save`). Each save names the
+version it was edited from, and one made from an older version is refused,
+so two people editing at once never undo each other's changes: the second
+one is asked to discard theirs and redo them. The flavor photos are the
+files in `public/drinks`, listed in `DRINK_PHOTOS` (`convex/lib/menu.ts`):
+adding one means adding the file and its line there.
+
+Until someone saves the menu, a deployment shows `DEFAULT_MENU`, the menu
+as it was in code (December 2026). Production keeps showing the same menu
+when this ships, and a new local deployment or a preview isn't empty.
+
+**How a save reaches `/menu`, without a deploy.** On Vercel, `/menu` is
+an ISR page (Incremental Static Regeneration, `src/lib/isr.ts`): it isn't
+prerendered at build time; the server renders it when it is first asked
+for, its loader reading `menu.get` through Convex's HTTP client, and Vercel
+keeps that HTML and serves it to every visitor, like a static file. Each
+`menu.save` schedules `menu.renderPage`, which sends `HEAD <SITE_URL>/menu`
+with `x-prerender-revalidate: <ISR_BYPASS_TOKEN>`: Vercel renders the page
+again in the background, and serves the new HTML a few seconds after the
+save. The HTML also expires after an hour, in case that request got lost.
+On top of that, the menu goes into the page's dehydrated query cache, and
+once the page loads the same query subscribes over Convex's WebSocket, so a
+page left open during a save changes at once.
+
+Vercel keeps one copy for everyone, so the page must not depend on who asks
+for it: it reads nothing from the request, the language is picked in the
+browser, and `src/start.ts` keeps Clerk out of these requests (for a
+signed-in admin, Clerk would answer with a redirect, and Vercel would keep
+that instead of the page). The query string is ignored, so `?fbclid=…` links
+don't each get a copy of their own. Without `ISR_BYPASS_TOKEN` (local,
+previews) nothing asks Vercel to render the page again; the hourly
+expiration and the live query still bring the new menu. Other hosts and
+`vite dev` render `/menu` on every request.
+
+| File | What it does |
+| --- | --- |
+| `convex/lib/menu.ts` | The menu's shape (also its schema), `DEFAULT_MENU`, the photos, prices as the menu writes them, and what a save may contain. |
+| `convex/menu.ts` | `get` (public, what /menu shows), the admin's `forStaff` / `save`, and `renderPage`, which has Vercel render /menu again after a save. |
+| `src/routes/menu.tsx` | /menu. |
+| `src/lib/isr.ts` | The ISR pages; `vite.config.ts` configures them for Vercel. |
+| `src/routes/admin._authed._admin.menu.tsx` | /admin/menu. |
+| `src/lib/menu-draft.ts` | The menu as /admin/menu edits it: prices as typed, a key per row. |
+
+## Notices
+
+A notice is a line of text shown at the top of every public page from one
+day to another, both included: a late opening, a lunch closed for an event…
+It goes in the same banner as the promos written in code
+(`src/components/promos/`), one at a time, before them. A visitor who closes
+it doesn't see it again. `/admin/avisos` previews it as customers see it,
+with the optional shorter version that phones show. To stop taking
+bookings for a day, the staff use **Cierres** instead.
+
+The banner is drawn in the browser only (it depends on each visitor's
+cookies), so the prerendered pages don't hold notices: each page asks
+`notices.current` once it loads, and follows it live.
+
+| File | What it does |
+| --- | --- |
+| `convex/lib/notices.ts` | What a notice may say and when. |
+| `convex/notices.ts` | `current` (public), and the admin's `list` / `save` / `remove`. |
+| `src/routes/admin._authed._admin.avisos.tsx` | /admin/avisos. |
+| `src/components/promo-banner.tsx` | The banner: the notices, then the promos in code. |
+
 # Christmas take-away orders
 
 `/navidad` takes orders of the Christmas menu to pick up at the restaurant:
@@ -344,7 +422,7 @@ Mercado Pago rejects the payment because only one side is a test account.
 | --- | --- | --- |
 | `MERCADOPAGO_ACCESS_TOKEN` | yes, to take orders | none (the form refuses orders) |
 | `MERCADOPAGO_WEBHOOK_SECRET` | recommended | none: notifications are accepted unsigned (they can't mark anything paid by themselves) |
-| `SITE_URL` | no | `https://lossabios.com.ar` (where Mercado Pago sends the customer back) |
+| `SITE_URL` | no | `https://lossabios.com.ar` (where Mercado Pago sends the customer back, and the /menu a menu save has rendered again) |
 
 
 # Getting Started
@@ -447,6 +525,8 @@ new-arca-sdk's `apps/pos`.
   customer-facing text from the date, service and reason
   (`src/lib/booking-closures.ts`), and `reservations.create` refuses closed
   slots.
+- Every member edits the **Menú** (`/admin/menu`) and the **Avisos**
+  (`/admin/avisos`); see *The menu and the notices*.
 - Permissions are enforced in the Convex functions (`requireOrgId` /
   `requireAdminOrgId` in `convex/auth.ts`); what the UI hides is only UX.
   They refuse any organization other than `RESTAURANT_ORG_ID`, so an
@@ -483,8 +563,15 @@ in a worktree that has no `node_modules` or `.env.local` yet.
   Clerk production instance. `vite build` refuses to run without them.
 - On the production Convex deployment: `CLERK_FRONTEND_API_URL` and
   `RESTAURANT_ORG_ID` (the production instance's organization id).
-- `/menu`, `/reserva` and `/navidad` are prerendered to static HTML; `/admin`
-  and the order and cancel pages are rendered per request.
+- `ISR_BYPASS_TOKEN`, the same value in the Vercel project (Production) and
+  on the production Convex deployment, so a menu save has Vercel render
+  `/menu` again (see *The menu*). Make one with `openssl rand -hex 32`. A
+  production build refuses to run without it; previews may go without.
+- `/reserva` and `/navidad` are prerendered to static HTML; `/menu` is an
+  ISR page, rendered when asked for and kept by Vercel until the menu
+  changes; `/admin` and the order and cancel pages are rendered per
+  request. A preview reads its own Convex deployment's menu:
+  `DEFAULT_MENU`, unless someone saved one there.
 
 ### CI
 

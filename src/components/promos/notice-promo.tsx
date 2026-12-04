@@ -14,13 +14,14 @@ type Props = {
 };
 
 /**
- * "Evento privado" notice — schedule changes due to a full private booking
- * (late opening, closed service, etc.).
+ * A notice the staff saved in /admin/avisos (`convex/notices.ts`): a schedule
+ * change (late opening, a service closed for a private event…) or anything
+ * else the customers should know for some days. Also its preview there.
  *
  * Not an offer but an operational heads-up, so it reuses the warm brown brand
  * palette with an "Aviso" badge instead of a discount highlight.
  */
-export function EventoPrivadoPromo({
+export function NoticePromo({
   message,
   shortMessage,
   onDismiss,
@@ -28,7 +29,7 @@ export function EventoPrivadoPromo({
   return (
     <Alert
       role="region"
-      aria-label="Aviso de horario especial"
+      aria-label="Aviso"
       className={cn(
         "relative z-60 w-full rounded-none border-0 px-3 py-2 sm:px-6 sm:py-2.5",
         "bg-linear-to-r from-[#7c6344] via-[#8a6f4d] to-[#7c6344]",

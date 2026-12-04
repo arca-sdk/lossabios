@@ -13,6 +13,8 @@ const navLinks = [
   { to: "/admin", label: "Reservas" },
   { to: "/admin/cierres", label: "Cierres" },
   { to: "/admin/navidad", label: "Navidad" },
+  { to: "/admin/menu", label: "Menú" },
+  { to: "/admin/avisos", label: "Avisos" },
 ] as const;
 
 /** Where the owner adds and removes the staff; only admins see it. */
@@ -28,14 +30,15 @@ function AdminShell() {
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-3xl flex-col px-4">
       <header className="flex items-center justify-between gap-4 border-b py-4">
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 items-center gap-3">
           <Link
             to="/admin"
             className="hidden text-base font-semibold tracking-tight whitespace-nowrap sm:block"
           >
             Los Sabios · Admin
           </Link>
-          <nav className="flex items-center gap-1 text-sm">
+          {/* Scrolls sideways when the links don't fit a phone's width. */}
+          <nav className="flex min-w-0 items-center gap-1 overflow-x-auto text-sm whitespace-nowrap">
             {links.map((link) => (
               <Link
                 key={link.to}
