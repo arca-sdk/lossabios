@@ -13,6 +13,7 @@ import {
 } from "@/components/booking-form";
 import { ConfirmationMark } from "@/components/confirmation-mark";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Card,
@@ -32,9 +33,10 @@ import {
 } from "@/components/ui/table";
 import {
   customerChatUrl,
-  groupByDate,
+  isPrivateEvent,
   serviceOf,
   serviceTotals,
+  upcomingDays,
   type ServiceTotals,
 } from "@/lib/admin-bookings";
 import { RESTAURANT_TIME_ZONE, formatMoment } from "@/lib/admin-moment";
@@ -69,6 +71,8 @@ type Booking = FunctionReturnType<
   typeof api.reservations.listUpcoming
 >["bookings"][number];
 type WhatsappStatus = Booking["whatsappStatus"];
+/** A closure from Cierres; the page shows the private events among them. */
+type Closure = FunctionReturnType<typeof api.bookingClosures.list>[number];
 
 const SERVICES: Service[] = ["lunch", "dinner"];
 
@@ -146,6 +150,16 @@ function formatTotals({ bookings, people, cancelled }: ServiceTotals): string {
       : `${bookings} ${bookings === 1 ? "reserva" : "reservas"} · ${formatPeople(people)}`;
   if (cancelled === 0) return confirmed;
   return `${confirmed} (${cancelled} ${cancelled === 1 ? "cancelada" : "canceladas"})`;
+}
+
+/**
+ * `formatTotals` of a service, after "evento privado" when it has one: just
+ * that when the event is all it has.
+ */
+function formatService(totals: ServiceTotals, event: boolean): string {
+  if (!event) return formatTotals(totals);
+  if (totals.bookings + totals.cancelled === 0) return "evento privado";
+  return `evento privado, ${formatTotals(totals)}`;
 }
 
 /** "Hoy" for today, "Mañana" for tomorrow, nothing for later days. */
@@ -303,12 +317,26 @@ function UpcomingView({
       isAuthenticated ? { from: today } : "skip",
     ),
   );
-  const days = groupByDate(data?.bookings ?? []);
+  const { data: closures, isError: closuresError } = useQuery(
+    convexQuery(
+      api.bookingClosures.list,
+      isAuthenticated ? { from: today } : "skip",
+    ),
+  );
+  const days = upcomingDays(
+    data?.bookings ?? [],
+    closures ?? [],
+    data?.missingFrom ?? undefined,
+  );
+  // Both, so the days with an event don't pop in after the rest. Without
+  // the events, the bookings still show, under the error.
+  const loading =
+    data === undefined || (closures === undefined && !closuresError);
 
   return (
     <>
       <ListAlerts
-        isError={isError}
+        isError={isError || closuresError}
         bookings={data?.bookings}
         truncated={
           data?.missingFrom
@@ -317,7 +345,7 @@ function UpcomingView({
         }
       />
 
-      {data === undefined ? (
+      {loading ? (
         isError ? null : (
           <p className="text-sm text-muted-foreground">Cargando…</p>
         )
@@ -335,8 +363,8 @@ function UpcomingView({
             <CardHeader>
               <CardTitle>Resumen</CardTitle>
               <CardDescription>
-                Personas y reservas confirmadas de cada servicio. Tocá un día
-                para ir a sus reservas.
+                Personas y reservas confirmadas de cada servicio, y los eventos
+                privados. Tocá un día para ir a sus reservas.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -372,6 +400,7 @@ function UpcomingView({
                         <TotalsCell
                           key={service}
                           totals={serviceTotals(day.bookings, service)}
+                          event={eventOf(day.event, service) !== undefined}
                         />
                       ))}
                     </TableRow>
@@ -396,7 +425,10 @@ function UpcomingView({
                 <CardDescription>
                   {SERVICES.map(
                     (service) =>
-                      `${SERVICE_LABELS[service]}: ${formatTotals(serviceTotals(day.bookings, service))}`,
+                      `${SERVICE_LABELS[service]}: ${formatService(
+                        serviceTotals(day.bookings, service),
+                        eventOf(day.event, service) !== undefined,
+                      )}`,
                   ).join(". ")}
                 </CardDescription>
               </CardHeader>
@@ -405,13 +437,19 @@ function UpcomingView({
                   const list = day.bookings.filter(
                     (b) => serviceOf(b.time) === service,
                   );
-                  if (list.length === 0) return null;
+                  const event = eventOf(day.event, service);
+                  if (list.length === 0 && !event) return null;
                   return (
                     <section key={service} className="flex flex-col gap-2">
                       <h2 className="text-sm font-semibold">
                         {SERVICE_LABELS[service]}
                       </h2>
-                      <ServiceBookings bookings={list} onEdit={onEdit} />
+                      {event ? (
+                        <PrivateEvent event={event} today={today} />
+                      ) : null}
+                      {list.length > 0 ? (
+                        <ServiceBookings bookings={list} onEdit={onEdit} />
+                      ) : null}
                     </section>
                   );
                 })}
@@ -424,17 +462,69 @@ function UpcomingView({
   );
 }
 
-function TotalsCell({ totals }: { totals: ServiceTotals }) {
-  if (totals.bookings === 0) {
+function TotalsCell({
+  totals,
+  event,
+}: {
+  totals: ServiceTotals;
+  event: boolean;
+}) {
+  if (totals.bookings === 0 && !event) {
     return <TableCell className="text-muted-foreground">—</TableCell>;
   }
   return (
     <TableCell className="tabular-nums">
-      <span className="font-medium">{formatPeople(totals.people)}</span>
-      <span className="block text-xs text-muted-foreground">
-        {totals.bookings} {totals.bookings === 1 ? "reserva" : "reservas"}
-      </span>
+      {event ? (
+        <Badge variant="outline" className="mb-1 flex">
+          Evento privado
+        </Badge>
+      ) : null}
+      {totals.bookings > 0 ? (
+        <>
+          <span className="font-medium">{formatPeople(totals.people)}</span>
+          <span className="block text-xs text-muted-foreground">
+            {totals.bookings} {totals.bookings === 1 ? "reserva" : "reservas"}
+          </span>
+        </>
+      ) : null}
     </TableCell>
+  );
+}
+
+/** `event`, if it takes `service`. */
+function eventOf(
+  event: Closure | undefined,
+  service: Service,
+): Closure | undefined {
+  return event?.services.includes(service) ? event : undefined;
+}
+
+/**
+ * A private event from Cierres, where its service's bookings go: a reminder
+ * that the restaurant is booked out. It's changed in Cierres, which "Editar"
+ * opens on its date; past ones can't be.
+ */
+function PrivateEvent({ event, today }: { event: Closure; today: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/50 px-3 py-2.5">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-sm font-medium">Evento privado</span>
+        {event.note ? (
+          <span className="text-sm break-words text-muted-foreground">
+            {event.note}
+          </span>
+        ) : null}
+      </div>
+      {event.date >= today ? (
+        <Link
+          to="/admin/cierres"
+          search={{ dia: event.date }}
+          className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+        >
+          Editar
+        </Link>
+      ) : null}
+    </div>
   );
 }
 
@@ -460,6 +550,13 @@ function DayView({
     ),
   );
   const bookings = data?.bookings;
+  const { data: closure, isError: closureError } = useQuery(
+    convexQuery(
+      api.bookingClosures.forDay,
+      isAuthenticated ? { date } : "skip",
+    ),
+  );
+  const event = closure && isPrivateEvent(closure) ? closure : undefined;
 
   return (
     <>
@@ -502,7 +599,7 @@ function DayView({
       </div>
 
       <ListAlerts
-        isError={isError}
+        isError={isError || closureError}
         bookings={bookings}
         truncated={
           data?.truncated
@@ -516,6 +613,7 @@ function DayView({
           (b) => serviceOf(b.time) === service,
         );
         const totals = serviceTotals(list, service);
+        const serviceEvent = eventOf(event, service);
         return (
           <Card key={service}>
             <CardHeader>
@@ -523,14 +621,19 @@ function DayView({
               <CardDescription className="first-letter:uppercase">
                 {bookings === undefined
                   ? "Cargando…"
-                  : list.length === 0
+                  : list.length === 0 && !serviceEvent
                     ? "Sin reservas."
-                    : formatTotals(totals)}
+                    : formatService(totals, serviceEvent !== undefined)}
               </CardDescription>
             </CardHeader>
-            {list.length > 0 ? (
-              <CardContent>
-                <ServiceBookings bookings={list} onEdit={onEdit} />
+            {list.length > 0 || serviceEvent ? (
+              <CardContent className="flex flex-col gap-4">
+                {serviceEvent ? (
+                  <PrivateEvent event={serviceEvent} today={today} />
+                ) : null}
+                {list.length > 0 ? (
+                  <ServiceBookings bookings={list} onEdit={onEdit} />
+                ) : null}
               </CardContent>
             ) : null}
           </Card>
