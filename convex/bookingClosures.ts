@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
-import { mutation, query } from "./_generated/server";
+import { MAX_CLOSURE_DAYS, closableDays, daysInSpan } from "../src/lib/booking-closures";
+import { mutation, query, type QueryCtx } from "./_generated/server";
 import { closureReasonValidator, serviceValidator } from "./schema";
 
 /** More rows than the booking window (90 days) can ever hold. */
@@ -65,12 +66,36 @@ export const forDay = query({
 });
 
 /**
- * Closes `services` on `date`, replacing whatever closure the date already
- * had, so a date never has two conflicting ones.
+ * Checks `from` to `to` names real days, in order, and no more than one
+ * save may close at once.
+ */
+function checkSpan(from: string, to: string) {
+  if (!isCalendarDate(from) || !isCalendarDate(to) || to < from) {
+    throw new Error("Fechas inválidas.");
+  }
+  if (daysInSpan(from, to) > MAX_CLOSURE_DAYS) {
+    throw new Error(`Se pueden cerrar hasta ${MAX_CLOSURE_DAYS} días de una vez.`);
+  }
+}
+
+/** The closures from `from` to `to`, both included (a checked span). */
+function closuresBetween({ db }: QueryCtx, orgId: string, from: string, to: string) {
+  return db
+    .query("bookingClosures")
+    .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", from).lte("date", to))
+    .take(MAX_CLOSURE_DAYS);
+}
+
+/**
+ * Closes `services` on every day from `from` to `to` (both included; one
+ * day is `from === to`) but the Tuesdays, closed anyway. Each day gets its
+ * own closure, replacing whatever it had, so a date never has two
+ * conflicting ones.
  */
 export const save = mutation({
   args: {
-    date: v.string(),
+    from: v.string(),
+    to: v.string(),
     services: v.array(serviceValidator),
     reason: closureReasonValidator,
     note: v.optional(v.string()),
@@ -78,8 +103,10 @@ export const save = mutation({
   handler: async (ctx, args) => {
     const { orgId, userId } = await requireOrg(ctx);
 
-    if (!isCalendarDate(args.date)) {
-      throw new Error("Fecha inválida.");
+    checkSpan(args.from, args.to);
+    const days = closableDays(args.from, args.to);
+    if (days.length === 0) {
+      throw new Error("Esos días el restaurante ya está cerrado.");
     }
     const services = [...new Set(args.services)];
     if (services.length === 0) {
@@ -90,35 +117,38 @@ export const save = mutation({
       throw new Error(`La nota puede tener hasta ${MAX_NOTE_LENGTH} caracteres.`);
     }
 
-    const existing = await ctx.db
-      .query("bookingClosures")
-      .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).eq("date", args.date))
-      .unique();
-    if (existing) {
-      await ctx.db.patch(existing._id, { services, reason: args.reason, note });
-      return existing._id;
+    const existing = new Map(
+      (await closuresBetween(ctx, orgId, args.from, args.to)).map((c) => [c.date, c]),
+    );
+    for (const date of days) {
+      const closure = existing.get(date);
+      if (closure) {
+        await ctx.db.patch(closure._id, { services, reason: args.reason, note });
+      } else {
+        await ctx.db.insert("bookingClosures", {
+          orgId,
+          date,
+          services,
+          reason: args.reason,
+          note,
+          createdBy: userId,
+        });
+      }
     }
-    return await ctx.db.insert("bookingClosures", {
-      orgId,
-      date: args.date,
-      services,
-      reason: args.reason,
-      note,
-      createdBy: userId,
-    });
   },
 });
 
-/** Reopens online booking for the closure's date. */
+/**
+ * Reopens online booking from `from` to `to`, both included: removes their
+ * closures. Days already without one stay as they are.
+ */
 export const remove = mutation({
-  args: { id: v.id("bookingClosures") },
-  handler: async (ctx, { id }) => {
+  args: { from: v.string(), to: v.string() },
+  handler: async (ctx, { from, to }) => {
     const orgId = await requireOrgId(ctx);
-    const closure = await ctx.db.get(id);
-    // Someone else's row reads as missing, not as forbidden.
-    if (!closure || closure.orgId !== orgId) {
-      throw new Error("Ese cierre ya no existe.");
+    checkSpan(from, to);
+    for (const closure of await closuresBetween(ctx, orgId, from, to)) {
+      await ctx.db.delete(closure._id);
     }
-    await ctx.db.delete(id);
   },
 });
