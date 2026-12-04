@@ -73,6 +73,10 @@ used up, the REST limit is separate and usually still has room. Use
 `gh api repos/<owner>/<repo>/pulls/<n>` to read a PR, and
 `gh api repos/<owner>/<repo>/commits/<sha>/check-runs` for checks.
 
+## Coderabbit rate limits
+
+If coderabbit is present and it says that the review is rate limited, keep trying until coderabbit accepts it.
+
 ## Reviews
 
 Only act on checks and comments newer than the latest push. Verify every bot
