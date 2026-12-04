@@ -158,6 +158,7 @@ function ClosuresPage() {
   const save = useMutation({ mutationFn: saveClosure });
   const removeClosure = useConvexMutation(api.bookingClosures.remove);
   const remove = useMutation({ mutationFn: removeClosure });
+  // One request at a time: each resets the other's result when it starts.
   const busy = save.isPending || remove.isPending;
 
   function editValues(changes: Partial<FormValues>) {
@@ -251,7 +252,7 @@ function ClosuresPage() {
 
   function onSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (!date || save.isPending) return;
+    if (!date || busy) return;
     remove.reset();
     const submitted = { ...values, note: values.note.trim() };
     save.mutate(
@@ -266,7 +267,7 @@ function ClosuresPage() {
   }
 
   function onRemove() {
-    if (!existing || remove.isPending) return;
+    if (!existing || busy) return;
     save.reset();
     // The form keeps what the closure had, so "Guardar cierre" can bring it
     // back. That's no change to warn about when picking another date.
@@ -459,9 +460,7 @@ function ClosuresPage() {
                     <Button
                       type="submit"
                       // An unchanged closure has nothing to save.
-                      disabled={
-                        save.isPending || (existing !== undefined && !isDirty)
-                      }
+                      disabled={busy || (existing !== undefined && !isDirty)}
                     >
                       {save.isPending
                         ? "Guardando…"
@@ -484,7 +483,7 @@ function ClosuresPage() {
                         type="button"
                         variant="destructive"
                         className="ml-auto"
-                        disabled={remove.isPending}
+                        disabled={busy}
                         onClick={onRemove}
                       >
                         {remove.isPending ? "Quitando…" : "Quitar cierre"}
