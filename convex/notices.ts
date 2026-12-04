@@ -14,7 +14,11 @@ import { restaurantNow } from "./lib/reservationRules";
  * `current` once it loads, and follows it live.
  */
 
-/** Far more than the staff ever have on at once. */
+/**
+ * How many notices can be on or still to come at once; far more than the
+ * staff ever need. `save` refuses one more, so the queries below, which read
+ * up to this many, never leave one out.
+ */
 const MAX_NOTICES = 50;
 
 /**
@@ -75,6 +79,15 @@ export const save = mutation({
     if (invalid) throw new ConvexError<NoticeError>(invalid);
 
     if (id === undefined) {
+      const unexpired = await ctx.db
+        .query("notices")
+        .withIndex("by_org_and_end", (q) => q.eq("orgId", orgId).gte("endDate", restaurantNow().date))
+        .take(MAX_NOTICES);
+      if (unexpired.length >= MAX_NOTICES) {
+        throw new ConvexError<NoticeError>({
+          message: `Ya hay ${MAX_NOTICES} avisos. Borrá alguno antes de agregar otro.`,
+        });
+      }
       return await ctx.db.insert("notices", { orgId, ...notice, createdBy: userId });
     }
     const existing = await ctx.db.get(id);
