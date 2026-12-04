@@ -557,6 +557,10 @@ function DayView({
     ),
   );
   const event = closure && isPrivateEvent(closure) ? closure : undefined;
+  // Both, like the upcoming list: a service with just an event mustn't say
+  // "Sin reservas." until its event loads. `null` is a day without one.
+  const loading =
+    bookings === undefined || (closure === undefined && !closureError);
 
   return (
     <>
@@ -619,14 +623,14 @@ function DayView({
             <CardHeader>
               <CardTitle>{SERVICE_LABELS[service]}</CardTitle>
               <CardDescription className="first-letter:uppercase">
-                {bookings === undefined
+                {loading
                   ? "Cargando…"
                   : list.length === 0 && !serviceEvent
                     ? "Sin reservas."
                     : formatService(totals, serviceEvent !== undefined)}
               </CardDescription>
             </CardHeader>
-            {list.length > 0 || serviceEvent ? (
+            {!loading && (list.length > 0 || serviceEvent) ? (
               <CardContent className="flex flex-col gap-4">
                 {serviceEvent ? (
                   <PrivateEvent event={serviceEvent} today={today} />

@@ -40,12 +40,13 @@ import {
   type Service,
 } from "@/lib/booking-closures";
 import { api } from "../../convex/_generated/api";
+import { parseISODate } from "../../convex/lib/reservationRules";
 
 export const Route = createFileRoute("/admin/_authed/_admin/cierres")({
   // `?dia=YYYY-MM-DD` opens that date in the form: Reservas links each
   // private event here to change it.
   validateSearch: (search: Record<string, unknown>): { dia?: string } =>
-    typeof search.dia === "string" && parseLocalDate(search.dia)
+    typeof search.dia === "string" && parseISODate(search.dia)
       ? { dia: search.dia }
       : {},
   component: ClosuresPage,
