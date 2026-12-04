@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { groupByDate, serviceOf, serviceTotals } from "./admin-bookings";
+import {
+  groupByDate,
+  serviceOf,
+  serviceTotals,
+  upcomingDays,
+} from "./admin-bookings";
 
 function booking(
   time: string,
@@ -104,5 +109,43 @@ describe("groupByDate", () => {
 
   it("is empty for no bookings", () => {
     expect(groupByDate([])).toEqual([]);
+  });
+});
+
+describe("upcomingDays", () => {
+  const event = (date: string) => ({
+    date,
+    services: ["lunch" as const],
+    reason: "private_event" as const,
+  });
+
+  it("puts each private event on its day, adding the days without bookings", () => {
+    const rows = [
+      { _id: "a", date: "2026-12-18" },
+      { _id: "b", date: "2026-12-20" },
+    ];
+    const closures = [event("2026-12-19"), event("2026-12-20")];
+    expect(upcomingDays(rows, closures)).toEqual([
+      { date: "2026-12-18", bookings: [rows[0]] },
+      { date: "2026-12-19", bookings: [], event: closures[0] },
+      { date: "2026-12-20", bookings: [rows[1]], event: closures[1] },
+    ]);
+  });
+
+  it("leaves out the other closures", () => {
+    const closures = [
+      { ...event("2026-12-19"), reason: "nearly_full" as const },
+      { ...event("2026-12-20"), reason: "closed" as const },
+    ];
+    expect(upcomingDays([{ date: "2026-12-20" }], closures)).toEqual([
+      { date: "2026-12-20", bookings: [{ date: "2026-12-20" }] },
+    ]);
+  });
+
+  it("leaves out the events from the first day whose bookings are missing", () => {
+    const closures = [event("2026-12-19"), event("2026-12-20")];
+    expect(upcomingDays([], closures, "2026-12-20")).toEqual([
+      { date: "2026-12-19", bookings: [], event: closures[0] },
+    ]);
   });
 });

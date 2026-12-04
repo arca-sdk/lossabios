@@ -34,7 +34,10 @@ export const listUpcoming = query({
   },
 });
 
-/** The staff's view of the same closures, note included. */
+/**
+ * The staff's view of the same closures, note included: in Cierres, and the
+ * private events among the upcoming bookings.
+ */
 export const list = query({
   args: { from: v.string() },
   handler: async (ctx, { from }) => {
@@ -43,6 +46,21 @@ export const list = query({
       .query("bookingClosures")
       .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", from))
       .take(MAX_UPCOMING);
+  },
+});
+
+/**
+ * The closure of `date`, if it has one, past days included: the staff's day
+ * view of the bookings shows its private event.
+ */
+export const forDay = query({
+  args: { date: v.string() },
+  handler: async (ctx, { date }) => {
+    const orgId = await requireOrgId(ctx);
+    return await ctx.db
+      .query("bookingClosures")
+      .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).eq("date", date))
+      .unique();
   },
 });
 

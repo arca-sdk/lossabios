@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -40,8 +40,15 @@ import {
   type Service,
 } from "@/lib/booking-closures";
 import { api } from "../../convex/_generated/api";
+import { parseISODate } from "../../convex/lib/reservationRules";
 
 export const Route = createFileRoute("/admin/_authed/_admin/cierres")({
+  // `?dia=YYYY-MM-DD` opens that date in the form: Reservas links each
+  // private event here to change it.
+  validateSearch: (search: Record<string, unknown>): { dia?: string } =>
+    typeof search.dia === "string" && parseISODate(search.dia)
+      ? { dia: search.dia }
+      : {},
   component: ClosuresPage,
 });
 
@@ -58,7 +65,8 @@ const SERVICE_CHOICES: Record<
 
 const REASON_DESCRIPTIONS: Record<ClosureReason, string> = {
   nearly_full: "Les pedimos que consulten por WhatsApp si queda lugar.",
-  private_event: "El restaurante está reservado para un evento.",
+  private_event:
+    "El restaurante está reservado para un evento. Aparece también en Reservas, como recordatorio.",
   closed: "Feriado, vacaciones o cualquier otro cierre.",
 };
 
@@ -86,6 +94,9 @@ function ClosuresPage() {
   );
 
   const [date, setDate] = useState<string>();
+  // The calendar's month, so a date picked from outside it (`?dia=`, or a
+  // closure's "Editar") brings it to that date's month.
+  const [month, setMonth] = useState<Date>();
   const [serviceChoice, setServiceChoice] = useState<ServiceChoice>("lunch");
   const [reason, setReason] = useState<ClosureReason>("nearly_full");
   const [note, setNote] = useState("");
@@ -102,12 +113,32 @@ function ClosuresPage() {
   function selectDate(next: string) {
     const closure = closures?.find((c) => c.date === next);
     setDate(next);
+    setMonth(parseLocalDate(next) ?? undefined);
     setServiceChoice(closure ? serviceChoiceOf(closure.services) : "lunch");
     setReason(closure?.reason ?? "nearly_full");
     setNote(closure?.note ?? "");
     save.reset();
     remove.reset();
   }
+
+  // Opened from Reservas with `?dia=`: once the closures load (picked
+  // before, the date would open with the defaults), that date goes in the
+  // form, if the calendar offers it. The address then drops it, so a reload
+  // doesn't bring it back over a date picked since.
+  const { dia } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  // Once per `dia`: the closures changing before the address does mustn't
+  // reset the form.
+  const openedDia = useRef<string>(undefined);
+  useEffect(() => {
+    if (!dia || closures === undefined || openedDia.current === dia) return;
+    openedDia.current = dia;
+    const day = parseLocalDate(dia);
+    if (day && dia >= today && !CLOSED_WEEKDAYS.has(day.getDay())) {
+      selectDate(dia);
+    }
+    void navigate({ search: {}, replace: true });
+  });
 
   function onSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -178,6 +209,8 @@ function ClosuresPage() {
               mode="single"
               locale={es}
               selected={date ? (parseLocalDate(date) ?? undefined) : undefined}
+              month={month}
+              onMonthChange={setMonth}
               onSelect={(next) => {
                 if (next) selectDate(toLocalISODate(next));
               }}
