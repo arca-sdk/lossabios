@@ -1,4 +1,7 @@
-import { defineConfig, loadEnv } from "vite";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { gzip } from "node:zlib";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import { devtools } from "@tanstack/devtools-vite";
 
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
@@ -46,6 +49,8 @@ const config = defineConfig(({ command, mode, isPreview }) => {
   return {
     resolve: { tsconfigPaths: true },
     plugins: [
+      devCompression(),
+      dependencySourceMapsOnRequest(),
       devtools(),
       tailwindcss(),
       tanstackStart({
@@ -127,6 +132,102 @@ function assertBuildEnv(mode: string) {
       `ISR_BYPASS_TOKEN must be at least ${ISR_BYPASS_TOKEN_MIN_LENGTH} characters: make one with \`openssl rand -hex 32\`.`,
     );
   }
+}
+
+/**
+ * `vite dev` sends a page its modules one by one, unminified and
+ * uncompressed: about 240 requests and 17 MB before a public page comes to
+ * life. On localhost that is nothing; on a phone reaching the dev server
+ * over Tailscale it is most of the wait (half a minute at 5 Mbps), with the
+ * page drawn but nothing in it working yet, and the promo banner missing.
+ * The two plugins below bring it to about 2 MB. Neither touches the build,
+ * which Vercel has always compressed.
+ */
+
+/** A dependency's module, as the browser asks for it (`?v=` is Vite's). */
+const DEPENDENCY_MODULE = /\/node_modules\/.+\.m?js(\?v=[\w-]+)?$/;
+
+/**
+ * Keeps the dependencies' source maps out of their modules. Vite writes
+ * each map into the module it sends, sources included, which makes
+ * `lucide-react` 5.5 MB instead of 1.7 MB and `react-dom` 3.1 MB instead of
+ * 0.9 MB. Here the module names its map instead, the file already next to
+ * it, and the browser fetches that only while its DevTools are open. The
+ * app's own modules keep their maps.
+ */
+function dependencySourceMapsOnRequest(): Plugin {
+  return {
+    name: "lossabios:dependency-source-maps-on-request",
+    apply: "serve",
+    applyToEnvironment: (environment) => environment.name === "client",
+    transform: {
+      filter: { id: DEPENDENCY_MODULE },
+      handler(code, id) {
+        const file = id.replace(/\?.*$/, "");
+        const named = existsSync(`${file}.map`)
+          ? `${code}\n//# sourceMappingURL=${path.basename(file)}.map`
+          : code;
+        // Empty mappings tell Vite the module has no map to write into it.
+        return { code: named, map: { mappings: "" } };
+      },
+    },
+  };
+}
+
+/** What `devCompression` compresses: modules, and the JSON they fetch. */
+const COMPRESSIBLE_TYPE = /^(text\/(javascript|css)|application\/json)\b/;
+
+/** Smaller than this, a response fits in one packet either way. */
+const COMPRESSION_MIN_BYTES = 1024;
+
+/**
+ * Gzips what `vite dev` serves, which Vite itself only does in
+ * `vite preview`.
+ *
+ * Only a response sent in one piece is compressed, which is how Vite sends
+ * every module. The page's HTML is streamed, and goes out as it is written.
+ */
+function devCompression(): Plugin {
+  return {
+    name: "lossabios:dev-compression",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const accepted = String(req.headers["accept-encoding"] ?? "");
+        if (req.method !== "GET" || !/\bgzip\b/.test(accepted)) return next();
+
+        const end = res.end.bind(res) as (...args: unknown[]) => typeof res;
+        res.end = ((...args: unknown[]) => {
+          const [chunk, encoding] = args;
+          const type = String(res.getHeader("Content-Type") ?? "");
+          const compressible =
+            (typeof chunk === "string" || Buffer.isBuffer(chunk)) &&
+            !res.headersSent &&
+            res.statusCode === 200 &&
+            !res.hasHeader("Content-Encoding") &&
+            COMPRESSIBLE_TYPE.test(type);
+          if (!compressible) return end(...args);
+          const body = Buffer.isBuffer(chunk)
+            ? chunk
+            : Buffer.from(chunk, typeof encoding === "string" ? (encoding as BufferEncoding) : "utf8");
+          if (body.length < COMPRESSION_MIN_BYTES) return end(...args);
+
+          gzip(body, (error, zipped) => {
+            if (error) {
+              end(body);
+              return;
+            }
+            const vary = [res.getHeader("Vary"), "Accept-Encoding"];
+            res.setHeader("Vary", vary.filter(Boolean).join(", "));
+            res.setHeader("Content-Encoding", "gzip");
+            res.removeHeader("Content-Length");
+            end(zipped);
+          });
+          return res;
+        }) as typeof res.end;
+        next();
+      });
+    },
+  };
 }
 
 /**
