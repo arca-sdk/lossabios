@@ -50,10 +50,10 @@ function pickNextPromoId(
  * Notices are read once the page is in the browser, like the rest of the
  * banner, and followed live: one saved while a page is open shows up there.
  *
- * On dismiss we set the cookie and immediately re-run the picker, so the next
- * eligible promo (if any) appears in the same session without requiring a page
- * reload. The just-dismissed promo is filtered out naturally because its
- * cookie is now set.
+ * On dismiss we set the cookie, until the promo's `dismissUntil`, and
+ * immediately re-run the picker, so the next eligible promo (if any) appears
+ * in the same session without requiring a page reload. The just-dismissed
+ * promo is filtered out naturally because its cookie is now set.
  *
  * To add/remove/schedule promos, edit `promos/promos.tsx` only. This file is
  * promo-agnostic.
@@ -75,10 +75,10 @@ export function PromoBanner() {
     return () => clearTimeout(timer);
   }, []);
   const ready = notices !== undefined || isError || gaveUpOnNotices;
-  const promos = useMemo(() => {
-    const now = Date.now();
-    return [...(notices ?? []).map((n) => noticePromo(n, now)), ...PROMOS];
-  }, [notices]);
+  const promos = useMemo(
+    () => [...(notices ?? []).map(noticePromo), ...PROMOS],
+    [notices],
+  );
 
   // Picked again on each page (a promo can be hidden on some of them), and
   // when the notices change.
@@ -112,7 +112,7 @@ export function PromoBanner() {
   if (!promo) return null;
 
   return promo.render(() => {
-    markDismissed(promo.id, promo.dismissDays);
+    markDismissed(promo.id, promo.dismissUntil(Date.now()));
     setActiveId(pickNextPromoId(promos, pathname));
   });
 }

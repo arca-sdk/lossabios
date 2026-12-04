@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, X } from "lucide-react";
+import { ArrowRight, Gift, X } from "lucide-react";
 
 import {
   COUPON_BEFORE_DATE,
@@ -119,5 +119,26 @@ export function NavidadPromo({ coupon, onDismiss }: Props) {
         </Button>
       </div>
     </Alert>
+  );
+}
+
+/**
+ * A lasting way to /navidad, on /menu: closing the banner hides it for the
+ * rest of the day, and this stays. The outlined sibling of the page's
+ * "Reservar una mesa", in the visitor's language like the banner. Shown
+ * while orders are taken (`lib/christmas-season.ts`).
+ */
+export function NavidadLink({ className }: { className?: string }) {
+  return (
+    <div data-only="navidad" className={className}>
+      <Link
+        to="/navidad"
+        className="inline-flex items-center justify-center gap-2 rounded-full border border-[#7c6344]/45 bg-[#f7f1e2]/80 px-5 py-2.5 text-sm font-bold text-[#5a4830] transition-colors hover:bg-[#f0eada] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7c6344] sm:px-6 sm:text-base"
+      >
+        <Gift className="size-4.5 text-[#7c6344]" aria-hidden="true" />
+        <Es>Menú navideño para llevar</Es>
+        <Zh>聖誕外帶套餐</Zh>
+      </Link>
+    </div>
   );
 }

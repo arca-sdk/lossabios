@@ -234,7 +234,10 @@ page and the rest of the site are in Spanish only.
 An order placed before 13/12 gets a 2x1 voucher as a gift. A banner on the
 other public pages and a notice on `/navidad` announce it until the end of
 12/12 (`src/components/promos/`); from then until orders close the banner
-gives the last day to order. The site only announces the voucher: an order
+gives the last day to order. Closing the banner hides it for the rest of the
+day only, and `/menu` keeps a link to `/navidad` until orders close
+(`NavidadLink`; a script in the page's head hides it after that,
+`src/lib/christmas-season.ts`). The site only announces the voucher: an order
 doesn't record it, so the staff tell by the day it was placed, which
 /admin/navidad shows on each order.
 
