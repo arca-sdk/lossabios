@@ -13,6 +13,17 @@ import { ISR_BYPASS_TOKEN_MIN_LENGTH, ISR_PAGES } from "./src/lib/isr";
 const DEFAULT_PORT = 3000;
 
 /**
+ * What `vite dev` transforms as soon as it starts. Left to the first page
+ * load, that work makes it wait several seconds after every restart of the
+ * dev server; the files these import are transformed along with them.
+ */
+const DEV_WARMUP_FILES = [
+  "./src/router.tsx",
+  "./src/routes/**/*.tsx",
+  "./src/components/**/*.tsx",
+];
+
+/**
  * Variables the deployed site can't run without. Checked up front, so a build
  * missing one fails naming it rather than halfway through the prerender.
  */
@@ -88,6 +99,10 @@ const config = defineConfig(({ command, mode, isPreview }) => {
           // Drifting to a free port would leave Clerk rejecting every
           // request from the new origin; fail loudly instead.
           strictPort: true,
+          warmup: {
+            clientFiles: DEV_WARMUP_FILES,
+            ssrFiles: [...DEV_WARMUP_FILES, "./src/start.ts"],
+          },
         },
   };
 });
