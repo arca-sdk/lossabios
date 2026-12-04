@@ -218,6 +218,13 @@ are picked up on Thursday 24/12, from 11:30 to 17:00 in half-hour slots (the
 restaurant closes at 15:00 that day; someone stays to hand them out).
 Customers pay with Mercado Pago (Checkout Pro, through its Orders API).
 
+The form is three steps, one screen each: the combos, then the pickup time
+and the customer's details, then the order to look over and pay. The step is
+in the address (`?paso=datos`, `?paso=pago`), so the browser's back button
+goes one step back, and each step is checked before the next one opens. What
+was typed lives in the page: after a reload, or from a link to a later step,
+the form starts over at the first one.
+
 The page is in Spanish and, for Chinese readers, in Traditional Chinese,
 one language at a time. Which one is decided in this order: `?lang=zh` or
 `?lang=es` in the address, the visitor's own choice with the switch on the
@@ -351,7 +358,7 @@ pedido" does the same, for a save whose answer was lost.
 | `convex/christmasOrders.ts` | `place`, the order page's `byToken` / `checkout` / `confirmReturn`, payments, and the admin's functions, `add` among them. |
 | `convex/lib/orderTemplates.ts` | Text of the WhatsApp template `pedido_navidad_confirmado`, also in a `_notas` version that repeats the customer's notes, both with a "Ver pedido" button to the order's page. |
 | `convex/christmasWhatsapp.ts` | Sends it (at most once per order), retries, and applies YCloud's delivery updates, which arrive through the bookings' webhook. |
-| `src/routes/navidad.tsx` | The order form. |
+| `src/routes/navidad.tsx` | The order form, a step at a time: one TanStack Form, with a form group per step. |
 | `src/routes/navidad_.pedido.$token.tsx` | The order's page: its status, paying, and the WhatsApp chat. Its token (256 random bits) is the key. The page is kept out of search engines and the `Referer`; Vercel Analytics and Speed Insights record its address with the token replaced by `[token]`. |
 | `src/routes/admin._authed._admin.navidad.tsx` | /admin/navidad. |
 | `src/components/christmas-order-form.tsx` | The "Agregar pedido" dialog of /admin/navidad. |
