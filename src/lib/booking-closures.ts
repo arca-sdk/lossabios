@@ -9,7 +9,11 @@ import { DINNER_SLOTS, LUNCH_SLOTS, parseLocalDate } from "./booking";
  * ------------------------------------------------------------------------ */
 
 export type Service = "lunch" | "dinner";
-export type ClosureReason = "nearly_full" | "private_event" | "closed";
+export type ClosureReason =
+  | "nearly_full"
+  | "private_event"
+  | "vacation"
+  | "closed";
 
 export interface BookingClosure {
   date: string;
@@ -33,6 +37,7 @@ export const SERVICE_LABELS: Record<Service, string> = {
 export const REASON_LABELS: Record<ClosureReason, string> = {
   nearly_full: "Salón casi completo",
   private_event: "Evento privado",
+  vacation: "Vacaciones",
   closed: "Cerrado",
 };
 
@@ -92,6 +97,13 @@ const MEAL = { lunch: "el almuerzo", dinner: "la cena" } as const;
 const VERB = { lunch: "almorzar", dinner: "cenar" } as const;
 const TIME_OF_DAY = { lunch: "al mediodía", dinner: "a la noche" } as const;
 
+/** Why the restaurant is closed, after "está cerrado". */
+const CLOSED_BECAUSE: Record<Exclude<ClosureReason, "nearly_full">, string> = {
+  private_event: " por un evento privado",
+  vacation: " por vacaciones",
+  closed: "",
+};
+
 /** The note shown under the date picker when `closure`'s date is picked. */
 export function closureNotice(closure: BookingClosure): NoticeSegment[] {
   const day = formatClosureDay(closure.date);
@@ -118,7 +130,7 @@ export function closureNotice(closure: BookingClosure): NoticeSegment[] {
         ];
   }
 
-  const why = closure.reason === "private_event" ? " por un evento privado" : "";
+  const why = CLOSED_BECAUSE[closure.reason];
   return open
     ? [
         `El ${day} ${TIME_OF_DAY[closed]} el restaurante está cerrado${why}. Podés reservar para ${MEAL[open]}.`,
@@ -138,6 +150,10 @@ export function closedSlotMessage(closure: BookingClosure): string {
       return open
         ? "Este horario no está disponible por un evento privado. Elegí otro horario."
         : "Este día no está disponible por un evento privado. Elegí otra fecha.";
+    case "vacation":
+      return open
+        ? "Este horario no está disponible por vacaciones. Elegí otro horario."
+        : "Este día el restaurante está cerrado por vacaciones. Elegí otra fecha.";
     case "closed":
       return open
         ? "Este horario no está disponible. Elegí otro horario."
