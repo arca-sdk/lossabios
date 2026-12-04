@@ -225,25 +225,49 @@ export function orderStage(order: StagedOrder): OrderStage {
   return "active";
 }
 
+export type PickupDay<T> = {
+  date: string;
+  /** All of the day's orders, slot after slot. */
+  orders: T[];
+  /** The day's half-hour slots that have orders, earliest first. */
+  slots: Array<{ time: string; orders: T[] }>;
+};
+
 /**
- * Orders by pickup day, in calendar order and each day by time. Christmas
- * Eve is the one day customers get; the staff can agree another.
+ * Orders by pickup day, in calendar order, and each day by its half-hour
+ * slot (`PICKUP_SLOTS`), each slot by order number. Christmas Eve is the one
+ * day customers get; the staff can agree another.
  */
 export function groupByPickup<T extends { pickup: Pickup; number: number }>(
   orders: readonly T[],
-): Array<{ date: string; orders: T[] }> {
+): Array<PickupDay<T>> {
   const key = (order: T) => `${order.pickup.date} ${order.pickup.time}`;
   const sorted = [...orders].sort(
     (a, b) => key(a).localeCompare(key(b)) || a.number - b.number,
   );
-  const groups: Array<{ date: string; orders: T[] }> = [];
+  const days: Array<PickupDay<T>> = [];
   for (const order of sorted) {
-    const { date } = order.pickup;
-    const last = groups[groups.length - 1];
-    if (last && last.date === date) last.orders.push(order);
-    else groups.push({ date, orders: [order] });
+    const { date, time } = order.pickup;
+    let day = days[days.length - 1];
+    if (!day || day.date !== date) {
+      day = { date, orders: [], slots: [] };
+      days.push(day);
+    }
+    day.orders.push(order);
+    const slot = day.slots[day.slots.length - 1];
+    if (slot && slot.time === time) slot.orders.push(order);
+    else day.slots.push({ time, orders: [order] });
   }
-  return groups;
+  return days;
+}
+
+/** "11:30 a 12:00 hs": the half hour a pickup slot starts. */
+export function formatSlot(time: string): string {
+  const clock = /^(\d{2}):(\d{2})$/.exec(time);
+  if (!clock) return `${time} hs`;
+  const end = Number(clock[1]) * 60 + Number(clock[2]) + 30;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${time} a ${pad(Math.floor(end / 60) % 24)}:${pad(end % 60)} hs`;
 }
 
 /**

@@ -48,12 +48,14 @@ import { formatClosureDay } from "@/lib/booking-closures";
 import {
   addedOrderMessage,
   cancelConsequence,
+  formatSlot,
   groupByPickup,
   kitchenTotals,
   orderStage,
   paymentLabel,
   paymentLinkMessage,
   paymentReceivedMessage,
+  type PickupDay,
 } from "@/lib/christmas-orders";
 import { cn } from "@/lib/utils";
 import { api } from "../../convex/_generated/api";
@@ -140,8 +142,8 @@ function ChristmasOrdersPage() {
             <a href="/navidad" target="_blank" rel="noreferrer" className="underline underline-offset-4">
               /navidad
             </a>
-            , por día de retiro. Se pagan con Mercado Pago; a quien no terminó
-            de pagar podés mandarle el link de pago por WhatsApp. Los que
+            , por día y horario de retiro. Se pagan con Mercado Pago; a quien
+            no terminó de pagar podés mandarle el link de pago por WhatsApp. Los que
             tomás por WhatsApp o por teléfono agregalos con «Agregar pedido»:
             se pagan por fuera de Mercado Pago y marcás el pago cuando llega.
           </p>
@@ -199,7 +201,7 @@ function ChristmasOrdersPage() {
               key={day.date}
               title={`Retiro el ${formatClosureDay(day.date)}`}
               orders={day.orders}
-              showTotals
+              slots={day.slots}
             />
           ))}
           {stages.active.length === 0 ? (
@@ -254,18 +256,23 @@ function AddedAlert({ order }: { order: AddedOrder }) {
   );
 }
 
+/**
+ * A card of orders. A pickup day's (with `slots`) adds up what is left to
+ * prepare and lists its orders under each slot; the others list them with
+ * their pickup.
+ */
 function OrderGroup({
   title,
   description,
   orders,
-  showTotals = false,
+  slots,
 }: {
   title: string;
   description?: string;
   orders: Order[];
-  showTotals?: boolean;
+  slots?: PickupDay<Order>["slots"];
 }) {
-  const totals = showTotals
+  const totals = slots
     ? kitchenTotals(orders.filter((order) => order.pickedUpAt === undefined))
     : [];
   return (
@@ -287,23 +294,60 @@ function OrderGroup({
         ) : null}
       </CardHeader>
       <CardContent>
-        <ul className="divide-y">
-          {orders.map((order) => (
-            // Day groups name the day in their title.
-            <OrderRow key={order._id} order={order} showPickupDay={!showTotals} />
-          ))}
-        </ul>
+        {slots ? (
+          <div className="flex flex-col gap-6">
+            {slots.map((slot) => (
+              <PickupSlot key={slot.time} time={slot.time} orders={slot.orders} />
+            ))}
+          </div>
+        ) : (
+          <ul className="divide-y">
+            {orders.map((order) => (
+              <OrderRow key={order._id} order={order} showPickup />
+            ))}
+          </ul>
+        )}
       </CardContent>
     </Card>
   );
 }
 
+/** A day's orders for one half-hour slot, under its time. */
+function PickupSlot({ time, orders }: { time: string; orders: Order[] }) {
+  const pickedUp = orders.filter((order) => order.pickedUpAt !== undefined).length;
+  const progress =
+    pickedUp === 0
+      ? ""
+      : pickedUp === orders.length
+        ? orders.length === 1
+          ? " · retirado"
+          : " · todos retirados"
+        : ` · ${pickedUp} ${pickedUp === 1 ? "retirado" : "retirados"}`;
+  return (
+    <section className="flex flex-col">
+      <h2 className="flex flex-wrap items-baseline justify-between gap-x-3 border-b pb-2">
+        <span className="text-base font-semibold tabular-nums">{formatSlot(time)}</span>
+        <span className="text-sm text-muted-foreground">
+          {orders.length} {orders.length === 1 ? "pedido" : "pedidos"}
+          {progress}
+        </span>
+      </h2>
+      <ul className="divide-y">
+        {orders.map((order) => (
+          // The slot's heading says when they're picked up.
+          <OrderRow key={order._id} order={order} showPickup={false} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function OrderRow({
   order,
-  showPickupDay,
+  showPickup,
 }: {
   order: Order;
-  showPickupDay: boolean;
+  showPickup: boolean;
 }) {
   const [editingPickup, setEditingPickup] = useState(false);
   // Set once this row marked the payment as received: offers the chat with
@@ -338,9 +382,11 @@ function OrderRow({
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="font-medium">
           #{order.number} · {order.name}
-          <span className="font-normal text-muted-foreground">
-            {` · ${showPickupDay ? `${formatClosureDay(order.pickup.date)} ` : ""}${order.pickup.time} hs`}
-          </span>
+          {showPickup ? (
+            <span className="font-normal text-muted-foreground">
+              {` · ${formatClosureDay(order.pickup.date)} ${order.pickup.time} hs`}
+            </span>
+          ) : null}
         </p>
         <div className="flex flex-wrap gap-1.5">
           {pickedUp ? <Badge className={toneClass.ok}>Entregado</Badge> : null}
