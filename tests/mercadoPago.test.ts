@@ -124,7 +124,7 @@ describe("checkoutRequest", () => {
         },
         {
           external_code: "chino",
-          title: "Menú navideño chino",
+          title: "Menú navideño taiwanés",
           quantity: 1,
           unit_price: "250000.00",
         },

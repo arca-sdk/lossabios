@@ -181,7 +181,7 @@ describe("kitchenTotals", () => {
       ]),
     ).toEqual([
       { name: "Menú navideño de sushi (versión vegana)", quantity: 1 },
-      { name: "Menú navideño chino", quantity: 3 },
+      { name: "Menú navideño taiwanés", quantity: 3 },
       { name: "Sabia picada navideña", quantity: 3 },
     ]);
   });
@@ -223,13 +223,13 @@ describe("addedOrderMessage", () => {
 
   it("says what was written down, and that the payment is due", () => {
     expect(addedOrderMessage({ ...added, paid: false })).toBe(
-      "¡Hola Rosa! Anotamos tu pedido navideño: 12 × Menú navideño chino. Total: $3.000.000. Queda confirmado cuando recibamos el pago. Lo retirás el jueves 24/12/2026 a las 13:00 hs en Av. Corrientes 3733. ¡Gracias!",
+      "¡Hola Rosa! Anotamos tu pedido navideño: 12 × Menú navideño taiwanés. Total: $3.000.000. Queda confirmado cuando recibamos el pago. Lo retirás el jueves 24/12/2026 a las 13:00 hs en Av. Corrientes 3733. ¡Gracias!",
     );
   });
 
   it("confirms it when it's paid", () => {
     expect(addedOrderMessage({ ...added, paid: true })).toBe(
-      "¡Hola Rosa! Anotamos tu pedido navideño: 12 × Menú navideño chino. Total: $3.000.000. Recibimos tu pago: está confirmado. Te esperamos el jueves 24/12/2026 a las 13:00 hs en Av. Corrientes 3733. ¡Gracias!",
+      "¡Hola Rosa! Anotamos tu pedido navideño: 12 × Menú navideño taiwanés. Total: $3.000.000. Recibimos tu pago: está confirmado. Te esperamos el jueves 24/12/2026 a las 13:00 hs en Av. Corrientes 3733. ¡Gracias!",
     );
   });
 });

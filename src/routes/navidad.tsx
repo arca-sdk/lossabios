@@ -102,7 +102,7 @@ import { cn } from "@/lib/utils";
 const TITLE = "Menú navideño para llevar - Los Sabios";
 const TITLE_ZH = "聖誕外帶套餐 - Los Sabios";
 const DESCRIPTION =
-  "Pedí el menú navideño de Los Sabios para llevar: sushi, menú chino y picada, también en versión vegana.";
+  "Pedí el menú navideño de Los Sabios para llevar: sushi, menú taiwanés y picada, también en versión vegana.";
 
 export const Route = createFileRoute("/navidad")({
   head: () => ({

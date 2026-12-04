@@ -134,7 +134,7 @@ to write on WhatsApp.
 # Christmas take-away orders
 
 `/navidad` takes orders of the Christmas menu to pick up at the restaurant:
-three combos (sushi, the Chinese menu and a picada), each also in a vegan
+three combos (sushi, the Taiwanese menu and a picada), each also in a vegan
 version at the same price. Orders are taken through Monday 21/12 and all
 are picked up on Thursday 24/12, from 11:30 to 17:00 in half-hour slots (the
 restaurant closes at 15:00 that day; someone stays to hand them out).

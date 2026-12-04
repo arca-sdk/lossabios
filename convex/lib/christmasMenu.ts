@@ -71,10 +71,12 @@ export const COMBOS: readonly Combo[] = [
   },
   {
     id: "chino",
-    name: "Menú navideño chino",
+    // The id is from its first name, "Menú navideño chino": orders are saved
+    // with it.
+    name: "Menú navideño taiwanés",
     serves: "Para compartir entre 6 personas",
     price: 250_000,
-    summary: "6 platos y 6 bubble teas.",
+    summary: "6 platos y 6 bubble teas de regalo.",
     sections: [
       {
         title: "Entradas frías",
@@ -122,7 +124,7 @@ export const COMBOS: readonly Combo[] = [
         zh: { title: "糕類", items: ["紫菜糕", "芋頭糕"] },
       },
     ],
-    extras: ["Incluye 6 bubble teas."],
+    extras: ["Incluye 6 bubble teas de regalo."],
     zh: {
       name: "聖誕限定台式套餐",
       serves: "6 人享用",

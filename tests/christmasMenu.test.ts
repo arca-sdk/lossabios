@@ -22,10 +22,10 @@ describe("the menu", () => {
     ]);
   });
 
-  it("gives the Chinese menu its bubble teas", () => {
+  it("gives the Taiwanese menu its bubble teas", () => {
     const chino = COMBOS.find((c) => c.id === "chino");
-    expect(chino?.summary).toBe("6 platos y 6 bubble teas.");
-    expect(chino?.extras).toEqual(["Incluye 6 bubble teas."]);
+    expect(chino?.summary).toBe("6 platos y 6 bubble teas de regalo.");
+    expect(chino?.extras).toEqual(["Incluye 6 bubble teas de regalo."]);
   });
 
   it("says everything in Chinese too", () => {
@@ -69,7 +69,7 @@ describe("names", () => {
       "Sabia picada navideña (versión vegana)",
     );
     expect(formatLine({ combo: "chino", vegan: true, quantity: 2 })).toBe(
-      "2 × Menú navideño chino (versión vegana)",
+      "2 × Menú navideño taiwanés (versión vegana)",
     );
   });
 
