@@ -832,10 +832,11 @@ function OrderForm() {
                       name="details.phone"
                       validators={{
                         // Don't flag a half-typed number; check once the
-                        // customer leaves the field, then live while they
-                        // fix it.
+                        // customer leaves the field or "Continuar" has
+                        // found it wrong, then live while they fix it.
                         onChange: ({ value, fieldApi }) =>
-                          fieldApi.state.meta.isBlurred
+                          fieldApi.state.meta.isBlurred ||
+                          group.state.meta.submissionAttempts > 0
                             ? validatePhone(value)
                             : undefined,
                         onSubmit: ({ value }) => validatePhone(value),
