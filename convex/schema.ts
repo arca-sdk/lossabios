@@ -11,11 +11,13 @@ export const serviceValidator = v.union(v.literal("lunch"), v.literal("dinner"))
  * - `nearly_full`: it might still have room, so customers are sent to
  *   WhatsApp to ask.
  * - `private_event`: the restaurant is booked for an event.
- * - `closed`: the restaurant is closed (holiday, vacation, …).
+ * - `vacation`: the restaurant is closed for the staff's vacation.
+ * - `closed`: the restaurant is closed (holiday, …).
  */
 export const closureReasonValidator = v.union(
   v.literal("nearly_full"),
   v.literal("private_event"),
+  v.literal("vacation"),
   v.literal("closed"),
 );
 

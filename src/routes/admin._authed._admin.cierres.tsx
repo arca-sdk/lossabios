@@ -67,7 +67,8 @@ const REASON_DESCRIPTIONS: Record<ClosureReason, string> = {
   nearly_full: "Les pedimos que consulten por WhatsApp si queda lugar.",
   private_event:
     "El restaurante está reservado para un evento. Aparece también en Reservas, como recordatorio.",
-  closed: "Feriado, vacaciones o cualquier otro cierre.",
+  vacation: "Les avisamos que el restaurante está cerrado por vacaciones.",
+  closed: "Feriado o cualquier otro cierre.",
 };
 
 const MAX_NOTE_LENGTH = 200;

@@ -92,6 +92,20 @@ describe("closureNotice", () => {
       "El sábado 10/10 a la noche el restaurante está cerrado. Podés reservar para el almuerzo.",
     );
   });
+
+  it("says the restaurant is closed for vacation", () => {
+    const vacation: BookingClosure = {
+      date: "2026-10-10",
+      services: ["lunch", "dinner"],
+      reason: "vacation",
+    };
+    expect(text(vacation)).toBe(
+      "El sábado 10/10 el restaurante está cerrado por vacaciones.",
+    );
+    expect(text({ ...vacation, services: ["dinner"] })).toBe(
+      "El sábado 10/10 a la noche el restaurante está cerrado por vacaciones. Podés reservar para el almuerzo.",
+    );
+  });
 });
 
 describe("closedSlotMessage", () => {
@@ -102,5 +116,8 @@ describe("closedSlotMessage", () => {
     expect(
       closedSlotMessage({ ...sundayLunch, services: ["lunch", "dinner"], reason: "closed" }),
     ).toBe("Este día el restaurante está cerrado. Elegí otra fecha.");
+    expect(
+      closedSlotMessage({ ...sundayLunch, services: ["lunch", "dinner"], reason: "vacation" }),
+    ).toBe("Este día el restaurante está cerrado por vacaciones. Elegí otra fecha.");
   });
 });
