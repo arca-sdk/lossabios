@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   cancelConsequence,
+  formatSlot,
   groupByPickup,
   kitchenTotals,
   orderChatMessage,
@@ -120,21 +121,43 @@ describe("orderStage", () => {
 });
 
 describe("groupByPickup", () => {
+  const at = (number: number, date: string, time: string) => ({
+    number,
+    pickup: { date, time },
+  });
+  const groups = groupByPickup([
+    at(1, "2026-12-24", "16:00"),
+    at(2, "2026-12-24", "11:30"),
+    at(3, "2026-12-23", "12:00"),
+    at(4, "2026-12-24", "11:30"),
+    at(5, "2026-12-24", "12:00"),
+  ]);
+
   it("puts the days in order, and each day by time and then number", () => {
-    const at = (number: number, date: string, time: string) => ({
-      number,
-      pickup: { date, time },
-    });
-    const groups = groupByPickup([
-      at(1, "2026-12-24", "16:00"),
-      at(2, "2026-12-24", "11:30"),
-      at(3, "2026-12-23", "12:00"),
-      at(4, "2026-12-24", "11:30"),
-    ]);
     expect(groups.map((g) => [g.date, g.orders.map((o) => o.number)])).toEqual([
       ["2026-12-23", [3]],
-      ["2026-12-24", [2, 4, 1]],
+      ["2026-12-24", [2, 4, 5, 1]],
     ]);
+  });
+
+  it("splits each day into its slots, earliest first", () => {
+    expect(
+      groups.map((g) => g.slots.map((s) => [s.time, s.orders.map((o) => o.number)])),
+    ).toEqual([
+      [["12:00", [3]]],
+      [
+        ["11:30", [2, 4]],
+        ["12:00", [5]],
+        ["16:00", [1]],
+      ],
+    ]);
+  });
+});
+
+describe("formatSlot", () => {
+  it("names the half hour the slot starts", () => {
+    expect(formatSlot("11:30")).toBe("11:30 a 12:00 hs");
+    expect(formatSlot("16:00")).toBe("16:00 a 16:30 hs");
   });
 });
 
