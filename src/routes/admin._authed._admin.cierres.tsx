@@ -117,6 +117,11 @@ const NEW_RANGE: FormValues = {
 /** "Un día" or "Varios días": what a tap in the calendar picks. */
 type Mode = "day" | "range";
 
+// The chosen one filled like the picked day in the calendar: the toggle's
+// own light grey, the same as hovering, didn't tell which one was on.
+const MODE_OPTION =
+  "px-4 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary/80 aria-pressed:hover:text-primary-foreground";
+
 /**
  * The days the form is for, both included: one (`from === to`) or several.
  * In "Varios días", `to` is missing until the second tap.
@@ -490,10 +495,10 @@ function ClosuresPage() {
                   if (value[0]) changeMode(value[0] as Mode);
                 }}
               >
-                <ToggleGroupItem value="day" className="px-4">
+                <ToggleGroupItem value="day" className={MODE_OPTION}>
                   Un día
                 </ToggleGroupItem>
-                <ToggleGroupItem value="range" className="px-4">
+                <ToggleGroupItem value="range" className={MODE_OPTION}>
                   Varios días
                 </ToggleGroupItem>
               </ToggleGroup>
