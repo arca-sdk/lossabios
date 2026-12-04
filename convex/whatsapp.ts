@@ -1,7 +1,14 @@
 import { v } from "convex/values";
-import { internalAction, internalMutation, internalQuery } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { applyOrderMessageStatus } from "./christmasWhatsapp";
+import {
+  report,
+  reportAfterCommit,
+  reportedInternalAction,
+  whatsappFailed,
+  whatsappOff,
+} from "./monitoring";
 import { whatsappStatus } from "./schema";
 import { newCancelToken } from "./lib/cancelLink";
 import { confirmationMessage } from "./lib/confirmationTemplate";
@@ -19,7 +26,7 @@ const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
  * Other errors (template not approved yet, invalid number, no balance…) are
  * stored on the reservation and the confirmation screen tells the customer.
  */
-export const sendConfirmation = internalAction({
+export const sendConfirmation = reportedInternalAction("whatsapp:sendConfirmation", {
   args: { reservationId: v.id("reservations") },
   handler: async (ctx, { reservationId }) => {
     const reservation = await ctx.runQuery(internal.whatsapp.loadReservation, {
@@ -31,7 +38,7 @@ export const sendConfirmation = internalAction({
 
     const sending = readSending();
     if (sending.kind === "off") {
-      console.warn(`${sending.reason}; skipping WhatsApp confirmation.`);
+      await report(whatsappOff(sending.reason));
       await ctx.runMutation(internal.whatsapp.recordSendResult, {
         reservationId,
         status: "not_configured",
@@ -131,6 +138,12 @@ export const recordSendResult = internalMutation({
           ? args.status
           : current.status
         : mergeWhatsappStatus(current.status, args.status);
+    if (status === "failed" && current.status !== "failed") {
+      await reportAfterCommit(
+        ctx,
+        whatsappFailed({ booking: args.reservationId }, args.error ?? current.error),
+      );
+    }
     await ctx.db.patch(args.reservationId, {
       whatsapp: {
         status,
@@ -184,6 +197,12 @@ export const applyStatusUpdate = internalMutation({
     const current = reservation.whatsapp;
     const status: WhatsappStatus = mergeWhatsappStatus(current.status, next);
     if (status === current.status && current.messageId === args.messageId) return;
+    if (status === "failed" && current.status !== "failed") {
+      await reportAfterCommit(
+        ctx,
+        whatsappFailed({ booking: reservation._id }, args.error ?? current.error),
+      );
+    }
     await ctx.db.patch(reservation._id, {
       whatsapp: {
         ...current,

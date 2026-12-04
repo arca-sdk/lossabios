@@ -1,0 +1,73 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ConvexError } from "convex/values";
+import { reportingErrors, whatsappFailed } from "../convex/monitoring";
+
+describe("reportingErrors", () => {
+  const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response("{}"));
+
+  beforeEach(() => {
+    vi.stubEnv("SENTRY_DSN", "https://key@o1.ingest.sentry.io/7");
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    fetchMock.mockClear();
+  });
+
+  it("passes results through untouched", async () => {
+    const handler = reportingErrors("test:ok", async (a: number, b: number) => a + b);
+    await expect(handler(1, 2)).resolves.toBe(3);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("reports an error to Sentry, then throws it on", async () => {
+    const boom = new Error("boom");
+    const handler = reportingErrors("whatsapp:sendConfirmation", async () => {
+      throw boom;
+    });
+    await expect(handler()).rejects.toBe(boom);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://o1.ingest.sentry.io/api/7/envelope/");
+    const event = JSON.parse(String(init.body).split("\n")[2]);
+    expect(event).toMatchObject({
+      level: "error",
+      tags: { runtime: "convex", function: "whatsapp:sendConfirmation" },
+      exception: { values: [{ type: "Error", value: "boom" }] },
+    });
+  });
+
+  it("doesn't report a ConvexError, which is an answer for the page", async () => {
+    const refusal = new ConvexError({ message: "Ya no tomamos pedidos." });
+    const handler = reportingErrors("christmasOrders:place", async () => {
+      throw refusal;
+    });
+    await expect(handler()).rejects.toBe(refusal);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("only logs without SENTRY_DSN", async () => {
+    vi.stubEnv("SENTRY_DSN", "");
+    const handler = reportingErrors("test:fail", async () => {
+      throw new Error("x");
+    });
+    await expect(handler()).rejects.toThrow("x");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalled();
+  });
+});
+
+describe("whatsappFailed", () => {
+  it("makes one issue per reason, whatever the message", () => {
+    const a = whatsappFailed({ booking: "k1" }, "YCloud POST /whatsapp/messages/sendDirectly → HTTP 400: 1006 · Invalid");
+    const b = whatsappFailed({ order: 7 }, "YCloud POST /whatsapp/messages/sendDirectly → HTTP 400: 1006 · Invalid");
+    expect(a.fingerprint).toEqual(["whatsapp-failed", "HTTP 400: 1006 · Invalid"]);
+    expect(b.fingerprint).toEqual(a.fingerprint);
+    expect(a.message).toBe("WhatsApp booking confirmation failed: HTTP 400: 1006 · Invalid");
+    expect(b.message).toBe("WhatsApp order #7's message failed: HTTP 400: 1006 · Invalid");
+  });
+});

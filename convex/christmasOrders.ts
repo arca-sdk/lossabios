@@ -1,7 +1,5 @@
 import { ConvexError, v } from "convex/values";
 import {
-  action,
-  internalAction,
   internalMutation,
   internalQuery,
   mutation,
@@ -14,6 +12,13 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
 import { queueConfirmation } from "./christmasWhatsapp";
+import {
+  report,
+  reportAfterCommit,
+  reportedAction,
+  reportedInternalAction,
+  type Report,
+} from "./monitoring";
 import {
   mercadoPagoCheckoutValidator,
   orderLineValidator,
@@ -112,7 +117,7 @@ function reject(error: ChristmasOrderError): never {
  * timeout, and Convex resends calls queued while offline), it returns the
  * order it already saved instead of placing a second one.
  */
-export const place = action({
+export const place = reportedAction("christmasOrders:place", {
   args: {
     requestId: v.optional(v.string()),
     name: v.string(),
@@ -124,7 +129,7 @@ export const place = action({
   },
   handler: async (ctx, args): Promise<{ token: string; checkoutUrl?: string }> => {
     if (!readMercadoPagoConfig()) {
-      console.warn("MERCADOPAGO_ACCESS_TOKEN is not set; refusing the order.");
+      await report(mercadoPagoOff("refusing the order"));
       reject({ kind: "unavailable", message: ONLINE_PAYMENT_OFF });
     }
     const order: { orderId: Id<"christmasOrders">; token: string; paymentMethod: string } =
@@ -135,6 +140,16 @@ export const place = action({
     return { token: order.token, checkoutUrl: checkout.kind === "ok" ? checkout.url : undefined };
   },
 });
+
+/** Without MERCADOPAGO_ACCESS_TOKEN nobody can pay online. */
+function mercadoPagoOff(consequence: string): Report {
+  return {
+    level: "error",
+    message: `MERCADOPAGO_ACCESS_TOKEN is not set; ${consequence}`,
+    fingerprint: ["mercadopago-off"],
+    tags: { area: "mercadopago" },
+  };
+}
 
 export const insert = internalMutation({
   args: {
@@ -296,7 +311,7 @@ const staffOrderArgs = {
  * WhatsApp template, since the staff are already in the chat. An action, so
  * the order's token is made where randomness is real.
  */
-export const add = action({
+export const add = reportedAction("christmasOrders:add", {
   args: staffOrderArgs,
   handler: async (ctx, args): Promise<{ number: number; phone: string }> =>
     await ctx.runMutation(internal.christmasOrders.insertByStaff, {
@@ -406,7 +421,7 @@ export const byToken = query({
 });
 
 /** The customer goes (back) to Mercado Pago from the order's page. */
-export const checkout = action({
+export const checkout = reportedAction("christmasOrders:checkout", {
   args: { token: v.string() },
   handler: async (ctx, { token }): Promise<{ checkoutUrl: string }> => {
     const order = await ctx.runQuery(internal.christmasOrders.loadByToken, { token });
@@ -426,7 +441,7 @@ export const checkout = action({
  * only if that checkout is for this order. Without it, the checkout the
  * order has open is the one looked up.
  */
-export const confirmReturn = action({
+export const confirmReturn = reportedAction("christmasOrders:confirmReturn", {
   args: { token: v.string(), checkoutId: v.optional(v.string()) },
   handler: async (ctx, { token, checkoutId }): Promise<void> => {
     const order = await ctx.runQuery(internal.christmasOrders.loadByToken, { token });
@@ -498,7 +513,7 @@ async function openCheckout(
   if (!order || refusal) return refusal ?? unavailable;
   const config = readMercadoPagoConfig();
   if (!config) {
-    console.warn("MERCADOPAGO_ACCESS_TOKEN is not set; online payment is off.");
+    await report(mercadoPagoOff("online payment is off"));
     return unavailable;
   }
 
@@ -524,7 +539,13 @@ async function openCheckout(
     // A new checkout charges today's prices (`checkoutRequest`): if they
     // changed since the order was placed, the staff agree the difference.
     if (orderTotal(order.lines) !== order.total) {
-      console.error(`Order ${order.number}'s prices changed since it was placed; no checkout.`);
+      await report({
+        level: "warning",
+        message: "An order's prices changed since it was placed; no checkout",
+        fingerprint: ["checkout-prices-changed"],
+        tags: { area: "mercadopago" },
+        extra: { order: order.number, total: order.total, now: orderTotal(order.lines) },
+      });
       return {
         kind: "error",
         message: "Los precios cambiaron desde que hiciste el pedido. Escribinos por WhatsApp.",
@@ -539,9 +560,14 @@ async function openCheckout(
       crypto.randomUUID(),
     );
     if (result.kind !== "ok") {
-      console.error(
-        `Mercado Pago checkout for order ${order.number} failed: ${"message" in result ? result.message : "not found"}`,
-      );
+      // The customer can't pay.
+      await report({
+        level: "error",
+        message: "Mercado Pago didn't make a checkout",
+        fingerprint: ["mercadopago-checkout-failed"],
+        tags: { area: "mercadopago" },
+        extra: { order: order.number, error: "message" in result ? result.message : "not found" },
+      });
       return unavailable;
     }
     ({ id: checkoutId, checkoutUrl } = result.value);
@@ -638,7 +664,15 @@ export async function syncMercadoPagoCheckout(
   const result = await fetchCheckout(config, checkoutId);
   if (result.kind === "not_found") return "not_found";
   if (result.kind === "error") {
-    console.error(`Fetching Mercado Pago checkout ${checkoutId} failed: ${result.message}`);
+    // The caller tries again later: Mercado Pago resends its notification,
+    // the page looks again.
+    await report({
+      level: "warning",
+      message: "Looking up a Mercado Pago checkout failed",
+      fingerprint: ["mercadopago-fetch-failed"],
+      tags: { area: "mercadopago" },
+      extra: { checkout: checkoutId, error: result.message },
+    });
     return "error";
   }
   const { externalReference, ...checkout } = result.value;
@@ -721,12 +755,12 @@ const END_RETRY_DELAYS_MS = [30_000, 5 * 60_000];
  * there still reaches the order, and /admin says it was paid twice so the
  * staff return one.
  */
-export const endCheckout = internalAction({
+export const endCheckout = reportedInternalAction("christmasOrders:endCheckout", {
   args: { checkoutId: v.string(), attempt: v.number() },
   handler: async (ctx, { checkoutId, attempt }) => {
     const config = readMercadoPagoConfig();
     if (!config) {
-      console.error(`MERCADOPAGO_ACCESS_TOKEN is not set; checkout ${checkoutId} stays open.`);
+      await report(mercadoPagoOff(`checkout ${checkoutId} stays open`));
       return;
     }
     const result = await cancelCheckout(config, checkoutId, crypto.randomUUID());
@@ -741,6 +775,15 @@ export const endCheckout = internalAction({
         `Ending Mercado Pago checkout ${checkoutId} failed (attempt ${attempt}): ${result.message}`,
       );
       retry = result.retryable;
+      if (!retry || attempt > END_RETRY_DELAYS_MS.length) {
+        await report({
+          level: "warning",
+          message: "A Mercado Pago checkout stays open: a payment there shows in /admin as paid twice",
+          fingerprint: ["mercadopago-end-checkout-failed"],
+          tags: { area: "mercadopago" },
+          extra: { checkout: checkoutId, error: result.message },
+        });
+      }
     }
     if (retry && attempt <= END_RETRY_DELAYS_MS.length) {
       await ctx.scheduler.runAfter(
@@ -1020,7 +1063,7 @@ const REFUND_RETRY_DELAYS_MS = [30_000, 5 * 60_000];
  * never goes back for an order that is on, and two runs never send for the
  * same order at once.
  */
-export const sendRefund = internalAction({
+export const sendRefund = reportedInternalAction("christmasOrders:sendRefund", {
   args: { orderId: v.id("christmasOrders"), requestedAt: v.number(), attempt: v.number() },
   handler: async (ctx, { orderId, requestedAt, attempt }) => {
     const run = await ctx.runMutation(internal.christmasOrders.beginRefund, { orderId, requestedAt });
@@ -1108,8 +1151,9 @@ export const endRefund = internalMutation({
     retryInMs: v.optional(v.number()),
   },
   handler: async (ctx, { orderId, requestedAt, attempt, error, retryInMs }) => {
-    const request = (await ctx.db.get(orderId))?.refund;
-    if (request?.status !== "requested" || request.requestedAt !== requestedAt) return;
+    const order = await ctx.db.get(orderId);
+    const request = order?.refund;
+    if (!order || request?.status !== "requested" || request.requestedAt !== requestedAt) return;
     const { runningSince: _, ...released } = request;
     if (retryInMs !== undefined) {
       await ctx.db.patch(orderId, { refund: released });
@@ -1127,6 +1171,16 @@ export const endRefund = internalMutation({
         error: error?.slice(0, 500),
       },
     });
+    if (error !== undefined) {
+      // /admin shows it too; the money is still the customer's.
+      await reportAfterCommit(ctx, {
+        level: "error",
+        message: "A refund failed: return it from Mercado Pago",
+        fingerprint: ["refund-failed"],
+        tags: { area: "mercadopago" },
+        extra: { order: order.number, error },
+      });
+    }
   },
 });
 
