@@ -4,19 +4,21 @@ import {
   COUPON_BEFORE_DATE,
   ORDERS_LAST_DATE,
 } from "../../../convex/lib/christmasPickup";
+import type { Doc } from "../../../convex/_generated/dataModel";
 import { addDays } from "../../../convex/lib/reservationRules";
-import { EventoPrivadoPromo } from "./evento-privado-promo";
 import { NavidadPromo } from "./navidad-promo";
+import { NoticePromo } from "./notice-promo";
 
 /**
  * A promo entry shown in the top promo banner queue.
  *
- * The orchestrator (`PromoBanner`) picks the first promo in `PROMOS` that:
+ * The orchestrator (`PromoBanner`) picks the first promo of its queue (the
+ * staff's notices, then `PROMOS`) that:
  *   - hasn't been dismissed (cookie absent),
  *   - is within its optional [startsAt, endsAt] window,
  *   - isn't hidden on the page being shown.
  */
-type Promo = {
+export type Promo = {
   /** Stable identifier. Used to derive the dismissal cookie name. */
   id: string;
   /** How long the dismissal cookie should persist. */
@@ -31,15 +33,6 @@ type Promo = {
   render: (onDismiss: () => void) => ReactNode;
 };
 
-/**
- * Ordered queue of promos.
- *
- * The first eligible promo (not dismissed, within its active window) is the
- * one shown. To add a new promo, append an entry — no orchestrator changes
- * needed. To retire a promo, remove its entry or set `endsAt`.
- *
- * Priority order: most important / time-bound promo first.
- */
 /** Midnight that starts `date` in the restaurant (Argentina time, UTC-3). */
 function startOfDay(date: string): Date {
   return new Date(`${date}T00:00:00-03:00`);
@@ -58,6 +51,17 @@ function onChristmasPages(pathname: string): boolean {
   return pathname === "/navidad" || pathname.startsWith("/navidad/");
 }
 
+/**
+ * Ordered queue of the promos written in code, after the staff's notices
+ * (`noticePromo`).
+ *
+ * The first eligible promo (not dismissed, within its active window) is the
+ * one shown. To add a new promo, append an entry — no orchestrator changes
+ * needed. To retire a promo, remove its entry or set `endsAt`. A plain line
+ * of text for some days needs no code: the staff add it in /admin/avisos.
+ *
+ * Priority order: most important / time-bound promo first.
+ */
 export const PROMOS: Promo[] = [
   // The Christmas take-away menu, in two stretches with a cookie each: while
   // the 2x1 coupon is on offer, and from then until orders close. Closing
@@ -79,17 +83,33 @@ export const PROMOS: Promo[] = [
       <NavidadPromo coupon={false} onDismiss={onDismiss} />
     ),
   },
-  {
-    id: "evento_privado_2026_10_10",
-    // Long enough that a dismissal holds until the event is over.
-    dismissDays: 4,
-    // Shown until lunch service ends on the day (Argentina time, UTC-3).
-    endsAt: new Date("2026-10-10T15:00:00-03:00"),
+];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** What the public pages get of a notice (`notices.current`). */
+export type Notice = Pick<
+  Doc<"notices">,
+  "_id" | "message" | "shortMessage" | "startDate" | "endDate"
+>;
+
+/**
+ * A notice the staff saved in /admin/avisos, as an entry of the queue: shown
+ * through its last day, everywhere. Closing it holds until then.
+ */
+export function noticePromo(notice: Notice, nowMs: number): Promo {
+  const endsAt = endOfDay(notice.endDate);
+  return {
+    id: `aviso_${notice._id}`,
+    dismissDays: Math.max(1, Math.ceil((endsAt.getTime() - nowMs) / DAY_MS)),
+    startsAt: startOfDay(notice.startDate),
+    endsAt,
     render: (onDismiss) => (
-      <EventoPrivadoPromo
-        message="Este sábado 10 de octubre al mediodía estamos cerrados por un evento privado"
+      <NoticePromo
+        message={notice.message}
+        shortMessage={notice.shortMessage}
         onDismiss={onDismiss}
       />
     ),
-  },
-];
+  };
+}

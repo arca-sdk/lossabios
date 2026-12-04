@@ -1,0 +1,102 @@
+import { ConvexError, v } from "convex/values";
+import { mutation, query } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
+import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
+import { normalizeNotice, validateNotice, type NoticeField } from "./lib/notices";
+import { restaurantNow } from "./lib/reservationRules";
+
+/**
+ * Notices ("Avisos") for the top of the public pages, which the staff manage
+ * in /admin/avisos. What one may say and when is in `lib/notices.ts`.
+ *
+ * The banner is drawn in the browser only (it depends on the visitor's
+ * cookies), so the prerendered pages never hold a notice: each page asks
+ * `current` once it loads, and follows it live.
+ */
+
+/** Far more than the staff ever have on at once. */
+const MAX_NOTICES = 50;
+
+/**
+ * Notices that show on `from` (`YYYY-MM-DD`, the visitor's today in the
+ * restaurant's calendar), for the banner. Public.
+ */
+export const current = query({
+  args: { from: v.string() },
+  handler: async (ctx, { from }) => {
+    const orgId = restaurantOrgId();
+    if (!orgId) return [];
+    const rows = await ctx.db
+      .query("notices")
+      .withIndex("by_org_and_end", (q) => q.eq("orgId", orgId).gte("endDate", from))
+      .take(MAX_NOTICES);
+    // Not the ones still to come: they'd be in every visitor's data before
+    // their day. (A page left open past midnight gets them on its next load.)
+    return rows
+      .filter((row) => row.startDate <= from)
+      .map(({ _id, message, shortMessage, startDate, endDate }) => ({
+        _id,
+        message,
+        shortMessage,
+        startDate,
+        endDate,
+      }));
+  },
+});
+
+/** The same for /admin/avisos. */
+export const list = query({
+  args: { from: v.string() },
+  handler: async (ctx, { from }) => {
+    const orgId = await requireOrgId(ctx);
+    return await ctx.db
+      .query("notices")
+      .withIndex("by_org_and_end", (q) => q.eq("orgId", orgId).gte("endDate", from))
+      .take(MAX_NOTICES);
+  },
+});
+
+/** Shape of `ConvexError.data` thrown by `save` and `remove`; the form shows `message` under `field`. */
+export type NoticeError = { field?: NoticeField; message: string };
+
+/** Adds a notice, or changes notice `id`. Returns its id. */
+export const save = mutation({
+  args: {
+    id: v.optional(v.id("notices")),
+    message: v.string(),
+    shortMessage: v.optional(v.string()),
+    startDate: v.string(),
+    endDate: v.string(),
+  },
+  handler: async (ctx, { id, ...input }): Promise<Id<"notices">> => {
+    const { orgId, userId } = await requireOrg(ctx);
+    const notice = normalizeNotice(input);
+    const invalid = validateNotice(notice, restaurantNow());
+    if (invalid) throw new ConvexError<NoticeError>(invalid);
+
+    if (id === undefined) {
+      return await ctx.db.insert("notices", { orgId, ...notice, createdBy: userId });
+    }
+    const existing = await ctx.db.get(id);
+    // Someone else's row reads as missing, not as forbidden.
+    if (!existing || existing.orgId !== orgId) {
+      throw new ConvexError<NoticeError>({ message: "Ese aviso ya no existe." });
+    }
+    // `shortMessage: undefined` (taken out) removes it.
+    await ctx.db.patch(id, { ...notice, updatedBy: userId });
+    return id;
+  },
+});
+
+/** Takes a notice down for good. */
+export const remove = mutation({
+  args: { id: v.id("notices") },
+  handler: async (ctx, { id }) => {
+    const orgId = await requireOrgId(ctx);
+    const existing = await ctx.db.get(id);
+    if (!existing || existing.orgId !== orgId) {
+      throw new ConvexError<NoticeError>({ message: "Ese aviso ya no existe." });
+    }
+    await ctx.db.delete(id);
+  },
+});

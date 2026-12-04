@@ -7,6 +7,7 @@ import viteReact, { reactCompilerPreset } from "@vitejs/plugin-react";
 import babel from "@rolldown/plugin-babel";
 import tailwindcss from "@tailwindcss/vite";
 import { nitro } from "nitro/vite";
+import { ISR_BYPASS_TOKEN_MIN_LENGTH, ISR_PAGES } from "./src/lib/isr";
 
 /** Dev server port when `PORT` is not set (see `resolveDevPort`). */
 const DEFAULT_PORT = 3000;
@@ -23,6 +24,9 @@ const REQUIRED_BUILD_ENV = [
 
 const config = defineConfig(({ command, mode, isPreview }) => {
   if (command === "build") assertBuildEnv(mode);
+  // Vercel's secret for rendering an ISR page again (see `nitro()` below).
+  // Set in the Vercel project; local builds don't need it.
+  const isrBypassToken = process.env.ISR_BYPASS_TOKEN?.trim() || undefined;
   const port = resolveDevPort(mode);
   // Server code (src/start.ts) derives the origin Clerk must trust from the
   // same variable, so keep it visible in this process.
@@ -34,18 +38,44 @@ const config = defineConfig(({ command, mode, isPreview }) => {
       devtools(),
       tailwindcss(),
       tanstackStart({
-        // The public pages are prerendered to static HTML; the admin is
-        // rendered per request, behind Clerk. `/` only redirects to /menu
-        // (see src/routes/index.tsx), so it has no page to prerender.
+        // The public pages are prerendered to static HTML, except the ISR
+        // ones (see `nitro()` below); the admin is rendered per request,
+        // behind Clerk. `/` only redirects to /menu (see
+        // src/routes/index.tsx), so it has no page to prerender.
         prerender: {
           enabled: true,
-          filter: ({ path }) => path !== "/" && !path.startsWith("/admin"),
+          filter: ({ path }) =>
+            path !== "/" &&
+            !path.startsWith("/admin") &&
+            !ISR_PAGES.includes(path),
           // Prerender the routes themselves, not every link found in them: a
           // link to a page that doesn't exist fails the build.
           crawlLinks: false,
         },
       }),
-      nitro(),
+      nitro({
+        // On Vercel, the ISR pages (src/lib/isr.ts) are rendered by the
+        // server when first asked for, and Vercel keeps that HTML for every
+        // visitor. A request carrying `x-prerender-revalidate:
+        // <ISR_BYPASS_TOKEN>` has Vercel render the page again: Convex sends
+        // one after each menu save (`convex/menu.ts`), so the HTML has the
+        // new menu within seconds, without a deploy. The hourly expiration
+        // only covers a refresh that failed to arrive. Other hosts (and
+        // `vite dev`) ignore `isr` and render these pages on every request.
+        routeRules: Object.fromEntries(
+          ISR_PAGES.map((path) => [
+            path,
+            {
+              isr: {
+                expiration: 60 * 60,
+                // `?fbclid=…` and the like would each be a page of its own.
+                allowQuery: [],
+              },
+            },
+          ]),
+        ),
+        vercel: { config: { version: 3, bypassToken: isrBypassToken } },
+      }),
       viteReact(),
       babel({ presets: [reactCompilerPreset()] }),
     ],
@@ -64,12 +94,22 @@ const config = defineConfig(({ command, mode, isPreview }) => {
 
 function assertBuildEnv(mode: string) {
   const fileEnv = loadEnv(mode, process.cwd(), "");
-  const missing = REQUIRED_BUILD_ENV.filter(
+  const required = [...REQUIRED_BUILD_ENV];
+  // Without it a menu save would reach the production HTML only an hour
+  // later. Previews may go without it.
+  if (process.env.VERCEL_ENV === "production") required.push("ISR_BYPASS_TOKEN");
+  const missing = required.filter(
     (name) => !(process.env[name] || fileEnv[name]),
   );
   if (missing.length > 0) {
     throw new Error(
       `Missing ${missing.join(", ")}: set ${missing.length > 1 ? "them" : "it"} in .env.local or in the Vercel project (see README.md).`,
+    );
+  }
+  const isrBypassToken = process.env.ISR_BYPASS_TOKEN?.trim();
+  if (isrBypassToken && isrBypassToken.length < ISR_BYPASS_TOKEN_MIN_LENGTH) {
+    throw new Error(
+      `ISR_BYPASS_TOKEN must be at least ${ISR_BYPASS_TOKEN_MIN_LENGTH} characters: make one with \`openssl rand -hex 32\`.`,
     );
   }
 }
