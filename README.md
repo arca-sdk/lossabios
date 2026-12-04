@@ -526,6 +526,9 @@ server and the tests send nothing.
 - It records page views, clicks, and the steps the funnels are made of
   (`AnalyticsEvent` in `src/lib/posthog.ts`). Session replay is turned on in
   the project's settings.
+- The site loads PostHog's slim build with only those parts, about half the
+  size. Feature flags, surveys and experiments won't work until their
+  extension is added in `src/lib/posthog-client.ts`.
 - Privacy: PostHog never runs on `/admin`. Booking and order tokens in
   addresses become `[token]`, and the message in a WhatsApp link `[message]`,
   in events, replays and Sentry reports. Replays hide what's typed, and the

@@ -1,4 +1,4 @@
-import type { PostHog } from "posthog-js";
+import type { PostHog } from "posthog-js/dist/module.slim";
 
 import { redactPrivate, redactPrivateDeep } from "./analytics";
 import { whenIdle } from "./idle";
@@ -31,16 +31,17 @@ function onAdmin(): boolean {
 }
 
 /**
- * Loads PostHog once the page is idle, in its own chunk (about 130 KB
- * gzipped), so it never delays the page itself. A page view is still
- * recorded for the address it loads on.
+ * Loads PostHog once the page is idle, in its own chunk (about 70 KB
+ * gzipped, see `posthog-client.ts`), so it never delays the page itself. A
+ * page view is still recorded for the address it loads on.
  */
 export function startPostHog(): void {
   const key = KEY;
   if (!key || onAdmin()) return;
   whenIdle(() => {
-    void import("posthog-js").then(({ default: client }) => {
+    void import("./posthog-client").then(({ client, extensions }) => {
       client.init(key, {
+        __extensionClasses: extensions,
         api_host: HOST,
         defaults: "2026-08-30",
         person_profiles: "identified_only",
