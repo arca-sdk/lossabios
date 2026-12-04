@@ -17,9 +17,8 @@ import { PromoBanner } from '../components/promo-banner'
 import appCss from '../styles.css?url'
 
 import type { QueryClient } from '@tanstack/react-query'
-import { Analytics } from '@vercel/analytics/react'
 
-import { redactCancelToken } from '../lib/analytics'
+import { redactEventUrl } from '../lib/analytics'
 import { LANG_INIT_SCRIPT } from '../lib/lang'
 
 interface MyRouterContext {
@@ -80,8 +79,8 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <HeadContent />
       </head>
       <body>
-        <Analytics beforeSend={redactCancelToken} />
-        <SpeedInsights beforeSend={redactCancelToken} />
+        {/* Page analytics are PostHog's (src/client.tsx); this is load speed. */}
+        <SpeedInsights beforeSend={redactEventUrl} />
         {children}
         <TanStackDevtools
           config={{

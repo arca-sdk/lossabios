@@ -486,6 +486,52 @@ in a worktree that has no `node_modules` or `.env.local` yet.
 - `/menu`, `/reserva` and `/navidad` are prerendered to static HTML; `/admin`
   and the order and cancel pages are rendered per request.
 
+### Monitoring
+
+Errors go to Sentry, visits to PostHog, page load speed to Vercel Speed
+Insights. Sentry and PostHog stay off until their keys are set, so a local dev
+server and the tests send nothing.
+
+**Sentry** (one project, platform TanStack Start):
+
+- Vercel env vars: `SENTRY_DSN`, the project's DSN (the build hands it to the
+  browser too). For readable stack traces also `SENTRY_AUTH_TOKEN`,
+  `SENTRY_ORG` and `SENTRY_PROJECT`: the build then uploads the source maps to
+  Sentry and leaves them out of the site. Without them errors still arrive,
+  minified. Each event carries Vercel's environment (`production`,
+  `preview`); set the variables for Production only to keep previews out.
+- On the production Convex deployment:
+  `npx convex env set --prod SENTRY_DSN <same DSN>`. Convex's own Sentry
+  integration needs the Pro plan, so `convex/monitoring.ts` reports directly:
+  crashed actions and webhooks, WhatsApp messages that failed, Mercado Pago
+  calls that failed, webhooks with a bad signature or no secret, and, every
+  15 minutes (`convex/crons.ts`), messages stuck without a delivery status or
+  refunds stuck as requested. Optional `SENTRY_ENVIRONMENT` (default
+  `production`) labels them. Without `SENTRY_DSN` this only logs.
+- In Sentry:
+  - **Crons**: the health check creates the monitor `convex-health-check` on
+    its first run, and Sentry alerts when a run goes missing (Convex down, or
+    the cron broken).
+  - **Uptime**: add an uptime monitor for `https://lossabios.com.ar/menu`.
+  - **Alerts**: the project's default alert emails each new issue; choose who
+    gets it in its alert rule. A failed WhatsApp message is grouped by its
+    reason, so a reason only alerts once. Those caused by the customer's
+    number (not on WhatsApp, for instance) can be ignored for good.
+
+**PostHog**:
+
+- Vercel env vars: `VITE_POSTHOG_KEY`, the project's API key, and
+  `VITE_POSTHOG_HOST` for a region other than US (`https://eu.i.posthog.com`).
+  Production only, as above.
+- It records page views, clicks, and the steps the funnels are made of
+  (`AnalyticsEvent` in `src/lib/posthog.ts`). Session replay is turned on in
+  the project's settings.
+- Privacy: PostHog never runs on `/admin`. Booking and order tokens in
+  addresses become `[token]`, and the message in a WhatsApp link `[message]`,
+  in events, replays and Sentry reports. Replays hide what's typed, and the
+  text of any element with class `ph-mask`: add it to anything new that shows
+  a customer's details.
+
 ### CI
 
 `.github/workflows/ci.yml` runs on every pull request and on pushes to `dev`

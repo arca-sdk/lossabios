@@ -1,5 +1,9 @@
 import { clerkMiddleware } from "@clerk/tanstack-react-start/server";
 import {
+  sentryGlobalFunctionMiddleware,
+  sentryGlobalRequestMiddleware,
+} from "@sentry/tanstackstart-react";
+import {
   createCsrfMiddleware,
   createMiddleware,
   createStart,
@@ -42,10 +46,13 @@ const noStoreMiddleware = createMiddleware({ type: "request" }).server(
  * Global request middleware. `clerkMiddleware()` parses the session cookie and
  * publishes the auth state for the request, which is what makes `auth()`
  * (see src/server/functions.ts) work inside server functions and route
- * loaders.
+ * loaders. Sentry's come first, so they see errors from all the others
+ * (see src/instrument.server.ts).
  */
 export const startInstance = createStart(() => ({
+  functionMiddleware: [sentryGlobalFunctionMiddleware],
   requestMiddleware: [
+    sentryGlobalRequestMiddleware,
     noStoreMiddleware,
     csrfMiddleware,
     clerkMiddleware({

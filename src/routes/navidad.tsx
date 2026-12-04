@@ -96,6 +96,8 @@ import {
   localizeMessage,
 } from "@/lib/christmas-zh";
 import { useLang, type Lang } from "@/lib/lang";
+import { reportUnexpected } from "@/lib/monitoring";
+import { track } from "@/lib/posthog";
 import { TimeoutError, withTimeout } from "@/lib/with-timeout";
 import { cn } from "@/lib/utils";
 
@@ -446,6 +448,7 @@ function OrderForm() {
       });
       try {
         const result = await withTimeout(request, SUBMIT_TIMEOUT_MS);
+        track("christmas_order_placed", { checkout: result.checkoutUrl !== undefined });
         await openOrder(result, { checkout: true });
       } catch (error) {
         setRedirecting(false);
@@ -462,6 +465,7 @@ function OrderForm() {
             .catch(() => {});
           setSubmitError(NO_ANSWER_MESSAGE);
         } else {
+          reportUnexpected(error);
           setSubmitError(submitErrorMessage(error));
         }
       }
@@ -746,7 +750,8 @@ function OrderForm() {
                     {!error && (
                       <FieldDescription
                         id="phone-description"
-                        className={hintClass}
+                        // ph-mask: session replays hide the number.
+                        className={cn("ph-mask", hintClass)}
                       >
                         <Es>
                           {normalized.ok

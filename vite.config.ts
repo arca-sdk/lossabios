@@ -2,6 +2,7 @@ import { defineConfig, loadEnv } from "vite";
 import { devtools } from "@tanstack/devtools-vite";
 
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+import { sentryTanstackStart } from "@sentry/tanstackstart-react/vite";
 
 import viteReact, { reactCompilerPreset } from "@vitejs/plugin-react";
 import babel from "@rolldown/plugin-babel";
@@ -27,6 +28,8 @@ const config = defineConfig(({ command, mode, isPreview }) => {
   // Server code (src/start.ts) derives the origin Clerk must trust from the
   // same variable, so keep it visible in this process.
   process.env.PORT = String(port);
+  exposeSentryToBrowser(mode);
+  const sentryAuthToken = readEnv(mode, "SENTRY_AUTH_TOKEN");
 
   return {
     resolve: { tsconfigPaths: true },
@@ -48,6 +51,29 @@ const config = defineConfig(({ command, mode, isPreview }) => {
       nitro(),
       viteReact(),
       babel({ presets: [reactCompilerPreset()] }),
+      // Last, as Sentry asks. In a build it loads src/instrument.server.ts
+      // into the server and, given SENTRY_AUTH_TOKEN, SENTRY_ORG and
+      // SENTRY_PROJECT, uploads the source maps and deletes them from the
+      // output, so Sentry shows the source of each error without the site
+      // serving it.
+      sentryTanstackStart({
+        org: readEnv(mode, "SENTRY_ORG"),
+        project: readEnv(mode, "SENTRY_PROJECT"),
+        authToken: sentryAuthToken,
+        sourcemaps: { disable: !sentryAuthToken },
+        // Tracing and replay are off (src/lib/monitoring.ts): leave their
+        // code out of the bundle, and the SDK's debug logging with it.
+        autoInstrumentMiddleware: false,
+        bundleSizeOptimizations: {
+          excludeDebugStatements: true,
+          excludeTracing: true,
+          excludeReplayIframe: true,
+          excludeReplayShadowDom: true,
+          excludeReplayWorker: true,
+        },
+        release: { create: Boolean(sentryAuthToken) },
+        telemetry: false,
+      }),
     ],
     // Only for `vite dev`: the build's prerender pass runs `vite preview` on
     // a random port from this same config.
@@ -61,6 +87,22 @@ const config = defineConfig(({ command, mode, isPreview }) => {
         },
   };
 });
+
+/**
+ * The browser's Sentry settings (src/instrument.client.ts): the same DSN as
+ * the server's SENTRY_DSN, which is what Sentry's Vercel integration sets,
+ * and Vercel's environment (production, preview). Vite hands the browser
+ * the VITE_ variables of this process, read after this config runs.
+ */
+function exposeSentryToBrowser(mode: string) {
+  process.env.VITE_SENTRY_DSN ??= readEnv(mode, "SENTRY_DSN") ?? "";
+  process.env.VITE_SENTRY_ENVIRONMENT ??= process.env.VERCEL_ENV ?? mode;
+}
+
+/** A variable from the shell or the `.env*` files, as Vite would read it. */
+function readEnv(mode: string, name: string): string | undefined {
+  return process.env[name] || loadEnv(mode, process.cwd(), "")[name] || undefined;
+}
 
 function assertBuildEnv(mode: string) {
   const fileEnv = loadEnv(mode, process.cwd(), "");

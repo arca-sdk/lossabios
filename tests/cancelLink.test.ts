@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cancelLinkState, isCancelToken, newCancelToken } from "../convex/lib/cancelLink";
-import { redactCancelToken } from "../src/lib/analytics";
+import { redactEventUrl, redactPrivate, redactPrivateDeep } from "../src/lib/analytics";
 
 describe("newCancelToken", () => {
   it("is 43 URL-safe characters, different every time", () => {
@@ -41,10 +41,10 @@ describe("cancelLinkState", () => {
   });
 });
 
-describe("redactCancelToken", () => {
+describe("redactEventUrl", () => {
   it("hides the token of a cancel link", () => {
     expect(
-      redactCancelToken({
+      redactEventUrl({
         type: "pageview",
         url: "https://lossabios.com.ar/reserva/cancelar/x7Qk3J9vTq2LwP0mZr5sYb8NcHd4UeFg6AiKoBtVnMa?utm=wa",
       }),
@@ -56,7 +56,7 @@ describe("redactCancelToken", () => {
 
   it("hides the token of a Christmas order's page", () => {
     expect(
-      redactCancelToken({
+      redactEventUrl({
         type: "pageview",
         url: "https://lossabios.com.ar/navidad/pedido/x7Qk3J9vTq2LwP0mZr5sYb8NcHd4UeFg6AiKoBtVnMa?order_id=ORD01J49MMW3SSBK5PSV3DFR32959",
       }),
@@ -68,8 +68,64 @@ describe("redactCancelToken", () => {
 
   it("leaves other pages alone", () => {
     const event = { type: "pageview", url: "https://lossabios.com.ar/reserva" };
-    expect(redactCancelToken(event)).toEqual(event);
+    expect(redactEventUrl(event)).toEqual(event);
     const order = { type: "pageview", url: "https://lossabios.com.ar/navidad" };
-    expect(redactCancelToken(order)).toEqual(order);
+    expect(redactEventUrl(order)).toEqual(order);
+  });
+});
+
+describe("redactPrivate", () => {
+  const token = "x7Qk3J9vTq2LwP0mZr5sYb8NcHd4UeFg6AiKoBtVnMa";
+
+  it("hides every token in a text, not only in an address", () => {
+    expect(
+      redactPrivate(`Navigated from /reserva/cancelar/${token} to /navidad/pedido/${token}#pago`),
+    ).toBe("Navigated from /reserva/cancelar/[token] to /navidad/pedido/[token]#pago");
+  });
+
+  it("hides the message of a WhatsApp link, which can name the customer", () => {
+    const message = encodeURIComponent("¡Hola! Quiero cambiar mi reserva a nombre de Ana");
+    expect(
+      redactPrivate(
+        `https://api.whatsapp.com/send/?phone=5491128845383&text=${message}&type=phone_number`,
+      ),
+    ).toBe("https://api.whatsapp.com/send/?phone=5491128845383&text=[message]&type=phone_number");
+    expect(redactPrivate(`https://wa.me/5491128845383?text=${message}`)).toBe(
+      "https://wa.me/5491128845383?text=[message]",
+    );
+  });
+
+  it("leaves other text alone", () => {
+    const text = "https://lossabios.com.ar/navidad?text=hola /reserva";
+    expect(redactPrivate(text)).toBe(text);
+  });
+});
+
+describe("redactPrivateDeep", () => {
+  it("redacts strings at any depth of an event, and keeps the rest", () => {
+    const error = new Error("/reserva/cancelar/abc");
+    const event = {
+      event: "$autocapture",
+      properties: {
+        $current_url: "https://lossabios.com.ar/navidad/pedido/abc?x=1",
+        $elements_chain: 'a:attr__href="https://wa.me/549?text=Ana"',
+        count: 2,
+        flags: [true, "/reserva/cancelar/abc"],
+        missing: null,
+      },
+      error,
+    };
+    expect(redactPrivateDeep(event)).toEqual({
+      event: "$autocapture",
+      properties: {
+        $current_url: "https://lossabios.com.ar/navidad/pedido/[token]?x=1",
+        $elements_chain: 'a:attr__href="https://wa.me/549?text=[message]"',
+        count: 2,
+        flags: [true, "/reserva/cancelar/[token]"],
+        missing: null,
+      },
+      error,
+    });
+    expect(redactPrivateDeep(event).error).toBe(error);
   });
 });

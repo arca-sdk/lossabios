@@ -80,7 +80,8 @@ function CancelBooking() {
         </h1>
       </header>
 
-      <Card className="border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
+      {/* ph-mask: session replays hide the booking. */}
+      <Card className="ph-mask border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
         <CardContent className="space-y-6 py-2 text-center">
           {isError ? (
             <Problem
