@@ -1,16 +1,24 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { useForm, useStore } from "@tanstack/react-form";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ConvexError } from "convex/values";
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
+  Check,
   ChevronDown,
   ChevronUp,
   Clock,
   Gift,
   Loader2,
-  MapPin,
   Minus,
   NotebookPen,
   Plus,
@@ -28,6 +36,7 @@ import {
   formatPrice,
   lineNameZh,
   orderTotal,
+  validateLines,
   type OrderLine,
 } from "../../convex/lib/christmasMenu";
 import {
@@ -37,6 +46,7 @@ import {
   PICKUP_HOURS,
   PICKUP_SLOTS,
   couponOffered,
+  formatPickup,
   ordersOpen,
   validatePickupTime,
   type Pickup,
@@ -84,10 +94,15 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { buildWhatsappUrl } from "@/lib/booking";
 import {
+  ORDER_STEPS,
+  furthestStep,
   lineKey,
   linesOf,
+  parseOrderStep,
+  stepToShow,
   typedOrderMessage,
   type LineKey,
+  type OrderStep,
 } from "@/lib/christmas-orders";
 import {
   formatDateZh,
@@ -115,6 +130,13 @@ export const Route = createFileRoute("/navidad")({
       { property: "og:type", content: "website" },
     ],
   }),
+  // The step of the form (`OrderForm`); the first one has no name here.
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { paso?: Exclude<OrderStep, "pedido"> } => {
+    const step = parseOrderStep(search.paso);
+    return step === "pedido" ? {} : { paso: step };
+  },
   component: Navidad,
 });
 
@@ -141,6 +163,11 @@ const NO_ANSWER_MESSAGE =
 const SUBMIT_ERROR_ZH =
   "訂單未能送出。請檢查網路後再試一次，或透過 WhatsApp 聯絡我們。";
 const RESTAURANT_MAPS_URL = "https://maps.app.goo.gl/WrFzpjL4uaYg4vf47";
+/**
+ * The `<form>` of the step on screen, one at a time. The bar that follows
+ * the screen is outside it, and its "Continuar" submits it by this id.
+ */
+const STEP_FORM_ID = "order-step";
 
 const fieldClass =
   "w-full rounded-md border border-[#7c6344]/25 bg-white/80 px-3 py-2 text-sm text-[#5a4830] shadow-sm transition-colors placeholder:text-[#7c6344]/50 focus:border-[#7c6344]/50 focus:outline-none focus:ring-2 focus:ring-[#7c6344]/30 disabled:cursor-not-allowed disabled:opacity-50";
@@ -157,26 +184,43 @@ const labelZhClass = "text-sm tracking-normal";
 const cardClass =
   "border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md";
 
+/** The primary button of each step: on to the next one, or to pay. */
+const primaryButtonClass = cn(
+  buttonVariants(),
+  "h-11 w-full gap-2 bg-[#5a4830] px-4 text-base font-semibold text-white shadow-md transition-colors hover:bg-[#4a3b27] focus-visible:ring-[#7c6344]/40",
+);
+
+/**
+ * What the form holds, a part per step that asks for something: each is a
+ * group of the form (`form.FormGroup`), checked on its own before the next
+ * step opens.
+ */
 type OrderFormValues = {
-  quantities: Partial<Record<LineKey, number>>;
-  /** The slot on `PICKUP_DATE`. */
-  time: string;
-  name: string;
-  phone: string;
-  notes: string;
+  order: { quantities: Partial<Record<LineKey, number>> };
+  details: {
+    /** The slot on `PICKUP_DATE`. */
+    time: string;
+    name: string;
+    phone: string;
+    notes: string;
+  };
 };
 
 const defaultValues: OrderFormValues = {
-  quantities: {},
-  time: "",
-  name: "",
-  phone: "",
-  notes: "",
+  order: { quantities: {} },
+  details: { time: "", name: "", phone: "", notes: "" },
 };
 
-/** The pickup as typed, or null while no time is picked. */
-function pickupOf(values: OrderFormValues): Pickup | null {
-  return values.time ? { date: PICKUP_DATE, time: values.time } : null;
+/** What the page calls each step (`ORDER_STEPS`). */
+const STEP_LABELS: Record<OrderStep, { es: string; zh: string }> = {
+  pedido: { es: "Pedido", zh: "選擇套餐" },
+  datos: { es: "Retiro y datos", zh: "取餐資料" },
+  pago: { es: "Pago", zh: "付款" },
+};
+
+/** The pickup at the slot picked, or null while none is. */
+function pickupOf(time: string): Pickup | null {
+  return time ? { date: PICKUP_DATE, time } : null;
 }
 
 function validatePhone(value: string): string | undefined {
@@ -200,22 +244,23 @@ function toFieldErrors(error: string | undefined, lang: Lang) {
   return error ? [{ message: localizeMessage(error, lang) }] : undefined;
 }
 
-/** The title of one of the form's cards: "1. Elegí tu pedido", "1. 選擇套餐". */
-function StepTitle({
-  step,
-  es,
-  zh,
-}: {
-  step: number;
-  es: string;
-  zh: string;
-}) {
+/** The title of one of the form's cards. */
+function StepTitle({ es, zh }: { es: string; zh: string }) {
   return (
     <CardTitle className={cn("text-xl", brandText)}>
-      {step}. <Es>{es}</Es>
+      <Es>{es}</Es>
       <Zh>{zh}</Zh>
     </CardTitle>
   );
+}
+
+/** A `<form>`'s `onSubmit` that leaves the submitting to `submit`. */
+function submitWith(submit: () => unknown) {
+  return (event: FormEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    void submit();
+  };
 }
 
 /** Message for a failed `christmasOrders.place` call. */
@@ -371,19 +416,29 @@ function OrdersClosed() {
   );
 }
 
+/**
+ * The order, a step at a time (`ORDER_STEPS`): the combos, then the pickup
+ * and the customer's details, then the order to look over and pay. It is one
+ * form all along, so what was typed stays while the customer goes back and
+ * forth; only the step on screen is rendered.
+ *
+ * The step is in the address (`?paso=`), so the browser's back button goes
+ * to the step before instead of leaving the page with the order half made.
+ */
 function OrderForm() {
   const navigate = useNavigate();
   // Public pages have no Convex provider (see __root.tsx); the router's
   // client sends the action.
   const { convexClient } = Route.useRouteContext();
+  const asked = Route.useSearch().paso ?? "pedido";
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [redirecting, setRedirecting] = useState(false);
   // What the last submit sent, for the WhatsApp link when it failed.
   const [submitted, setSubmitted] = useState(defaultValues);
-  // The summary by the pay button, once it is on the page: the bar that
-  // follows the screen gives way to it.
-  const [summary, setSummary] = useState<HTMLElement | null>(null);
-  const atSummary = useScrolledTo(summary);
+  // The step's own buttons, once they are on the page: the bar that follows
+  // the screen gives way to them.
+  const [stepNav, setStepNav] = useState<HTMLElement | null>(null);
+  const atStepNav = useScrolledTo(stepNav);
 
   // Set once the customer is on their way to an order's page, so an order
   // saved late (see below) doesn't take them away from a newer one.
@@ -433,11 +488,11 @@ function OrderForm() {
       setSubmitted(value);
       setSubmitError(null);
       const order = {
-        name: value.name,
-        phone: value.phone,
-        lines: linesOf(value.quantities),
-        pickupTime: value.time,
-        notes: value.notes || undefined,
+        name: value.details.name,
+        phone: value.details.phone,
+        lines: linesOf(value.order.quantities),
+        pickupTime: value.details.time,
+        notes: value.details.notes || undefined,
       };
       const requestId = requestIdFor(order);
       const request = convexClient.action(api.christmasOrders.place, {
@@ -470,428 +525,587 @@ function OrderForm() {
 
   const values = useStore(form.store, (state) => state.values);
   const isSubmitting = useStore(form.store, (state) => state.isSubmitting);
-  const lines = linesOf(values.quantities);
+  const { details } = values;
+  const lines = linesOf(values.order.quantities);
   const total = orderTotal(lines);
   const busy = isSubmitting || redirecting;
   // For what can't be written twice on the page: placeholders and the
   // messages of the checks.
   const lang = useLang();
 
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        void form.handleSubmit();
-      }}
-      noValidate
-      className="space-y-6"
-    >
-      {/* ----- 1. The order ----- */}
-      <Card className={cardClass}>
-        <CardHeader>
-          <StepTitle step={1} es="Elegí tu pedido" zh="選擇套餐" />
-          <CardDescription className={brandAccent}>
-            <Es>
-              Todos los combos tienen versión vegana al mismo precio. Si
-              querés saber qué cambia,{" "}
-              <WhatsappLink message="¡Hola! Quería consultar por la versión vegana del menú navideño.">
-                consultanos por WhatsApp
-              </WhatsappLink>
-              .
-            </Es>
-            <Zh>
-              所有套餐皆有純素版本，價格相同。想了解差異，歡迎
-              <WhatsappLink message="¡Hola! Quería consultar por la versión vegana del menú navideño.">
-                透過 WhatsApp 詢問
-              </WhatsappLink>
-              。
-            </Zh>
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form.Field
-            name="quantities"
-            validators={{
-              onSubmit: ({ value }) =>
-                linesOf(value).length === 0
-                  ? "Elegí al menos un combo."
-                  : undefined,
-            }}
-          >
-            {(field) => {
-              const error = getErrorMessage(field.state.meta.errors);
-              return (
-                <div className="space-y-4">
-                  {COMBOS.map((combo) => (
-                    <ComboCard
-                      key={combo.id}
-                      combo={combo}
-                      quantities={field.state.value}
-                      onChange={(key, quantity) =>
-                        field.handleChange({
-                          ...field.state.value,
-                          [key]: quantity,
-                        })
-                      }
-                    />
-                  ))}
-                  {error && (
-                    <p role="alert" className={errorTextClass}>
-                      {localizeMessage(error, lang)}
-                    </p>
-                  )}
-                </div>
-              );
-            }}
-          </form.Field>
-        </CardContent>
-      </Card>
+  // An address can ask for a step the form isn't ready for: a link to
+  // `?paso=pago`, or a reload, which empties the form. Then the form shows
+  // the furthest step it can, and the address follows it.
+  const furthest = furthestStep({ lines, ...details });
+  const step = stepToShow(asked, furthest);
+  useEffect(() => {
+    if (asked !== step) void goTo(step, { replace: true });
+  }, [asked, step]);
 
-      {/* ----- 2. Pickup ----- */}
-      <Card className={cardClass}>
-        <CardHeader>
-          <StepTitle step={2} es="Retiro" zh="取餐" />
-          <CardDescription className={brandAccent}>
-            <Es>
-              Todos los pedidos se retiran el {formatLongDate(PICKUP_DATE)},{" "}
-              {PICKUP_HOURS}, en{" "}
-            </Es>
-            <Zh>
-              所有訂單皆於 {formatLongDateZh(PICKUP_DATE)} {PICKUP_HOURS_ZH}{" "}
-              到店取餐：
-            </Zh>
-            <a
-              href={RESTAURANT_MAPS_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline underline-offset-2"
+  /** Opens `next` as a new entry in the history, for the back button. */
+  function goTo(next: OrderStep, { replace = false } = {}) {
+    return navigate({
+      to: "/navidad",
+      search: next === "pedido" ? {} : { paso: next },
+      replace,
+      // The router would go to the top of the page, which is its header;
+      // the step's own top is brought into view below.
+      resetScroll: false,
+    });
+  }
+
+  // A new step starts at its top, like a new page, and a screen reader says
+  // which one it is.
+  const stepTop = useRef<HTMLDivElement>(null);
+  const stepHeading = useRef<HTMLHeadingElement>(null);
+  const shownStep = useRef(step);
+  useEffect(() => {
+    if (shownStep.current === step) return;
+    shownStep.current = step;
+    stepHeading.current?.focus({ preventScroll: true });
+    stepTop.current?.scrollIntoView();
+  }, [step]);
+
+  /** After a "Continuar" that found something wrong: to the first such field. */
+  function focusFirstInvalid() {
+    for (const id of ["time", "name", "phone"] as const) {
+      if (form.getFieldMeta(`details.${id}`)?.isValid === false) {
+        document.getElementById(id)?.focus();
+        return;
+      }
+    }
+  }
+
+  const stepNumber = ORDER_STEPS.indexOf(step) + 1;
+
+  return (
+    <div className="space-y-6">
+      <div ref={stepTop} className="scroll-mt-6">
+        <h2 ref={stepHeading} tabIndex={-1} className="sr-only">
+          <Es>
+            Paso {stepNumber} de {ORDER_STEPS.length}: {STEP_LABELS[step].es}
+          </Es>
+          <Zh>
+            步驟 {stepNumber}／{ORDER_STEPS.length}：{STEP_LABELS[step].zh}
+          </Zh>
+        </h2>
+        <Stepper
+          step={step}
+          furthest={furthest}
+          locked={busy}
+          onGo={(next) => void goTo(next)}
+        />
+      </div>
+
+      {/* ----- 1. The order ----- */}
+      {step === "pedido" && (
+        <form.FormGroup name="order" onGroupSubmit={() => goTo("datos")}>
+          {(group) => (
+            <form
+              id={STEP_FORM_ID}
+              onSubmit={submitWith(group.handleSubmit)}
+              noValidate
             >
-              {RESTAURANT_ADDRESS}
-            </a>
-            <Es>.</Es>
-            <Zh>。</Zh>
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form.Field
-            name="time"
-            validators={{
-              // The empty check is left to submit.
-              onChange: ({ value }) =>
-                value ? validatePickupTime(value) : undefined,
-              onSubmit: ({ value }) => validatePickupTime(value),
-            }}
-          >
-            {(field) => {
-              const error = getErrorMessage(field.state.meta.errors);
-              return (
-                <Field data-invalid={Boolean(error)}>
-                  <FieldLabel htmlFor={field.name} className={labelClass}>
-                    <Clock className="size-4" aria-hidden="true" />
-                    <Es>Horario</Es>
-                    <Zh className={labelZhClass}>取餐時間</Zh>
-                  </FieldLabel>
-                  <Select
-                    value={field.state.value}
-                    onValueChange={(value) => {
-                      if (value === null) return;
-                      field.handleChange(value);
+              <Card className={cardClass}>
+                <CardHeader>
+                  <StepTitle es="Elegí tu pedido" zh="選擇套餐" />
+                  <CardDescription className={brandAccent}>
+                    <Es>
+                      Todos los combos tienen versión vegana al mismo precio.
+                      Si querés saber qué cambia,{" "}
+                      <WhatsappLink message="¡Hola! Quería consultar por la versión vegana del menú navideño.">
+                        consultanos por WhatsApp
+                      </WhatsappLink>
+                      .
+                    </Es>
+                    <Zh>
+                      所有套餐皆有純素版本，價格相同。想了解差異，歡迎
+                      <WhatsappLink message="¡Hola! Quería consultar por la versión vegana del menú navideño.">
+                        透過 WhatsApp 詢問
+                      </WhatsappLink>
+                      。
+                    </Zh>
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-5">
+                  <form.Field
+                    name="order.quantities"
+                    validators={{
+                      onSubmit: ({ value }) => validateLines(linesOf(value)),
                     }}
                   >
-                    <SelectTrigger
-                      id={field.name}
-                      onBlur={field.handleBlur}
-                      aria-invalid={Boolean(error)}
-                      aria-describedby={error ? "time-error" : undefined}
-                      className={cn(fieldClass, error && fieldErrorClass)}
-                    >
-                      <SelectValue>
-                        {field.state.value
-                          ? `${field.state.value} hs`
-                          : lang === "zh"
-                            ? "請選擇時間"
-                            : "Elegí el horario"}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {PICKUP_SLOTS.map((slot) => (
-                        <SelectItem key={slot} value={slot}>
-                          {slot} hs
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <FieldError
-                    id="time-error"
-                    className={errorTextClass}
-                    errors={toFieldErrors(error, lang)}
-                  />
-                  {!error && (
-                    <FieldDescription className={hintClass}>
-                      <Es>Tu pedido va a estar listo a esa hora.</Es>
-                      <Zh>餐點將於該時間備妥。</Zh>
-                    </FieldDescription>
-                  )}
-                </Field>
-              );
-            }}
-          </form.Field>
-        </CardContent>
-      </Card>
+                    {(field) => {
+                      const error = getErrorMessage(field.state.meta.errors);
+                      return (
+                        <div className="space-y-4">
+                          {COMBOS.map((combo) => (
+                            <ComboCard
+                              key={combo.id}
+                              combo={combo}
+                              quantities={field.state.value}
+                              onChange={(key, quantity) =>
+                                field.handleChange({
+                                  ...field.state.value,
+                                  [key]: quantity,
+                                })
+                              }
+                            />
+                          ))}
+                          {error && (
+                            <p role="alert" className={errorTextClass}>
+                              {localizeMessage(error, lang)}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    }}
+                  </form.Field>
+                  <div ref={setStepNav}>
+                    <ContinueButton />
+                  </div>
+                </CardContent>
+              </Card>
+            </form>
+          )}
+        </form.FormGroup>
+      )}
 
-      {/* ----- 3. Contact ----- */}
-      <Card className={cardClass}>
-        <CardHeader>
-          <StepTitle step={3} es="Tus datos" zh="聯絡資料" />
-        </CardHeader>
-        <CardContent>
-          <FieldGroup>
-            <form.Field
-              name="name"
-              validators={{
-                onChange: ({ value }) => validateName(value),
-                onSubmit: ({ value }) => validateName(value),
-              }}
+      {/* ----- 2. Pickup and contact ----- */}
+      {step === "datos" && (
+        <form.FormGroup
+          name="details"
+          onGroupSubmit={() => goTo("pago")}
+          onGroupSubmitInvalid={focusFirstInvalid}
+        >
+          {(group) => (
+            <form
+              id={STEP_FORM_ID}
+              onSubmit={submitWith(group.handleSubmit)}
+              noValidate
+              className="space-y-6"
             >
-              {(field) => {
-                const error = getErrorMessage(field.state.meta.errors);
-                return (
-                  <Field data-invalid={Boolean(error)}>
-                    <FieldLabel htmlFor={field.name} className={labelClass}>
-                      <User className="size-4" aria-hidden="true" />
-                      <Es>Nombre</Es>
-                      <Zh className={labelZhClass}>姓名</Zh>
-                    </FieldLabel>
-                    <Input
-                      id={field.name}
-                      name={field.name}
-                      type="text"
-                      autoComplete="name"
-                      required
-                      maxLength={NAME_MAX_LENGTH}
-                      value={field.state.value}
-                      onBlur={field.handleBlur}
-                      onChange={(e) => field.handleChange(e.target.value)}
-                      placeholder={
-                        lang === "zh" ? "例：王小明" : "Ej: María González"
-                      }
-                      aria-invalid={Boolean(error)}
-                      aria-describedby={error ? "name-error" : "name-description"}
-                      className={cn(fieldClass, error && fieldErrorClass)}
-                    />
-                    <FieldError
-                      id="name-error"
-                      className={errorTextClass}
-                      errors={toFieldErrors(error, lang)}
-                    />
-                    {!error && (
-                      <FieldDescription id="name-description" className={hintClass}>
-                        <Es>El pedido se retira a este nombre.</Es>
-                        <Zh>取餐時請報此姓名。</Zh>
-                      </FieldDescription>
-                    )}
-                  </Field>
-                );
-              }}
-            </form.Field>
-
-            <form.Field
-              name="phone"
-              validators={{
-                // Don't flag a half-typed number; check once the customer
-                // leaves the field, then live while they fix it.
-                onChange: ({ value, fieldApi }) =>
-                  fieldApi.state.meta.isBlurred
-                    ? validatePhone(value)
-                    : undefined,
-                onBlur: ({ value }) => validatePhone(value),
-                onSubmit: ({ value }) => validatePhone(value),
-              }}
-            >
-              {(field) => {
-                const error = getErrorMessage(field.state.meta.errors);
-                const normalized = normalizeWhatsappNumber(field.state.value);
-                return (
-                  <Field data-invalid={Boolean(error)}>
-                    <FieldLabel htmlFor={field.name} className={labelClass}>
-                      <Smartphone className="size-4" aria-hidden="true" />
-                      WhatsApp
-                    </FieldLabel>
-                    <Input
-                      id={field.name}
-                      name={field.name}
-                      type="tel"
-                      inputMode="tel"
-                      autoComplete="tel"
-                      required
-                      maxLength={25}
-                      value={field.state.value}
-                      onBlur={field.handleBlur}
-                      onChange={(e) => field.handleChange(e.target.value)}
-                      placeholder={
-                        lang === "zh" ? "例：11 2884-5383" : "Ej: 11 2884-5383"
-                      }
-                      aria-invalid={Boolean(error)}
-                      aria-describedby={
-                        error ? "phone-error" : "phone-description"
-                      }
-                      className={cn(fieldClass, error && fieldErrorClass)}
-                    />
-                    <FieldError
-                      id="phone-error"
-                      className={errorTextClass}
-                      errors={toFieldErrors(error, lang)}
-                    />
-                    {!error && (
-                      <FieldDescription
-                        id="phone-description"
-                        className={hintClass}
-                      >
-                        <Es>
-                          {normalized.ok
-                            ? `Te mandamos los avisos del pedido al ${formatWhatsappNumber(normalized.e164)}.`
-                            : "Te mandamos los avisos del pedido a este número."}
-                        </Es>
-                        <Zh>
-                          {normalized.ok
-                            ? `訂單通知將傳送至 ${formatWhatsappNumber(normalized.e164)}。`
-                            : "訂單通知將傳送至此號碼。"}
-                        </Zh>
-                      </FieldDescription>
-                    )}
-                  </Field>
-                );
-              }}
-            </form.Field>
-
-            <form.Field name="notes">
-              {(field) => (
-                <Field>
-                  <FieldLabel htmlFor={field.name} className={labelClass}>
-                    <NotebookPen className="size-4" aria-hidden="true" />
+              <Card className={cardClass}>
+                <CardHeader>
+                  <StepTitle es="Retiro" zh="取餐" />
+                  <CardDescription className={brandAccent}>
                     <Es>
-                      Notas{" "}
-                      <span className="font-normal normal-case opacity-70">
-                        (opcional)
-                      </span>
+                      Todos los pedidos se retiran el{" "}
+                      {formatLongDate(PICKUP_DATE)}, {PICKUP_HOURS}, en{" "}
                     </Es>
-                    <Zh className={labelZhClass}>
-                      備註<span className="font-normal opacity-70">（選填）</span>
+                    <Zh>
+                      所有訂單皆於 {formatLongDateZh(PICKUP_DATE)}{" "}
+                      {PICKUP_HOURS_ZH} 到店取餐：
                     </Zh>
-                  </FieldLabel>
-                  <Textarea
-                    id={field.name}
-                    name={field.name}
-                    rows={3}
-                    maxLength={NOTES_MAX_LENGTH}
-                    value={field.state.value}
-                    onBlur={field.handleBlur}
-                    onChange={(e) => field.handleChange(e.target.value)}
-                    placeholder={
-                      lang === "zh"
-                        ? "過敏、代領人等"
-                        : "Alergias, quién lo pasa a buscar, etc."
-                    }
-                    className={cn(fieldClass, "resize-none")}
-                  />
-                </Field>
-              )}
-            </form.Field>
-          </FieldGroup>
-        </CardContent>
-      </Card>
+                    <AddressLink />
+                    <Es>.</Es>
+                    <Zh>。</Zh>
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form.Field
+                    name="details.time"
+                    validators={{
+                      // The empty check is left to "Continuar".
+                      onChange: ({ value }) =>
+                        value ? validatePickupTime(value) : undefined,
+                      onSubmit: ({ value }) => validatePickupTime(value),
+                    }}
+                  >
+                    {(field) => {
+                      const error = getErrorMessage(field.state.meta.errors);
+                      return (
+                        <Field data-invalid={Boolean(error)}>
+                          <FieldLabel htmlFor="time" className={labelClass}>
+                            <Clock className="size-4" aria-hidden="true" />
+                            <Es>Horario</Es>
+                            <Zh className={labelZhClass}>取餐時間</Zh>
+                          </FieldLabel>
+                          <Select
+                            value={field.state.value}
+                            onValueChange={(value) => {
+                              if (value === null) return;
+                              field.handleChange(value);
+                            }}
+                          >
+                            <SelectTrigger
+                              id="time"
+                              onBlur={field.handleBlur}
+                              aria-invalid={Boolean(error)}
+                              aria-describedby={error ? "time-error" : undefined}
+                              className={cn(fieldClass, error && fieldErrorClass)}
+                            >
+                              <SelectValue>
+                                {field.state.value
+                                  ? `${field.state.value} hs`
+                                  : lang === "zh"
+                                    ? "請選擇時間"
+                                    : "Elegí el horario"}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectContent>
+                              {PICKUP_SLOTS.map((slot) => (
+                                <SelectItem key={slot} value={slot}>
+                                  {slot} hs
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <FieldError
+                            id="time-error"
+                            className={errorTextClass}
+                            errors={toFieldErrors(error, lang)}
+                          />
+                          {!error && (
+                            <FieldDescription className={hintClass}>
+                              <Es>Tu pedido va a estar listo a esa hora.</Es>
+                              <Zh>餐點將於該時間備妥。</Zh>
+                            </FieldDescription>
+                          )}
+                        </Field>
+                      );
+                    }}
+                  </form.Field>
+                </CardContent>
+              </Card>
 
-      {/* ----- 4. Payment ----- */}
-      <Card className={cardClass}>
-        <CardHeader>
-          <StepTitle step={4} es="Pago" zh="付款" />
-          <CardDescription className={brandAccent}>
-            <Es>
-              Pagás con Mercado Pago: tarjeta de crédito o débito, o dinero en
-              tu cuenta. Te llevamos a pagar al confirmar, y el pedido queda
-              confirmado cuando recibimos el pago.
-            </Es>
-            <Zh>
-              以 Mercado Pago
-              付款：信用卡、簽帳卡或帳戶餘額皆可。確認後將前往付款頁面，收到款項後訂單即成立。
-            </Zh>
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          <OrderSummary ref={setSummary} lines={lines} total={total} />
+              <Card className={cardClass}>
+                <CardHeader>
+                  <StepTitle es="Tus datos" zh="聯絡資料" />
+                </CardHeader>
+                <CardContent className="space-y-5">
+                  <FieldGroup>
+                    <form.Field
+                      name="details.name"
+                      validators={{
+                        onChange: ({ value }) => validateName(value),
+                        onSubmit: ({ value }) => validateName(value),
+                      }}
+                    >
+                      {(field) => {
+                        const error = getErrorMessage(field.state.meta.errors);
+                        return (
+                          <Field data-invalid={Boolean(error)}>
+                            <FieldLabel htmlFor="name" className={labelClass}>
+                              <User className="size-4" aria-hidden="true" />
+                              <Es>Nombre</Es>
+                              <Zh className={labelZhClass}>姓名</Zh>
+                            </FieldLabel>
+                            <Input
+                              id="name"
+                              name="name"
+                              type="text"
+                              autoComplete="name"
+                              required
+                              maxLength={NAME_MAX_LENGTH}
+                              value={field.state.value}
+                              onBlur={field.handleBlur}
+                              onChange={(e) => field.handleChange(e.target.value)}
+                              placeholder={
+                                lang === "zh" ? "例：王小明" : "Ej: María González"
+                              }
+                              aria-invalid={Boolean(error)}
+                              aria-describedby={
+                                error ? "name-error" : "name-description"
+                              }
+                              className={cn(fieldClass, error && fieldErrorClass)}
+                            />
+                            <FieldError
+                              id="name-error"
+                              className={errorTextClass}
+                              errors={toFieldErrors(error, lang)}
+                            />
+                            {!error && (
+                              <FieldDescription
+                                id="name-description"
+                                className={hintClass}
+                              >
+                                <Es>El pedido se retira a este nombre.</Es>
+                                <Zh>取餐時請報此姓名。</Zh>
+                              </FieldDescription>
+                            )}
+                          </Field>
+                        );
+                      }}
+                    </form.Field>
 
-          {submitError && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-lg border border-[#a13d2a]/30 bg-[#fbeee9]/90 p-3 text-sm text-[#a13d2a]"
-            >
-              <AlertTriangle
-                className="mt-0.5 size-4 shrink-0"
-                aria-hidden="true"
-              />
-              <p>
-                <Zh>{SUBMIT_ERROR_ZH} </Zh>
-                {submitError}{" "}
-                <WhatsappLink
-                  message={typedOrderMessage(
-                    linesOf(submitted.quantities),
-                    pickupOf(submitted),
-                    "La página no me dejó completarlo.",
+                    <form.Field
+                      name="details.phone"
+                      validators={{
+                        // Don't flag a half-typed number; check once the
+                        // customer leaves the field, then live while they
+                        // fix it.
+                        onChange: ({ value, fieldApi }) =>
+                          fieldApi.state.meta.isBlurred
+                            ? validatePhone(value)
+                            : undefined,
+                        onSubmit: ({ value }) => validatePhone(value),
+                      }}
+                      listeners={{
+                        // As a change, not with a check of its own on blur:
+                        // that one's error would stay while they fix the
+                        // number, until they left the field again.
+                        onBlur: ({ fieldApi }) => {
+                          void fieldApi.validate("change");
+                        },
+                      }}
+                    >
+                      {(field) => {
+                        const error = getErrorMessage(field.state.meta.errors);
+                        const normalized = normalizeWhatsappNumber(
+                          field.state.value,
+                        );
+                        return (
+                          <Field data-invalid={Boolean(error)}>
+                            <FieldLabel htmlFor="phone" className={labelClass}>
+                              <Smartphone className="size-4" aria-hidden="true" />
+                              WhatsApp
+                            </FieldLabel>
+                            <Input
+                              id="phone"
+                              name="phone"
+                              type="tel"
+                              inputMode="tel"
+                              autoComplete="tel"
+                              required
+                              maxLength={25}
+                              value={field.state.value}
+                              onBlur={field.handleBlur}
+                              onChange={(e) => field.handleChange(e.target.value)}
+                              placeholder={
+                                lang === "zh"
+                                  ? "例：11 2884-5383"
+                                  : "Ej: 11 2884-5383"
+                              }
+                              aria-invalid={Boolean(error)}
+                              aria-describedby={
+                                error ? "phone-error" : "phone-description"
+                              }
+                              className={cn(fieldClass, error && fieldErrorClass)}
+                            />
+                            <FieldError
+                              id="phone-error"
+                              className={errorTextClass}
+                              errors={toFieldErrors(error, lang)}
+                            />
+                            {!error && (
+                              <FieldDescription
+                                id="phone-description"
+                                className={hintClass}
+                              >
+                                <Es>
+                                  {normalized.ok
+                                    ? `Te mandamos los avisos del pedido al ${formatWhatsappNumber(normalized.e164)}.`
+                                    : "Te mandamos los avisos del pedido a este número."}
+                                </Es>
+                                <Zh>
+                                  {normalized.ok
+                                    ? `訂單通知將傳送至 ${formatWhatsappNumber(normalized.e164)}。`
+                                    : "訂單通知將傳送至此號碼。"}
+                                </Zh>
+                              </FieldDescription>
+                            )}
+                          </Field>
+                        );
+                      }}
+                    </form.Field>
+
+                    <form.Field name="details.notes">
+                      {(field) => (
+                        <Field>
+                          <FieldLabel htmlFor="notes" className={labelClass}>
+                            <NotebookPen className="size-4" aria-hidden="true" />
+                            <Es>
+                              Notas{" "}
+                              <span className="font-normal normal-case opacity-70">
+                                (opcional)
+                              </span>
+                            </Es>
+                            <Zh className={labelZhClass}>
+                              備註
+                              <span className="font-normal opacity-70">
+                                （選填）
+                              </span>
+                            </Zh>
+                          </FieldLabel>
+                          <Textarea
+                            id="notes"
+                            name="notes"
+                            rows={3}
+                            maxLength={NOTES_MAX_LENGTH}
+                            value={field.state.value}
+                            onBlur={field.handleBlur}
+                            onChange={(e) => field.handleChange(e.target.value)}
+                            placeholder={
+                              lang === "zh"
+                                ? "過敏、代領人等"
+                                : "Alergias, quién lo pasa a buscar, etc."
+                            }
+                            className={cn(fieldClass, "resize-none")}
+                          />
+                        </Field>
+                      )}
+                    </form.Field>
+                  </FieldGroup>
+                  <div ref={setStepNav} className="space-y-2">
+                    <ContinueButton />
+                    <BackButton onClick={() => void goTo("pedido")} />
+                  </div>
+                </CardContent>
+              </Card>
+            </form>
+          )}
+        </form.FormGroup>
+      )}
+
+      {/* ----- 3. Review and payment ----- */}
+      {step === "pago" && (
+        <form onSubmit={submitWith(form.handleSubmit)} noValidate>
+          <Card className={cardClass}>
+            <CardHeader>
+              <StepTitle es="Revisá y pagá" zh="確認並付款" />
+              <CardDescription className={brandAccent}>
+                <Es>
+                  Pagás con Mercado Pago: tarjeta de crédito o débito, o
+                  dinero en tu cuenta. Te llevamos a pagar al confirmar, y el
+                  pedido queda confirmado cuando recibimos el pago.
+                </Es>
+                <Zh>
+                  以 Mercado Pago
+                  付款：信用卡、簽帳卡或帳戶餘額皆可。確認後將前往付款頁面，收到款項後訂單即成立。
+                </Zh>
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-5">
+              <ReviewSection
+                es="Tu pedido"
+                zh="您的訂單"
+                locked={busy}
+                onEdit={() => void goTo("pedido")}
+              >
+                <OrderLines lines={lines} className={brandText} />
+                <p
+                  className={cn(
+                    "mt-2 flex justify-between border-t border-[#7c6344]/15 pt-2 text-base font-bold",
+                    brandText,
                   )}
                 >
-                  <Es>Abrir el chat de WhatsApp</Es>
-                  <Zh>開啟 WhatsApp 對話</Zh>
-                </WhatsappLink>
-              </p>
-            </div>
-          )}
+                  <span>
+                    <Es>Total</Es>
+                    <Zh>總計</Zh>
+                  </span>
+                  <span className="tabular-nums">{formatPrice(total)}</span>
+                </p>
+              </ReviewSection>
 
-          <button
-            type="submit"
-            disabled={busy}
-            className={cn(
-              buttonVariants(),
-              "h-11 w-full gap-2 bg-[#5a4830] px-4 text-base font-semibold text-white shadow-md transition-colors hover:bg-[#4a3b27] focus-visible:ring-[#7c6344]/40",
-            )}
-          >
-            {busy ? (
-              <Loader2 className="size-5 animate-spin" aria-hidden="true" />
-            ) : (
-              <ShoppingBag className="size-5" aria-hidden="true" />
-            )}
-            <Es>
-              {redirecting
-                ? "Abriendo Mercado Pago…"
-                : isSubmitting
-                  ? "Guardando el pedido…"
-                  : total > 0
-                    ? `Ir a pagar ${formatPrice(total)}`
-                    : "Ir a pagar"}
-            </Es>
-            <Zh>
-              {redirecting
-                ? "正在開啟 Mercado Pago…"
-                : isSubmitting
-                  ? "正在儲存訂單…"
-                  : total > 0
-                    ? `前往付款 ${formatPrice(total)}`
-                    : "前往付款"}
-            </Zh>
-          </button>
+              <ReviewSection
+                es="Retiro y datos"
+                zh="取餐資料"
+                locked={busy}
+                onEdit={() => void goTo("datos")}
+              >
+                <dl className={cn("space-y-1.5", brandText)}>
+                  <ReviewRow icon={Clock} es="Retiro" zh="取餐">
+                    <Es>
+                      {formatPickup({ date: PICKUP_DATE, time: details.time })}
+                    </Es>
+                    <Zh>
+                      {formatLongDateZh(PICKUP_DATE)} {details.time}
+                    </Zh>
+                    <span className="block text-xs text-[#7c6344]">
+                      <AddressLink />
+                    </span>
+                  </ReviewRow>
+                  <ReviewRow icon={User} es="Nombre" zh="姓名">
+                    {details.name.trim()}
+                  </ReviewRow>
+                  <ReviewRow icon={Smartphone} es="WhatsApp" zh="WhatsApp">
+                    {formatTypedPhone(details.phone)}
+                  </ReviewRow>
+                  {details.notes.trim() && (
+                    <ReviewRow icon={NotebookPen} es="Notas" zh="備註">
+                      <span className="whitespace-pre-wrap">
+                        {details.notes.trim()}
+                      </span>
+                    </ReviewRow>
+                  )}
+                </dl>
+              </ReviewSection>
 
-          <p className="text-center text-xs text-[#7c6344]/70">
-            <Es>
-              Al hacer el pedido, aceptás recibir por WhatsApp la confirmación
-              y los avisos sobre tu pedido.
-            </Es>
-            <Zh>送出訂單即表示您同意透過 WhatsApp 接收訂單確認與通知。</Zh>
-          </p>
-        </CardContent>
-      </Card>
+              {submitError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-lg border border-[#a13d2a]/30 bg-[#fbeee9]/90 p-3 text-sm text-[#a13d2a]"
+                >
+                  <AlertTriangle
+                    className="mt-0.5 size-4 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <p>
+                    <Zh>{SUBMIT_ERROR_ZH} </Zh>
+                    {submitError}{" "}
+                    <WhatsappLink
+                      message={typedOrderMessage(
+                        linesOf(submitted.order.quantities),
+                        pickupOf(submitted.details.time),
+                        "La página no me dejó completarlo.",
+                      )}
+                    >
+                      <Es>Abrir el chat de WhatsApp</Es>
+                      <Zh>開啟 WhatsApp 對話</Zh>
+                    </WhatsappLink>
+                  </p>
+                </div>
+              )}
 
-      <OrderBar lines={lines} total={total} shown={lines.length > 0 && !atSummary} />
-    </form>
+              <div className="space-y-2">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className={primaryButtonClass}
+                >
+                  {busy ? (
+                    <Loader2 className="size-5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <ShoppingBag className="size-5" aria-hidden="true" />
+                  )}
+                  <Es>
+                    {redirecting
+                      ? "Abriendo Mercado Pago…"
+                      : isSubmitting
+                        ? "Guardando el pedido…"
+                        : `Ir a pagar ${formatPrice(total)}`}
+                  </Es>
+                  <Zh>
+                    {redirecting
+                      ? "正在開啟 Mercado Pago…"
+                      : isSubmitting
+                        ? "正在儲存訂單…"
+                        : `前往付款 ${formatPrice(total)}`}
+                  </Zh>
+                </button>
+                <p className="text-center text-xs text-[#7c6344]/70">
+                  <Es>
+                    Al hacer el pedido, aceptás recibir por WhatsApp la
+                    confirmación y los avisos sobre tu pedido.
+                  </Es>
+                  <Zh>送出訂單即表示您同意透過 WhatsApp 接收訂單確認與通知。</Zh>
+                </p>
+                <BackButton
+                  disabled={busy}
+                  onClick={() => void goTo("datos")}
+                />
+              </div>
+            </CardContent>
+          </Card>
+        </form>
+      )}
+
+      <OrderBar
+        lines={lines}
+        total={total}
+        shown={step !== "pago" && lines.length > 0 && !atStepNav}
+      />
+    </div>
   );
 }
 
@@ -899,13 +1113,241 @@ function OrderForm() {
  * Pieces
  * ------------------------------------------------------------------------ */
 
+/**
+ * Where the customer is in the order. The other steps they could be at with
+ * what they have typed are buttons; the ones further on wait for
+ * "Continuar", which checks the step first.
+ */
+function Stepper({
+  step,
+  furthest,
+  locked,
+  onGo,
+}: {
+  step: OrderStep;
+  /** `furthestStep`. */
+  furthest: OrderStep;
+  /** While the order is being sent. */
+  locked: boolean;
+  onGo: (step: OrderStep) => void;
+}) {
+  const lang = useLang();
+  const current = ORDER_STEPS.indexOf(step);
+  const reach = ORDER_STEPS.indexOf(furthest);
+  const itemClass =
+    "relative z-10 flex flex-col items-center gap-1.5 px-1 text-center";
+  return (
+    <nav aria-label={lang === "zh" ? "訂購步驟" : "Pasos del pedido"}>
+      <ol className="flex">
+        {ORDER_STEPS.map((id, index) => {
+          const ahead = index > current;
+          const item = (
+            <>
+              <span
+                className={cn(
+                  "flex size-8 items-center justify-center rounded-full text-sm font-semibold tabular-nums",
+                  ahead
+                    ? "border border-[#7c6344]/40 bg-[#f7f1e2] text-[#7c6344]"
+                    : "bg-[#5a4830] text-white",
+                  index === current && "ring-4 ring-[#5a4830]/15",
+                )}
+              >
+                {index < current ? (
+                  <Check className="size-4" aria-hidden="true" />
+                ) : (
+                  index + 1
+                )}
+              </span>
+              <span
+                className={cn(
+                  "text-xs sm:text-sm",
+                  index === current
+                    ? cn("font-semibold", brandText)
+                    : brandAccent,
+                )}
+              >
+                <Es>{STEP_LABELS[id].es}</Es>
+                <Zh>{STEP_LABELS[id].zh}</Zh>
+              </span>
+            </>
+          );
+          return (
+            <li
+              key={id}
+              aria-current={index === current ? "step" : undefined}
+              className="relative flex flex-1 justify-center"
+            >
+              {/* The line from the step before, under both circles. */}
+              {index > 0 && (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "absolute top-4 right-1/2 h-0.5 w-full -translate-y-1/2",
+                    ahead ? "bg-[#7c6344]/25" : "bg-[#5a4830]",
+                  )}
+                />
+              )}
+              {index !== current && index <= reach ? (
+                <button
+                  type="button"
+                  disabled={locked}
+                  onClick={() => onGo(id)}
+                  className={cn(
+                    itemClass,
+                    "rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[#7c6344]/50 disabled:cursor-not-allowed",
+                  )}
+                >
+                  {item}
+                </button>
+              ) : (
+                <span className={itemClass}>{item}</span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
+/** A step's way on to the next one: it submits the step's form. */
+function ContinueButton() {
+  return (
+    <button type="submit" className={primaryButtonClass}>
+      <Es>Continuar</Es>
+      <Zh>下一步</Zh>
+      <ArrowRight className="size-5" aria-hidden="true" />
+    </button>
+  );
+}
+
+/** Back to the step before, under the step's main button. */
+function BackButton({
+  onClick,
+  disabled,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={cn(
+        buttonVariants({ variant: "ghost" }),
+        "h-10 w-full gap-1.5 text-sm font-medium text-[#7c6344] hover:bg-[#7c6344]/10 hover:text-[#5a4830] focus-visible:ring-[#7c6344]/40",
+      )}
+    >
+      <ArrowLeft className="size-4" aria-hidden="true" />
+      <Es>Volver</Es>
+      <Zh>上一步</Zh>
+    </button>
+  );
+}
+
+/** The restaurant's address, which opens its map. */
+function AddressLink() {
+  return (
+    <a
+      href={RESTAURANT_MAPS_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="underline underline-offset-2"
+    >
+      {RESTAURANT_ADDRESS}
+    </a>
+  );
+}
+
+/** The number as WhatsApp will get it. */
+function formatTypedPhone(value: string): string {
+  const result = normalizeWhatsappNumber(value);
+  return result.ok ? formatWhatsappNumber(result.e164) : value;
+}
+
+/**
+ * Part of the order to look over before paying, with the way back to the
+ * step that asked for it.
+ */
+function ReviewSection({
+  es,
+  zh,
+  locked,
+  onEdit,
+  children,
+}: {
+  es: string;
+  zh: string;
+  /** While the order is being sent. */
+  locked: boolean;
+  onEdit: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section className="rounded-lg border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-3 text-sm">
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <h3
+          className={cn(
+            "text-xs font-semibold uppercase tracking-wide",
+            brandAccent,
+          )}
+        >
+          <Es>{es}</Es>
+          <Zh className={labelZhClass}>{zh}</Zh>
+        </h3>
+        <button
+          type="button"
+          disabled={locked}
+          onClick={onEdit}
+          className="rounded-sm text-sm font-medium text-[#7c6344] underline underline-offset-2 outline-none hover:text-[#5a4830] focus-visible:ring-2 focus-visible:ring-[#7c6344]/50 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Es>
+            Cambiar<span className="sr-only">: {es.toLowerCase()}</span>
+          </Es>
+          <Zh>
+            修改<span className="sr-only">：{zh}</span>
+          </Zh>
+        </button>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function ReviewRow({
+  icon: Icon,
+  es,
+  zh,
+  children,
+}: {
+  icon: typeof Clock;
+  es: string;
+  zh: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex items-start gap-2">
+      <Icon
+        className="mt-0.5 size-4 shrink-0 text-[#7c6344]"
+        aria-hidden="true"
+      />
+      <dt className="w-20 shrink-0 text-[#7c6344]">
+        <Es>{es}</Es>
+        <Zh>{zh}</Zh>
+      </dt>
+      <dd className="min-w-0 wrap-anywhere">{children}</dd>
+    </div>
+  );
+}
+
 function ComboCard({
   combo,
   quantities,
   onChange,
 }: {
   combo: (typeof COMBOS)[number];
-  quantities: OrderFormValues["quantities"];
+  quantities: OrderFormValues["order"]["quantities"];
   onChange: (key: LineKey, quantity: number) => void;
 }) {
   const headingId = `combo-${combo.id}`;
@@ -1075,51 +1517,10 @@ function OrderLines({ lines, className }: { lines: OrderLine[]; className?: stri
   );
 }
 
-function OrderSummary({
-  ref,
-  lines,
-  total,
-}: {
-  ref: (element: HTMLElement | null) => void;
-  lines: OrderLine[];
-  total: number;
-}) {
-  const lang = useLang();
-  if (lines.length === 0) return null;
-  return (
-    <section
-      ref={ref}
-      aria-label={lang === "zh" ? "您的訂單" : "Tu pedido"}
-      className="rounded-lg border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-3 text-sm"
-    >
-      <OrderLines lines={lines} className={brandText} />
-      <p
-        className={cn(
-          "mt-2 flex justify-between border-t border-[#7c6344]/15 pt-2 text-base font-bold",
-          brandText,
-        )}
-      >
-        <span>
-          <Es>Total</Es>
-          <Zh>總計</Zh>
-        </span>
-        <span className="tabular-nums">{formatPrice(total)}</span>
-      </p>
-      <p className="mt-1 flex items-center gap-1.5 text-xs text-[#7c6344]">
-        <MapPin className="size-3.5 shrink-0" aria-hidden="true" />
-        <span>
-          <Es>Retiro en el local, {RESTAURANT_ADDRESS}.</Es>
-          <Zh>到店取餐：{RESTAURANT_ADDRESS}</Zh>
-        </span>
-      </p>
-    </section>
-  );
-}
-
 /**
- * The running total, pinned to the bottom of the screen while the customer
- * is above the summary: the combos are at the top of a long form and the
- * summary at its end. It opens to show what the total adds up.
+ * The running total and the way on to the next step, pinned to the bottom
+ * of the screen while the customer is above the step's own "Continuar": the
+ * combos make a long list. It opens to show what the total adds up.
  */
 function OrderBar({
   lines,
@@ -1174,29 +1575,40 @@ function OrderBar({
             <OrderLines lines={lines} />
           </div>
         )}
-        <button
-          type="button"
-          onClick={() => setOpen(!open)}
-          aria-expanded={open}
-          aria-controls="order-bar-lines"
-          className="flex min-h-12 w-full items-center justify-between gap-3 px-4 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset"
-        >
-          <span className="text-base font-semibold tabular-nums">
-            <Es>
-              {combos} {combos === 1 ? "combo" : "combos"}
-            </Es>
-            <Zh>{combos} 份套餐</Zh> · {formatPrice(total)}
-          </span>
-          <span className="flex shrink-0 items-center gap-1 text-sm text-white/85">
-            <Es>{open ? "Ocultar" : "Ver pedido"}</Es>
-            <Zh>{open ? "收起" : "查看訂單"}</Zh>
+        <div className="flex items-center gap-1 pr-1.5">
+          <button
+            type="button"
+            onClick={() => setOpen(!open)}
+            aria-expanded={open}
+            aria-controls="order-bar-lines"
+            className="flex min-h-12 min-w-0 flex-1 items-center gap-1.5 py-2 pr-1 pl-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset"
+          >
+            <span className="text-base font-semibold tabular-nums">
+              <Es>
+                {combos} {combos === 1 ? "combo" : "combos"}
+              </Es>
+              <Zh>{combos} 份套餐</Zh> · {formatPrice(total)}
+            </span>
             {open ? (
-              <ChevronDown className="size-4" aria-hidden="true" />
+              <ChevronDown className="size-4 shrink-0" aria-hidden="true" />
             ) : (
-              <ChevronUp className="size-4" aria-hidden="true" />
+              <ChevronUp className="size-4 shrink-0" aria-hidden="true" />
             )}
-          </span>
-        </button>
+            <span className="sr-only">
+              <Es>{open ? "Ocultar el pedido" : "Ver el pedido"}</Es>
+              <Zh>{open ? "收起訂單" : "查看訂單"}</Zh>
+            </span>
+          </button>
+          <button
+            type="submit"
+            form={STEP_FORM_ID}
+            className="flex h-9 shrink-0 items-center gap-1 rounded-lg bg-white px-3 text-sm font-semibold text-[#5a4830] outline-none transition-colors hover:bg-[#f7f1e2] focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#5a4830]"
+          >
+            <Es>Continuar</Es>
+            <Zh>下一步</Zh>
+            <ArrowRight className="size-4" aria-hidden="true" />
+          </button>
+        </div>
       </section>
     </div>
   );

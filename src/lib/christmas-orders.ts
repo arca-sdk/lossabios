@@ -3,10 +3,17 @@ import {
   formatLine,
   formatPrice,
   lineName,
+  validateLines,
   type ComboId,
   type OrderLine,
 } from "../../convex/lib/christmasMenu";
-import { formatPickup, type Pickup } from "../../convex/lib/christmasPickup";
+import {
+  formatPickup,
+  validatePickupTime,
+  type Pickup,
+} from "../../convex/lib/christmasPickup";
+import { normalizeWhatsappNumber } from "../../convex/lib/phone";
+import { validateName } from "../../convex/lib/reservationRules";
 import type {
   PaymentMethod,
   PaymentStatus,
@@ -33,6 +40,50 @@ export function linesOf(quantities: Partial<Record<LineKey, number>>): OrderLine
       return quantity > 0 ? [{ combo: combo.id, vegan, quantity }] : [];
     }),
   );
+}
+
+/* --------------------------------------------------------------------------
+ * /navidad's steps
+ * ------------------------------------------------------------------------ */
+
+/**
+ * The steps of /navidad, one screen each, as the address names them
+ * (`?paso=datos`): the combos, then the pickup and the customer's details,
+ * then the order to look over and pay.
+ */
+export const ORDER_STEPS = ["pedido", "datos", "pago"] as const;
+export type OrderStep = (typeof ORDER_STEPS)[number];
+
+/** The step an address asks for: the first one when it names none that exists. */
+export function parseOrderStep(value: unknown): OrderStep {
+  return ORDER_STEPS.find((step) => step === value) ?? "pedido";
+}
+
+/**
+ * How far the form can go with what is typed in it: the first step with
+ * something missing or wrong, or the last one when nothing is. The checks
+ * are the fields' own, which are the backend's (`christmasOrders.place`).
+ */
+export function furthestStep(typed: {
+  lines: readonly OrderLine[];
+  time: string;
+  name: string;
+  phone: string;
+}): OrderStep {
+  if (validateLines(typed.lines)) return "pedido";
+  if (
+    validatePickupTime(typed.time) ||
+    validateName(typed.name) ||
+    !normalizeWhatsappNumber(typed.phone).ok
+  ) {
+    return "datos";
+  }
+  return "pago";
+}
+
+/** The step to show when the address asks for `asked`: never past `furthest`. */
+export function stepToShow(asked: OrderStep, furthest: OrderStep): OrderStep {
+  return ORDER_STEPS.indexOf(asked) <= ORDER_STEPS.indexOf(furthest) ? asked : furthest;
 }
 
 /**
