@@ -158,6 +158,7 @@ function ClosuresPage() {
   const save = useMutation({ mutationFn: saveClosure });
   const removeClosure = useConvexMutation(api.bookingClosures.remove);
   const remove = useMutation({ mutationFn: removeClosure });
+  const busy = save.isPending || remove.isPending;
 
   function editValues(changes: Partial<FormValues>) {
     setValues((current) => ({ ...current, ...changes }));
@@ -198,6 +199,9 @@ function ClosuresPage() {
 
   /** Opens `next` in the form, asking first if that loses unsaved changes. */
   function openDate(next: string, { scroll = false } = {}) {
+    // Mid-save, what the date has saved isn't known yet, and switching would
+    // hide whether it worked: as with "Cancelar", the date waits.
+    if (busy) return;
     if (isDirty) {
       setPendingDate({ date: next, scroll });
       setAskDiscard(true);
@@ -257,8 +261,6 @@ function ClosuresPage() {
         reason: submitted.reason,
         note: submitted.note || undefined,
       },
-      // Not called if another date was picked meanwhile (that resets
-      // `save`), so it never marks that date's form as saved.
       { onSuccess: () => setSavedValues(submitted) },
     );
   }
@@ -276,7 +278,6 @@ function ClosuresPage() {
   }
 
   const services = SERVICE_CHOICES[values.serviceChoice].services;
-  const busy = save.isPending || remove.isPending;
   const failed = save.isError || remove.isError;
   const status =
     busy || failed
