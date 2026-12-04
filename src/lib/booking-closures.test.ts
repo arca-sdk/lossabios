@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  MAX_CLOSURE_DAYS,
   closableDays,
   closedSlotMessage,
   closureNotice,
@@ -249,5 +250,17 @@ describe("groupClosures", () => {
       ["2026-12-27"],
       ["2026-12-28"],
     ]);
+  });
+
+  it("ends a run before it spans more days than one save can edit", () => {
+    // Two saves back to back: January to March 2027, then April 1st and 2nd.
+    const runs = groupClosures(
+      closableDays("2027-01-01", "2027-04-02").map((date) => vacation(date)),
+    );
+    expect(runs.map((run) => [run[0].date, run[run.length - 1].date])).toEqual([
+      ["2027-01-01", "2027-03-31"],
+      ["2027-04-01", "2027-04-02"],
+    ]);
+    expect(daysInSpan("2027-01-01", "2027-03-31")).toBe(MAX_CLOSURE_DAYS);
   });
 });

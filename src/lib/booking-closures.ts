@@ -173,7 +173,8 @@ export function sharedClosure<C extends StaffClosure>(
 /**
  * `closures`, sorted by date, in runs of the same closure on consecutive
  * days (a Tuesday in between doesn't break one): a vacation saved at once
- * comes back as one run.
+ * comes back as one run. A run spans `MAX_CLOSURE_DAYS` at most, so picking
+ * it can always edit or remove it.
  */
 export function groupClosures<C extends StaffClosure>(
   closures: readonly C[],
@@ -185,7 +186,8 @@ export function groupClosures<C extends StaffClosure>(
     if (
       last &&
       closure.date === nextClosableDay(last.date) &&
-      sameClosure(last, closure)
+      sameClosure(last, closure) &&
+      daysInSpan(run[0].date, closure.date) <= MAX_CLOSURE_DAYS
     ) {
       run.push(closure);
     } else {
