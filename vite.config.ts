@@ -198,6 +198,7 @@ function devCompression(): Plugin {
         const end = res.end.bind(res) as (...args: unknown[]) => typeof res;
         res.end = ((...args: unknown[]) => {
           const [chunk, encoding] = args;
+          const done = args.find((arg) => typeof arg === "function");
           const type = String(res.getHeader("Content-Type") ?? "");
           const compressible =
             (typeof chunk === "string" || Buffer.isBuffer(chunk)) &&
@@ -213,14 +214,14 @@ function devCompression(): Plugin {
 
           gzip(body, (error, zipped) => {
             if (error) {
-              end(body);
+              end(body, done);
               return;
             }
             const vary = [res.getHeader("Vary"), "Accept-Encoding"];
             res.setHeader("Vary", vary.filter(Boolean).join(", "));
             res.setHeader("Content-Encoding", "gzip");
             res.removeHeader("Content-Length");
-            end(zipped);
+            end(zipped, done);
           });
           return res;
         }) as typeof res.end;
