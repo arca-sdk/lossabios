@@ -86,6 +86,11 @@ WHATSAPP_SEND` after). Setting up templates works either way. `pnpm test` runs
 the unit tests in `src/` and `tests/`, and `pnpm typecheck` type-checks the app
 and the Convex functions.
 
+`vite dev` gzips the modules it serves and leaves the dependencies' source
+maps as separate files (`vite.config.ts`), so a page opened from another
+device (a phone over Tailscale, say) downloads about 2 MB instead of 17 MB
+before it responds. The browser's DevTools still find those maps.
+
 ## Going live
 
 1. **Deploy** as described in *Deploy (Vercel)* below, so production has its
