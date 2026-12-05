@@ -177,6 +177,10 @@ function dependencySourceMapsOnRequest(): Plugin {
 /** What `devCompression` compresses: modules, and the JSON they fetch. */
 const COMPRESSIBLE_TYPE = /^(text\/(javascript|css)|application\/json)\b/;
 
+/** An `Accept-Encoding` that takes gzip: named, and not as `gzip;q=0`. */
+const ACCEPTS_GZIP =
+  /(^|,)\s*gzip\s*(;\s*q=(?!0(\.0*)?\s*(,|$))[^,]*)?(,|$)/i;
+
 /** Smaller than this, a response fits in one packet either way. */
 const COMPRESSION_MIN_BYTES = 1024;
 
@@ -193,7 +197,7 @@ function devCompression(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const accepted = String(req.headers["accept-encoding"] ?? "");
-        if (req.method !== "GET" || !/\bgzip\b/.test(accepted)) return next();
+        if (req.method !== "GET" || !ACCEPTS_GZIP.test(accepted)) return next();
 
         const end = res.end.bind(res) as (...args: unknown[]) => typeof res;
         res.end = ((...args: unknown[]) => {
