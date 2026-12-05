@@ -42,6 +42,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { ChristmasEffect } from "@/components/christmas-effects";
+import { NavidadLink } from "@/components/promos/navidad-promo";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
@@ -652,6 +653,7 @@ function Menu() {
             <CalendarCheck className="size-5" aria-hidden="true" />
             Reservar una mesa
           </Link>
+          <NavidadLink className="mt-4" />
         </header>
 
         {/* ----- Section navigation ----- */}

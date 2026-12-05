@@ -5,7 +5,7 @@ import {
   ORDERS_LAST_DATE,
 } from "../../../convex/lib/christmasPickup";
 import type { Doc } from "../../../convex/_generated/dataModel";
-import { addDays } from "../../../convex/lib/reservationRules";
+import { endOfDay, endOfToday, startOfDay } from "../../lib/restaurant-day";
 import { NavidadPromo } from "./navidad-promo";
 import { NoticePromo } from "./notice-promo";
 
@@ -14,15 +14,18 @@ import { NoticePromo } from "./notice-promo";
  *
  * The orchestrator (`PromoBanner`) picks the first promo of its queue (the
  * staff's notices, then `PROMOS`) that:
- *   - hasn't been dismissed (cookie absent),
+ *   - hasn't been closed (cookie absent),
  *   - is within its optional [startsAt, endsAt] window,
  *   - isn't hidden on the page being shown.
  */
 export type Promo = {
   /** Stable identifier. Used to derive the dismissal cookie name. */
   id: string;
-  /** How long the dismissal cookie should persist. */
-  dismissDays: number;
+  /**
+   * Until when closing it hides it, given when it was closed (the dismissal
+   * cookie expires then).
+   */
+  dismissUntil: (nowMs: number) => Date;
   /** Optional inclusive activation date. */
   startsAt?: Date;
   /** Optional inclusive expiration date. */
@@ -32,16 +35,6 @@ export type Promo = {
   /** Renders the banner content. Must call `onDismiss` to dismiss. */
   render: (onDismiss: () => void) => ReactNode;
 };
-
-/** Midnight that starts `date` in the restaurant (Argentina time, UTC-3). */
-function startOfDay(date: string): Date {
-  return new Date(`${date}T00:00:00-03:00`);
-}
-
-/** The last millisecond of `date` in the restaurant. */
-function endOfDay(date: string): Date {
-  return new Date(startOfDay(addDays(date, 1)).getTime() - 1);
-}
 
 /**
  * /navidad and the order pages under it: whoever is there has already found
@@ -66,16 +59,22 @@ export const PROMOS: Promo[] = [
   // The Christmas take-away menu, in two stretches with a cookie each: while
   // the 2x1 coupon is on offer, and from then until orders close. Closing
   // the first one doesn't silence the second, which says something new.
+  //
+  // Closing either one hides it for the rest of the day, in the restaurant's
+  // calendar: it is back on the next day's visit, a reminder while the
+  // season lasts. Meanwhile /menu keeps a link to /navidad (`NavidadLink`).
+  // Closing used to last 30 days: the coupon's stretch changed its id
+  // (`_v2`) so the cookies set then don't keep hiding it.
   {
-    id: "navidad_2026_cupon",
-    dismissDays: 30,
+    id: "navidad_2026_cupon_v2",
+    dismissUntil: endOfToday,
     endsAt: new Date(startOfDay(COUPON_BEFORE_DATE).getTime() - 1),
     hiddenOn: onChristmasPages,
     render: (onDismiss) => <NavidadPromo coupon onDismiss={onDismiss} />,
   },
   {
     id: "navidad_2026_ultimos_dias",
-    dismissDays: 30,
+    dismissUntil: endOfToday,
     startsAt: startOfDay(COUPON_BEFORE_DATE),
     endsAt: endOfDay(ORDERS_LAST_DATE),
     hiddenOn: onChristmasPages,
@@ -84,8 +83,6 @@ export const PROMOS: Promo[] = [
     ),
   },
 ];
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** What the public pages get of a notice (`notices.current`). */
 export type Notice = Pick<
@@ -97,11 +94,11 @@ export type Notice = Pick<
  * A notice the staff saved in /admin/avisos, as an entry of the queue: shown
  * through its last day, everywhere. Closing it holds until then.
  */
-export function noticePromo(notice: Notice, nowMs: number): Promo {
+export function noticePromo(notice: Notice): Promo {
   const endsAt = endOfDay(notice.endDate);
   return {
     id: `aviso_${notice._id}`,
-    dismissDays: Math.max(1, Math.ceil((endsAt.getTime() - nowMs) / DAY_MS)),
+    dismissUntil: () => endsAt,
     startsAt: startOfDay(notice.startDate),
     endsAt,
     render: (onDismiss) => (

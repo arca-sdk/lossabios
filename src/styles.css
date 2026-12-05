@@ -155,6 +155,12 @@ html[data-lang="zh"] [data-only="es"] {
   display: none;
 }
 
+/* The same for what shows only while Christmas orders are taken
+ * (src/lib/christmas-season.ts). */
+html:not([data-navidad="pedidos"]) [data-only="navidad"] {
+  display: none;
+}
+
 /* --------------------------------------------------------------------------
  * Christmas effects of the public pages (src/components/christmas-effects.tsx).
  * Only `transform` and `opacity` move.

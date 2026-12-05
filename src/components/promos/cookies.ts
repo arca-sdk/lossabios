@@ -2,7 +2,7 @@
  * Cookie helpers for promo dismissal state.
  *
  * Each promo gets its own cookie keyed by its `id`, so dismissal state and
- * dismissal duration are independent per promo.
+ * how long it lasts are independent per promo.
  */
 
 export function cookieFor(promoId: string): string {
@@ -21,10 +21,8 @@ export function readCookie(name: string): string | null {
   return null;
 }
 
-export function writeCookie(name: string, value: string, days: number) {
+export function writeCookie(name: string, value: string, expires: Date) {
   if (typeof document === "undefined") return;
-  const expires = new Date();
-  expires.setTime(expires.getTime() + days * 24 * 60 * 60 * 1000);
   document.cookie = `${name}=${encodeURIComponent(value)}; expires=${expires.toUTCString()}; path=/; SameSite=Lax`;
 }
 
@@ -32,6 +30,7 @@ export function isDismissed(promoId: string): boolean {
   return readCookie(cookieFor(promoId)) === "1";
 }
 
-export function markDismissed(promoId: string, days: number) {
-  writeCookie(cookieFor(promoId), "1", days);
+/** Hides the promo until `until`, when its cookie expires. */
+export function markDismissed(promoId: string, until: Date) {
+  writeCookie(cookieFor(promoId), "1", until);
 }
