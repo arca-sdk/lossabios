@@ -219,7 +219,7 @@ cookies), so the prerendered pages don't hold notices: each page asks
 `/navidad` takes orders of the Christmas menu to pick up at the restaurant:
 three combos (sushi, the Taiwanese menu and a picada), each also in a vegan
 version at the same price. Orders are taken through Monday 21/12 and all
-are picked up on Thursday 24/12, from 15:00 to 17:00 in half-hour slots (the
+are picked up on Thursday 24/12, every half hour from 15:00 to 17:00 (the
 restaurant closes at 15:00 that day; someone stays to hand them out). In
 /admin the staff can give an order any day and time they agree with the
 customer. Until 6/12 the slots started at 11:30; orders placed before then

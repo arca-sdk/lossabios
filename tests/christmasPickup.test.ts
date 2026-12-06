@@ -60,13 +60,13 @@ describe("pickupStartMs", () => {
 });
 
 describe("validatePickupTime", () => {
-  it("offers half hours from 15:00, the last one ending at 17:00", () => {
-    expect(PICKUP_SLOTS).toEqual(["15:00", "15:30", "16:00", "16:30"]);
+  it("offers every half hour from 15:00 to 17:00, both included", () => {
+    expect(PICKUP_SLOTS).toEqual(["15:00", "15:30", "16:00", "16:30", "17:00"]);
     for (const slot of PICKUP_SLOTS) expect(validatePickupTime(slot)).toBeUndefined();
   });
 
   it("refuses times off the list, the morning's among them, and none", () => {
-    for (const time of ["11:00", "11:30", "14:30", "15:15", "17:00", "20:00"]) {
+    for (const time of ["11:00", "11:30", "14:30", "15:15", "17:30", "20:00"]) {
       expect(validatePickupTime(time)).toBe("Elegí un horario de la lista.");
     }
     expect(validatePickupTime("")).toBe("Elegí el horario de retiro.");

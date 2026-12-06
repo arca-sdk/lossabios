@@ -3,9 +3,9 @@
  * taken. Shared by the page and the Convex backend; free of React and of
  * Convex server imports.
  *
- * Customers pick up on Christmas Eve, from 15:00 to 17:00, in half-hour
- * slots: the restaurant closes at 15:00 that day, and someone stays until
- * 17:00 to hand the orders out. Orders are taken up to `ORDERS_LAST_DATE`,
+ * Customers pick up on Christmas Eve, at a time from 15:00 to 17:00 every
+ * half hour, 17:00 included: the restaurant closes at 15:00 that day, and
+ * someone stays to hand the orders out. Orders are taken up to `ORDERS_LAST_DATE`,
  * which gives the kitchen its notice.
  *
  * The staff, in /admin, can set any day and time they agree with the
@@ -38,8 +38,8 @@ export const ORDERS_LAST_DATE = "2026-12-21";
  */
 export const COUPON_BEFORE_DATE = "2026-12-13";
 
-/** The slots customers pick from, each the start of a half hour. */
-export const PICKUP_SLOTS: readonly string[] = ["15:00", "15:30", "16:00", "16:30"];
+/** The times customers pick from, every half hour, the last one at 17:00. */
+export const PICKUP_SLOTS: readonly string[] = ["15:00", "15:30", "16:00", "16:30", "17:00"];
 /** The slots, as the pages say them. */
 export const PICKUP_HOURS = "de 15:00 a 17:00";
 
