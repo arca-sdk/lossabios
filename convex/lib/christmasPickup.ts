@@ -3,21 +3,27 @@
  * taken. Shared by the page and the Convex backend; free of React and of
  * Convex server imports.
  *
- * Every order is picked up on Christmas Eve, from 11:30 to 17:00, in
- * half-hour slots. The restaurant closes at 15:00 that day, and someone
- * stays until 17:00 to hand the orders out. Orders are taken up to
- * `ORDERS_LAST_DATE`, which gives the kitchen its notice.
+ * Customers pick up on Christmas Eve, from 15:00 to 17:00, in half-hour
+ * slots: the restaurant closes at 15:00 that day, and someone stays until
+ * 17:00 to hand the orders out. Orders are taken up to `ORDERS_LAST_DATE`,
+ * which gives the kitchen its notice.
+ *
+ * The staff, in /admin, can set any day and time they agree with the
+ * customer (`validateStaffPickup`). Until 6/12/2026 the customers' slots
+ * started at 11:30; the orders placed before then keep their time, and the
+ * staff can still change them.
  *
  * The closures the staff set in /admin are about tables and don't apply: the
  * orders are handed out even if the dining room is closed that day.
  */
 import {
   RESTAURANT_UTC_OFFSET_MINUTES,
+  STAFF_BOOKING_WINDOW_DAYS,
+  addDays,
   formatLongDate,
   isPastSlot,
   parseISODate,
   restaurantNow,
-  validateStaffDate,
   type RestaurantClock,
 } from "./reservationRules";
 
@@ -32,22 +38,10 @@ export const ORDERS_LAST_DATE = "2026-12-21";
  */
 export const COUPON_BEFORE_DATE = "2026-12-13";
 
-/** Each slot is the start of a half hour; the last one ends at 17:00. */
-export const PICKUP_SLOTS: readonly string[] = [
-  "11:30",
-  "12:00",
-  "12:30",
-  "13:00",
-  "13:30",
-  "14:00",
-  "14:30",
-  "15:00",
-  "15:30",
-  "16:00",
-  "16:30",
-];
+/** The slots customers pick from, each the start of a half hour. */
+export const PICKUP_SLOTS: readonly string[] = ["15:00", "15:30", "16:00", "16:30"];
 /** The slots, as the pages say them. */
-export const PICKUP_HOURS = "de 11:30 a 17:00";
+export const PICKUP_HOURS = "de 15:00 a 17:00";
 
 export type Pickup = { date: string; time: string };
 
@@ -64,10 +58,13 @@ export function couponOffered(nowMs: number): boolean {
   return restaurantNow(nowMs).date < COUPON_BEFORE_DATE;
 }
 
+/** A time of day, `HH:MM`. */
+const TIME_OF_DAY = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
 /** When the slot starts, in ms since the epoch; null for a malformed one. */
 export function pickupStartMs(date: string, time: string): number | null {
   const day = parseISODate(date);
-  const clock = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time);
+  const clock = TIME_OF_DAY.exec(time);
   if (!day || !clock) return null;
   return (
     Date.UTC(day.year, day.month - 1, day.day, Number(clock[1]), Number(clock[2])) -
@@ -87,18 +84,25 @@ export function validatePickupTime(time: string): string | undefined {
 
 /**
  * A pickup the staff set in /admin, after agreeing it with the customer:
- * any slot from now on, on Christmas Eve or, as an exception, another day
- * the restaurant opens.
+ * any day and time from now on, up to a year ahead (which keeps typos out).
+ * Unlike a booking, a Tuesday is fine: someone can come in to hand it out.
  */
 export function validateStaffPickup(
   date: string,
   time: string,
   clock: RestaurantClock,
 ): { field: "date" | "time"; message: string } | undefined {
-  const dateError = validateStaffDate(date, clock);
-  if (dateError) return { field: "date", message: dateError };
+  if (!date) return { field: "date", message: "Elegí una fecha." };
+  if (!parseISODate(date) || date < clock.date) {
+    return { field: "date", message: "Elegí una fecha de hoy en adelante." };
+  }
+  if (date > addDays(clock.date, STAFF_BOOKING_WINDOW_DAYS)) {
+    return { field: "date", message: "Elegí una fecha dentro del próximo año." };
+  }
   if (!time) return { field: "time", message: "Elegí el horario de retiro." };
-  if (!PICKUP_SLOTS.includes(time)) return { field: "time", message: "Elegí un horario de la lista." };
+  if (!TIME_OF_DAY.test(time)) {
+    return { field: "time", message: "Escribí el horario como 17:30." };
+  }
   if (isPastSlot(date, time, clock)) {
     return { field: "time", message: "Ese horario ya pasó. Elegí uno más tarde u otro día." };
   }

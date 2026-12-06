@@ -35,13 +35,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { customerChatUrl } from "@/lib/admin-bookings";
 import { formatMoment } from "@/lib/admin-moment";
 import { formatClosureDay } from "@/lib/booking-closures";
@@ -61,7 +54,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatLine, formatPrice } from "../../convex/lib/christmasMenu";
-import { PICKUP_SLOTS, type Pickup } from "../../convex/lib/christmasPickup";
+import type { Pickup } from "../../convex/lib/christmasPickup";
 import {
   canChangePaymentMethod,
   holdsNoMoney,
@@ -887,23 +880,13 @@ function PickupEditor({
         </Field>
         <Field data-invalid={fieldError?.field === "time"}>
           <FieldLabel htmlFor={`${idPrefix}-time`}>Horario</FieldLabel>
-          <Select
+          <Input
+            id={`${idPrefix}-time`}
+            type="time"
+            required
             value={time}
-            onValueChange={(value) => {
-              if (value !== null) setTime(value);
-            }}
-          >
-            <SelectTrigger id={`${idPrefix}-time`} className="w-full">
-              <SelectValue>{time || "Elegí un horario"}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {PICKUP_SLOTS.map((slot) => (
-                <SelectItem key={slot} value={slot}>
-                  {slot}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            onChange={(event) => setTime(event.target.value)}
+          />
           {fieldError?.field === "time" ? (
             <FieldError>{fieldError.message}</FieldError>
           ) : null}

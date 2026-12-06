@@ -280,14 +280,15 @@ export type PickupDay<T> = {
   date: string;
   /** All of the day's orders, slot after slot. */
   orders: T[];
-  /** The day's half-hour slots that have orders, earliest first. */
+  /** The day's pickup times that have orders, earliest first. */
   slots: Array<{ time: string; orders: T[] }>;
 };
 
 /**
- * Orders by pickup day, in calendar order, and each day by its half-hour
- * slot (`PICKUP_SLOTS`), each slot by order number. Christmas Eve is the one
- * day customers get; the staff can agree another.
+ * Orders by pickup day, in calendar order, and each day by its pickup
+ * time (a half-hour slot, or any time the staff agreed), each time by order
+ * number. Christmas Eve is the one day customers get; the staff can agree
+ * another.
  */
 export function groupByPickup<T extends { pickup: Pickup; number: number }>(
   orders: readonly T[],

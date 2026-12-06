@@ -60,15 +60,13 @@ describe("pickupStartMs", () => {
 });
 
 describe("validatePickupTime", () => {
-  it("offers half hours from 11:30, the last one ending at 17:00", () => {
-    expect(PICKUP_SLOTS[0]).toBe("11:30");
-    expect(PICKUP_SLOTS[PICKUP_SLOTS.length - 1]).toBe("16:30");
-    expect(PICKUP_SLOTS).toHaveLength(11);
+  it("offers half hours from 15:00, the last one ending at 17:00", () => {
+    expect(PICKUP_SLOTS).toEqual(["15:00", "15:30", "16:00", "16:30"]);
     for (const slot of PICKUP_SLOTS) expect(validatePickupTime(slot)).toBeUndefined();
   });
 
-  it("refuses times off the list, and none", () => {
-    for (const time of ["11:00", "12:15", "17:00", "20:00"]) {
+  it("refuses times off the list, the morning's among them, and none", () => {
+    for (const time of ["11:00", "11:30", "14:30", "15:15", "17:00", "20:00"]) {
       expect(validatePickupTime(time)).toBe("Elegí un horario de la lista.");
     }
     expect(validatePickupTime("")).toBe("Elegí el horario de retiro.");
@@ -78,18 +76,45 @@ describe("validatePickupTime", () => {
 describe("validateStaffPickup", () => {
   const clock = restaurantNow(FRIDAY_7PM);
 
-  it("lets the staff set any slot ahead, on another day too", () => {
+  it("lets the staff set any day and time ahead, Christmas Eve or not", () => {
     expect(validateStaffPickup(PICKUP_DATE, "16:30", clock)).toBeUndefined();
     expect(validateStaffPickup("2026-12-23", "12:00", clock)).toBeUndefined();
+    expect(validateStaffPickup(PICKUP_DATE, "18:45", clock)).toBeUndefined();
+    expect(validateStaffPickup("2026-12-26", "09:10", clock)).toBeUndefined();
+    // A Tuesday: the restaurant is closed, but someone can hand it out.
+    expect(validateStaffPickup("2026-12-29", "20:00", clock)).toBeUndefined();
+    // Later today.
+    expect(validateStaffPickup("2026-11-27", "19:30", clock)).toBeUndefined();
   });
 
-  it("refuses past slots, Tuesdays and slots off the list", () => {
+  it("keeps the morning slots that orders placed before 6/12 have", () => {
+    expect(validateStaffPickup(PICKUP_DATE, "11:30", clock)).toBeUndefined();
+    expect(validateStaffPickup(PICKUP_DATE, "14:30", clock)).toBeUndefined();
+  });
+
+  it("refuses the past, a year ahead and times that can't be read", () => {
     expect(validateStaffPickup("2026-11-27", "13:00", clock)?.field).toBe("time");
-    expect(validateStaffPickup("2026-12-01", "13:00", clock)?.field).toBe("date");
-    expect(validateStaffPickup("2026-12-02", "17:00", clock)).toEqual({
-      field: "time",
-      message: "Elegí un horario de la lista.",
+    expect(validateStaffPickup("2026-11-27", "19:00", clock)?.field).toBe("time");
+    expect(validateStaffPickup("2026-11-26", "20:00", clock)).toEqual({
+      field: "date",
+      message: "Elegí una fecha de hoy en adelante.",
     });
+    expect(validateStaffPickup("2027-11-28", "13:00", clock)).toEqual({
+      field: "date",
+      message: "Elegí una fecha dentro del próximo año.",
+    });
+    expect(validateStaffPickup("2026-02-30", "13:00", clock)?.field).toBe("date");
+    expect(validateStaffPickup("", "13:00", clock)?.field).toBe("date");
+    expect(validateStaffPickup(PICKUP_DATE, "", clock)).toEqual({
+      field: "time",
+      message: "Elegí el horario de retiro.",
+    });
+    for (const time of ["24:00", "9:30", "13:60", "13"]) {
+      expect(validateStaffPickup(PICKUP_DATE, time, clock)).toEqual({
+        field: "time",
+        message: "Escribí el horario como 17:30.",
+      });
+    }
   });
 });
 
