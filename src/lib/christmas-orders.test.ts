@@ -240,7 +240,7 @@ describe("addedOrderMessage", () => {
 describe("the steps of /navidad", () => {
   const typed = {
     lines: [{ combo: "sushi" as const, vegan: false, quantity: 1 }],
-    time: "13:00",
+    time: "15:00",
     name: "María",
     phone: "11 2884-5383",
   };

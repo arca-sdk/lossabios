@@ -219,8 +219,11 @@ cookies), so the prerendered pages don't hold notices: each page asks
 `/navidad` takes orders of the Christmas menu to pick up at the restaurant:
 three combos (sushi, the Taiwanese menu and a picada), each also in a vegan
 version at the same price. Orders are taken through Monday 21/12 and all
-are picked up on Thursday 24/12, from 11:30 to 17:00 in half-hour slots (the
-restaurant closes at 15:00 that day; someone stays to hand them out).
+are picked up on Thursday 24/12, from 15:00 to 17:00 in half-hour slots (the
+restaurant closes at 15:00 that day; someone stays to hand them out). In
+/admin the staff can give an order any day and time they agree with the
+customer. Until 6/12 the slots started at 11:30; orders placed before then
+keep their time.
 Customers pay with Mercado Pago (Checkout Pro, through its Orders API).
 
 The form is three steps, one screen each: the combos, then the pickup time
@@ -278,8 +281,8 @@ that, the staff move the pickup first.
 Customers who can't order on the page (older ones, say) order on WhatsApp,
 and the staff add the order with **Agregar pedido** (`christmasOrders.add`).
 As for the bookings the staff add, the online limits don't apply: up to 100
-of each combo and version, any pickup slot on a day the restaurant opens,
-after orders close too, and no rate limit. These orders are paid outside
+of each combo and version, any pickup day and time (a Tuesday too, from
+now up to a year ahead), after orders close too, and no rate limit. These orders are paid outside
 Mercado Pago, as agreed in the chat (a transfer, cash…): no checkout, no
 payment link, and the staff mark the payment with **Recibí el pago** when
 it arrives (or tick "Ya recibí el pago" when adding it). Unpaid, they're
@@ -360,7 +363,7 @@ pedido" does the same, for a save whose answer was lost.
 | File | What it does |
 | --- | --- |
 | `convex/lib/christmasMenu.ts` | The combos, prices and contents, and what an order may contain. |
-| `convex/lib/christmasPickup.ts` | The pickup day and its slots, the last day to order, and the staff's rules for changing a pickup. The closures from /admin are about tables and don't apply. |
+| `convex/lib/christmasPickup.ts` | The pickup day and the customers' slots, the last day to order, and the staff's rules for setting a pickup. The closures from /admin are about tables and don't apply. |
 | `convex/lib/christmasPayments.ts` | Whether an order is paid, from a payment the staff received and the Mercado Pago checkouts it keeps (past 20, the oldest that moved no money are dropped; it isn't a full log of attempts). |
 | `convex/lib/mercadoPago.ts` | Mercado Pago's Orders API over REST: making, fetching and ending a checkout, refunding a paid one, and the webhook signature. |
 | `convex/christmasOrders.ts` | `place`, the order page's `byToken` / `checkout` / `confirmReturn`, payments, and the admin's functions, `add` among them. |
