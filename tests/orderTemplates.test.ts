@@ -111,7 +111,7 @@ describe("orderMessage", () => {
     expect(template.name).toBe("pedido_navidad_confirmado");
     expect(parameters).toEqual([
       "María González",
-      "1 × Menú navideño de sushi, 2 × Menú navideño chino (versión vegana)",
+      "1 × Menú navideño de sushi, 2 × Menú navideño taiwanés (versión vegana)",
       "$575.000",
       "jueves 24/12/2026 a las 13:00 hs",
     ]);

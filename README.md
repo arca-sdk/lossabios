@@ -86,6 +86,11 @@ WHATSAPP_SEND` after). Setting up templates works either way. `pnpm test` runs
 the unit tests in `src/` and `tests/`, and `pnpm typecheck` type-checks the app
 and the Convex functions.
 
+`vite dev` gzips the modules it serves and leaves the dependencies' source
+maps as separate files (`vite.config.ts`), so a page opened from another
+device (a phone over Tailscale, say) downloads about 2 MB instead of 17 MB
+before it responds. The browser's DevTools still find those maps.
+
 ## Going live
 
 1. **Deploy** as described in *Deploy (Vercel)* below, so production has its
@@ -131,14 +136,102 @@ Abuse limits (in `convex/reservations.ts`): 3 bookings per phone number per
 24 h and 40 bookings per hour overall; above that the form asks the customer
 to write on WhatsApp.
 
+# The menu and the notices
+
+The staff change what `/menu` shows in **Menú** (`/admin/menu`) and the
+notices at the top of the public pages in **Avisos** (`/admin/avisos`),
+without a deploy. Both live in Convex.
+
+## The menu
+
+`/admin/menu` edits the whole menu: the buffet's price for each service of
+each weekday (by the kilo, all you can eat with an optional take-away price
+by the kilo, or closed), the ramen, the planchas and the drinks with their
+flavors. Anything can be marked **Agotado**: `/menu` keeps it, crossed out,
+so customers know it exists. A section left empty disappears from the page.
+
+The staff edit a copy and save it whole (`menu.save`). Each save names the
+version it was edited from, and one made from an older version is refused,
+so two people editing at once never undo each other's changes: the second
+one is asked to discard theirs and redo them. The flavor photos are the
+files in `public/drinks`, listed in `DRINK_PHOTOS` (`convex/lib/menu.ts`):
+adding one means adding the file and its line there.
+
+Until someone saves the menu, a deployment shows `DEFAULT_MENU`, the menu
+as it was in code (December 2026). Production keeps showing the same menu
+when this ships, and a new local deployment or a preview isn't empty.
+
+**How a save reaches `/menu`, without a deploy.** On Vercel, `/menu` is
+an ISR page (Incremental Static Regeneration, `src/lib/isr.ts`): it isn't
+prerendered at build time; the server renders it when it is first asked
+for, its loader reading `menu.get` through Convex's HTTP client, and Vercel
+keeps that HTML and serves it to every visitor, like a static file. Each
+`menu.save` schedules `menu.renderPage`, which sends `HEAD <SITE_URL>/menu`
+with `x-prerender-revalidate: <ISR_BYPASS_TOKEN>`: Vercel renders the page
+again in the background, and serves the new HTML a few seconds after the
+save. The HTML also expires after an hour, in case that request got lost.
+On top of that, the menu goes into the page's dehydrated query cache, and
+once the page loads the same query subscribes over Convex's WebSocket, so a
+page left open during a save changes at once.
+
+Vercel keeps one copy for everyone, so the page must not depend on who asks
+for it: it reads nothing from the request, the language is picked in the
+browser, and `src/start.ts` keeps Clerk out of these requests (for a
+signed-in admin, Clerk would answer with a redirect, and Vercel would keep
+that instead of the page). The query string is ignored, so `?fbclid=…` links
+don't each get a copy of their own. Without `ISR_BYPASS_TOKEN` (local,
+previews) nothing asks Vercel to render the page again; the hourly
+expiration and the live query still bring the new menu. Other hosts and
+`vite dev` render `/menu` on every request.
+
+| File | What it does |
+| --- | --- |
+| `convex/lib/menu.ts` | The menu's shape (also its schema), `DEFAULT_MENU`, the photos, prices as the menu writes them, and what a save may contain. |
+| `convex/menu.ts` | `get` (public, what /menu shows), the admin's `forStaff` / `save`, and `renderPage`, which has Vercel render /menu again after a save. |
+| `src/routes/menu.tsx` | /menu. |
+| `src/lib/isr.ts` | The ISR pages; `vite.config.ts` configures them for Vercel. |
+| `src/routes/admin._authed._admin.menu.tsx` | /admin/menu. |
+| `src/lib/menu-draft.ts` | The menu as /admin/menu edits it: prices as typed, a key per row. |
+
+## Notices
+
+A notice is a line of text shown at the top of every public page from one
+day to another, both included: a late opening, a lunch closed for an event…
+It goes in the same banner as the promos written in code
+(`src/components/promos/`), one at a time, before them. A visitor who closes
+it doesn't see it again. `/admin/avisos` previews it as customers see it,
+with the optional shorter version that phones show. To stop taking
+bookings for a day, the staff use **Cierres** instead.
+
+The banner is drawn in the browser only (it depends on each visitor's
+cookies), so the prerendered pages don't hold notices: each page asks
+`notices.current` once it loads, and follows it live.
+
+| File | What it does |
+| --- | --- |
+| `convex/lib/notices.ts` | What a notice may say and when. |
+| `convex/notices.ts` | `current` (public), and the admin's `list` / `save` / `remove`. |
+| `src/routes/admin._authed._admin.avisos.tsx` | /admin/avisos. |
+| `src/components/promo-banner.tsx` | The banner: the notices, then the promos in code. |
+
 # Christmas take-away orders
 
 `/navidad` takes orders of the Christmas menu to pick up at the restaurant:
-three combos (sushi, the Chinese menu and a picada), each also in a vegan
+three combos (sushi, the Taiwanese menu and a picada), each also in a vegan
 version at the same price. Orders are taken through Monday 21/12 and all
-are picked up on Thursday 24/12, from 11:30 to 17:00 in half-hour slots (the
-restaurant closes at 15:00 that day; someone stays to hand them out).
+are picked up on Thursday 24/12, every half hour from 15:00 to 17:00 (the
+restaurant closes at 15:00 that day; someone stays to hand them out). In
+/admin the staff can give an order any day and time they agree with the
+customer. Until 6/12 the slots started at 11:30; orders placed before then
+keep their time.
 Customers pay with Mercado Pago (Checkout Pro, through its Orders API).
+
+The form is three steps, one screen each: the combos, then the pickup time
+and the customer's details, then the order to look over and pay. The step is
+in the address (`?paso=datos`, `?paso=pago`), so the browser's back button
+goes one step back, and each step is checked before the next one opens. What
+was typed lives in the page: after a reload, or from a link to a later step,
+the form starts over at the first one.
 
 The page is in Spanish and, for Chinese readers, in Traditional Chinese,
 one language at a time. Which one is decided in this order: `?lang=zh` or
@@ -149,7 +242,10 @@ page and the rest of the site are in Spanish only.
 An order placed before 13/12 gets a 2x1 voucher as a gift. A banner on the
 other public pages and a notice on `/navidad` announce it until the end of
 12/12 (`src/components/promos/`); from then until orders close the banner
-gives the last day to order. The site only announces the voucher: an order
+gives the last day to order. Closing the banner hides it for the rest of the
+day only, and `/menu` keeps a link to `/navidad` until orders close
+(`NavidadLink`; a script in the page's head hides it after that,
+`src/lib/christmas-season.ts`). The site only announces the voucher: an order
 doesn't record it, so the staff tell by the day it was placed, which
 /admin/navidad shows on each order.
 
@@ -185,8 +281,8 @@ that, the staff move the pickup first.
 Customers who can't order on the page (older ones, say) order on WhatsApp,
 and the staff add the order with **Agregar pedido** (`christmasOrders.add`).
 As for the bookings the staff add, the online limits don't apply: up to 100
-of each combo and version, any pickup slot on a day the restaurant opens,
-after orders close too, and no rate limit. These orders are paid outside
+of each combo and version, any pickup day and time (a Tuesday too, from
+now up to a year ahead), after orders close too, and no rate limit. These orders are paid outside
 Mercado Pago, as agreed in the chat (a transfer, cash…): no checkout, no
 payment link, and the staff mark the payment with **Recibí el pago** when
 it arrives (or tick "Ya recibí el pago" when adding it). Unpaid, they're
@@ -267,13 +363,13 @@ pedido" does the same, for a save whose answer was lost.
 | File | What it does |
 | --- | --- |
 | `convex/lib/christmasMenu.ts` | The combos, prices and contents, and what an order may contain. |
-| `convex/lib/christmasPickup.ts` | The pickup day and its slots, the last day to order, and the staff's rules for changing a pickup. The closures from /admin are about tables and don't apply. |
+| `convex/lib/christmasPickup.ts` | The pickup day and the customers' slots, the last day to order, and the staff's rules for setting a pickup. The closures from /admin are about tables and don't apply. |
 | `convex/lib/christmasPayments.ts` | Whether an order is paid, from a payment the staff received and the Mercado Pago checkouts it keeps (past 20, the oldest that moved no money are dropped; it isn't a full log of attempts). |
 | `convex/lib/mercadoPago.ts` | Mercado Pago's Orders API over REST: making, fetching and ending a checkout, refunding a paid one, and the webhook signature. |
 | `convex/christmasOrders.ts` | `place`, the order page's `byToken` / `checkout` / `confirmReturn`, payments, and the admin's functions, `add` among them. |
 | `convex/lib/orderTemplates.ts` | Text of the WhatsApp template `pedido_navidad_confirmado`, also in a `_notas` version that repeats the customer's notes, both with a "Ver pedido" button to the order's page. |
 | `convex/christmasWhatsapp.ts` | Sends it (at most once per order), retries, and applies YCloud's delivery updates, which arrive through the bookings' webhook. |
-| `src/routes/navidad.tsx` | The order form. |
+| `src/routes/navidad.tsx` | The order form, a step at a time: one TanStack Form, with a form group per step. |
 | `src/routes/navidad_.pedido.$token.tsx` | The order's page: its status, paying, and the WhatsApp chat. Its token (256 random bits) is the key. The page is kept out of search engines and the `Referer`; Vercel Analytics and Speed Insights record its address with the token replaced by `[token]`. |
 | `src/routes/admin._authed._admin.navidad.tsx` | /admin/navidad. |
 | `src/components/christmas-order-form.tsx` | The "Agregar pedido" dialog of /admin/navidad. |
@@ -344,7 +440,7 @@ Mercado Pago rejects the payment because only one side is a test account.
 | --- | --- | --- |
 | `MERCADOPAGO_ACCESS_TOKEN` | yes, to take orders | none (the form refuses orders) |
 | `MERCADOPAGO_WEBHOOK_SECRET` | recommended | none: notifications are accepted unsigned (they can't mark anything paid by themselves) |
-| `SITE_URL` | no | `https://lossabios.com.ar` (where Mercado Pago sends the customer back) |
+| `SITE_URL` | no | `https://lossabios.com.ar` (where Mercado Pago sends the customer back, and the /menu a menu save has rendered again) |
 
 
 # Getting Started
@@ -447,6 +543,8 @@ new-arca-sdk's `apps/pos`.
   customer-facing text from the date, service and reason
   (`src/lib/booking-closures.ts`), and `reservations.create` refuses closed
   slots.
+- Every member edits the **Menú** (`/admin/menu`) and the **Avisos**
+  (`/admin/avisos`); see *The menu and the notices*.
 - Permissions are enforced in the Convex functions (`requireOrgId` /
   `requireAdminOrgId` in `convex/auth.ts`); what the UI hides is only UX.
   They refuse any organization other than `RESTAURANT_ORG_ID`, so an
@@ -483,8 +581,15 @@ in a worktree that has no `node_modules` or `.env.local` yet.
   Clerk production instance. `vite build` refuses to run without them.
 - On the production Convex deployment: `CLERK_FRONTEND_API_URL` and
   `RESTAURANT_ORG_ID` (the production instance's organization id).
-- `/menu`, `/reserva` and `/navidad` are prerendered to static HTML; `/admin`
-  and the order and cancel pages are rendered per request.
+- `ISR_BYPASS_TOKEN`, the same value in the Vercel project (Production) and
+  on the production Convex deployment, so a menu save has Vercel render
+  `/menu` again (see *The menu*). Make one with `openssl rand -hex 32`. A
+  production build refuses to run without it; previews may go without.
+- `/reserva` and `/navidad` are prerendered to static HTML; `/menu` is an
+  ISR page, rendered when asked for and kept by Vercel until the menu
+  changes; `/admin` and the order and cancel pages are rendered per
+  request. A preview reads its own Convex deployment's menu:
+  `DEFAULT_MENU`, unless someone saved one there.
 
 ### Monitoring
 

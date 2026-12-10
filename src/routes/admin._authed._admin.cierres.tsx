@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useBlocker } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import { es } from "react-day-picker/locale";
 
@@ -18,6 +18,14 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   Field,
   FieldDescription,
   FieldLabel,
@@ -26,6 +34,7 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   CLOSED_WEEKDAYS,
   parseLocalDate,
@@ -33,15 +42,28 @@ import {
   todayISO,
 } from "@/lib/booking";
 import {
+  MAX_CLOSURE_DAYS,
   REASON_LABELS,
+  closableDays,
+  daysInSpan,
   formatClosureDay,
+  formatClosureDays,
   formatServices,
+  groupClosures,
+  sharedClosure,
   type ClosureReason,
   type Service,
 } from "@/lib/booking-closures";
 import { api } from "../../convex/_generated/api";
+import { parseISODate } from "../../convex/lib/reservationRules";
 
 export const Route = createFileRoute("/admin/_authed/_admin/cierres")({
+  // `?dia=YYYY-MM-DD` opens that date in the form: Reservas links each
+  // private event here to change it.
+  validateSearch: (search: Record<string, unknown>): { dia?: string } =>
+    typeof search.dia === "string" && parseISODate(search.dia)
+      ? { dia: search.dia }
+      : {},
   component: ClosuresPage,
 });
 
@@ -58,8 +80,10 @@ const SERVICE_CHOICES: Record<
 
 const REASON_DESCRIPTIONS: Record<ClosureReason, string> = {
   nearly_full: "Les pedimos que consulten por WhatsApp si queda lugar.",
-  private_event: "El restaurante está reservado para un evento.",
-  closed: "Feriado, vacaciones o cualquier otro cierre.",
+  private_event:
+    "El restaurante está reservado para un evento. Aparece también en Reservas, como recordatorio.",
+  vacation: "Les avisamos que el restaurante está cerrado por vacaciones.",
+  closed: "Feriado o cualquier otro cierre.",
 };
 
 const MAX_NOTE_LENGTH = 200;
@@ -68,6 +92,76 @@ function serviceChoiceOf(services: readonly Service[]): ServiceChoice {
   if (services.includes("lunch") && services.includes("dinner")) return "both";
   return services.includes("dinner") ? "dinner" : "lunch";
 }
+
+/** What the form holds for a date: what "Guardar" would store. */
+type FormValues = {
+  serviceChoice: ServiceChoice;
+  reason: ClosureReason;
+  note: string;
+};
+
+/** A date without a closure opens with these. */
+const NEW_CLOSURE: FormValues = {
+  serviceChoice: "lunch",
+  reason: "nearly_full",
+  note: "",
+};
+
+/** Several days without a closure open with these: mostly, a vacation. */
+const NEW_RANGE: FormValues = {
+  serviceChoice: "both",
+  reason: "vacation",
+  note: "",
+};
+
+/** "Un día" or "Varios días": what a tap in the calendar picks. */
+type Mode = "day" | "range";
+
+// The chosen one filled like the picked day in the calendar: the toggle's
+// own light grey, the same as hovering, didn't tell which one was on.
+const MODE_OPTION =
+  "px-4 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary/80 aria-pressed:hover:text-primary-foreground";
+
+/**
+ * The days the form is for, both included: one (`from === to`) or several.
+ * In "Varios días", `to` is missing until the second tap.
+ */
+type Selection = { from: string; to?: string };
+
+/** A tap in the calendar, "Editar", or Reservas' link. */
+type Pick = {
+  mode: Mode;
+  selection?: Selection;
+  /** Picked from outside the calendar: it moves to the picked month. */
+  jump?: boolean;
+  /** "Editar", down in the list: the page scrolls up to the form. */
+  scroll?: boolean;
+};
+
+function valuesOf(closure: {
+  services: readonly Service[];
+  reason: ClosureReason;
+  note?: string;
+}): FormValues {
+  return {
+    serviceChoice: serviceChoiceOf(closure.services),
+    reason: closure.reason,
+    note: closure.note ?? "",
+  };
+}
+
+/** Whether saving `a` stores the same as `b`: the note is saved trimmed. */
+function sameValues(a: FormValues, b: FormValues): boolean {
+  return (
+    a.serviceChoice === b.serviceChoice &&
+    a.reason === b.reason &&
+    a.note.trim() === b.note.trim()
+  );
+}
+
+// The blocker is on only while the form has unsaved changes, and then any
+// navigation away asks first.
+const blockNavigation = () => true;
 
 /** Closes online booking for a lunch, a dinner or a whole day. */
 function ClosuresPage() {
@@ -85,49 +179,220 @@ function ClosuresPage() {
     ),
   );
 
-  const [date, setDate] = useState<string>();
-  const [serviceChoice, setServiceChoice] = useState<ServiceChoice>("lunch");
-  const [reason, setReason] = useState<ClosureReason>("nearly_full");
-  const [note, setNote] = useState("");
+  const [mode, setMode] = useState<Mode>("day");
+  const [selection, setSelection] = useState<Selection>();
+  // The calendar's month, so a date picked from outside it (`?dia=`, or a
+  // closure's "Editar") brings it to that date's month.
+  const [month, setMonth] = useState<Date>();
+  const [values, setValues] = useState<FormValues>(NEW_CLOSURE);
+  // What the date has saved (a new date: the defaults). The form differing
+  // from it is what "Cambios sin guardar" means.
+  const [savedValues, setSavedValues] = useState<FormValues>(NEW_CLOSURE);
   const formRef = useRef<HTMLDivElement>(null);
 
-  const existing = closures?.find((c) => c.date === date);
+  const from = selection?.from;
+  const to = selection?.to;
+  const days = useMemo(
+    () => (from && to ? closableDays(from, to) : []),
+    [from, to],
+  );
+  const tooLong =
+    from !== undefined &&
+    to !== undefined &&
+    daysInSpan(from, to) > MAX_CLOSURE_DAYS;
+  // The form shows once the days are picked: in "Varios días", the last one.
+  const isOpen = days.length > 0 && !tooLong;
+  // The closures among the picked days ("Quitar" removes them all), and the
+  // one they share, if every day has the same: "Guardar cambios" edits it.
+  const picked = useMemo(
+    () =>
+      from && to
+        ? (closures ?? []).filter((c) => c.date >= from && c.date <= to)
+        : [],
+    [closures, from, to],
+  );
+  const existing = sharedClosure(days, picked);
+  const isDirty = isOpen && !sameValues(values, savedValues);
 
   const saveClosure = useConvexMutation(api.bookingClosures.save);
   const save = useMutation({ mutationFn: saveClosure });
   const removeClosure = useConvexMutation(api.bookingClosures.remove);
   const remove = useMutation({ mutationFn: removeClosure });
+  // One request at a time: each resets the other's result when it starts.
+  const busy = save.isPending || remove.isPending;
 
-  /** Picks `next` and loads its closure, if it has one, into the form. */
-  function selectDate(next: string) {
-    const closure = closures?.find((c) => c.date === next);
-    setDate(next);
-    setServiceChoice(closure ? serviceChoiceOf(closure.services) : "lunch");
-    setReason(closure?.reason ?? "nearly_full");
-    setNote(closure?.note ?? "");
+  function editValues(changes: Partial<FormValues>) {
+    setValues((current) => ({ ...current, ...changes }));
+  }
+
+  /**
+   * Puts `next` in the calendar and, once its days are picked, what they
+   * have saved in the form: the closure they share, or the defaults.
+   */
+  function applyPick(next: Pick) {
+    setMode(next.mode);
+    setSelection(next.selection);
+    if (next.jump && next.selection) {
+      setMonth(parseLocalDate(next.selection.from) ?? undefined);
+    }
+    if (next.selection?.to) {
+      const shared = sharedClosure(
+        closableDays(next.selection.from, next.selection.to),
+        closures ?? [],
+      );
+      const loaded = shared
+        ? valuesOf(shared)
+        : next.mode === "range"
+          ? NEW_RANGE
+          : NEW_CLOSURE;
+      setValues(loaded);
+      setSavedValues(loaded);
+    }
     save.reset();
     remove.reset();
   }
 
-  function onSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    if (!date || save.isPending) return;
-    remove.reset();
-    save.mutate({
-      date,
-      services: SERVICE_CHOICES[serviceChoice].services,
-      reason,
-      note: note.trim() || undefined,
+  function showPick(next: Pick) {
+    applyPick(next);
+    if (next.scroll) formRef.current?.scrollIntoView({ behavior: "smooth" });
+  }
+
+  // A pick (in the calendar, or with "Editar") that would close the form
+  // while it has unsaved changes waits here for "¿Descartar los cambios?".
+  const [pendingPick, setPendingPick] = useState<Pick>();
+  const [askDiscard, setAskDiscard] = useState(false);
+  // Leaving the page (another admin section, back, reload, closing the tab)
+  // with unsaved changes asks the same. A reload or a closed tab gets the
+  // browser's own prompt instead.
+  const leaving = useBlocker({
+    shouldBlockFn: blockNavigation,
+    disabled: !isDirty,
+    withResolver: true,
+  });
+
+  /** Shows `next`, asking first if that loses unsaved changes. */
+  function pick(next: Pick) {
+    // Mid-save, what the days have saved isn't known yet, and switching
+    // would hide whether it worked: as with "Cancelar", the pick waits.
+    if (busy) return;
+    if (isDirty) {
+      setPendingPick(next);
+      setAskDiscard(true);
+    } else {
+      showPick(next);
+    }
+  }
+
+  /** "Un día": a tap opens that day. */
+  function tapDay(day: Date) {
+    const date = toLocalISODate(day);
+    pick({ mode: "day", selection: { from: date, to: date } });
+  }
+
+  /**
+   * "Varios días": a tap picks the first day, the next one the last (taps
+   * in either order), and a third starts over.
+   */
+  function tapRangeDay(day: Date) {
+    const date = toLocalISODate(day);
+    if (from === undefined || to !== undefined) {
+      pick({ mode: "range", selection: { from: date } });
+    } else {
+      pick({
+        mode: "range",
+        selection: date < from ? { from: date, to: from } : { from, to: date },
+      });
+    }
+  }
+
+  function changeMode(next: Mode) {
+    if (next === mode) return;
+    // A day picked in "Un día" stays, as the first of the range.
+    pick({
+      mode: next,
+      selection: next === "range" && from ? { from } : undefined,
     });
   }
 
-  function onRemove() {
-    if (!existing || remove.isPending) return;
-    save.reset();
-    remove.mutate({ id: existing._id });
+  function keepEditing() {
+    setAskDiscard(false);
+    setPendingPick(undefined);
+    leaving.reset?.();
   }
 
-  const services = SERVICE_CHOICES[serviceChoice].services;
+  function discardChanges() {
+    if (leaving.status === "blocked") leaving.proceed();
+    // The picked date opens once the dialog has closed, so the form doesn't
+    // change under it (see `onOpenChangeComplete`).
+    else setAskDiscard(false);
+  }
+
+  /** "Cancelar": drops what wasn't saved and goes back to picking a date. */
+  function closeForm() {
+    setSelection(undefined);
+    save.reset();
+    remove.reset();
+  }
+
+  // Opened from Reservas with `?dia=`: once the closures load (picked
+  // before, the date would open with the defaults), that date goes in the
+  // form, if the calendar offers it. The address then drops it, so a reload
+  // doesn't bring it back over a date picked since.
+  const { dia } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  // Once per `dia`: the closures changing before the address does mustn't
+  // reset the form.
+  const openedDia = useRef<string>(undefined);
+  useEffect(() => {
+    if (!dia || closures === undefined || openedDia.current === dia) return;
+    openedDia.current = dia;
+    const day = parseLocalDate(dia);
+    if (day && dia >= today && !CLOSED_WEEKDAYS.has(day.getDay())) {
+      applyPick({ mode: "day", selection: { from: dia, to: dia }, jump: true });
+    }
+    void navigate({ search: {}, replace: true });
+  });
+
+  function onSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!isOpen || !from || !to || busy) return;
+    remove.reset();
+    const submitted = { ...values, note: values.note.trim() };
+    save.mutate(
+      {
+        from,
+        to,
+        services: SERVICE_CHOICES[submitted.serviceChoice].services,
+        reason: submitted.reason,
+        note: submitted.note || undefined,
+      },
+      { onSuccess: () => setSavedValues(submitted) },
+    );
+  }
+
+  function onRemove() {
+    if (!from || !to || picked.length === 0 || busy) return;
+    save.reset();
+    // The form keeps what the closure had, so "Guardar cierre" can bring it
+    // back. That's no change to warn about when picking another date.
+    const shown = values;
+    remove.mutate({ from, to }, { onSuccess: () => setSavedValues(shown) });
+  }
+
+  const services = SERVICE_CHOICES[values.serviceChoice].services;
+  const failed = save.isError || remove.isError;
+  const status =
+    busy || failed
+      ? null
+      : isDirty
+        ? "Cambios sin guardar."
+        : save.isSuccess
+          ? "Guardado. La página de reservas ya lo muestra."
+          : remove.isSuccess
+            ? days.length > 1
+              ? "Cierres quitados. Esos días vuelven a tomar reservas."
+              : "Cierre quitado. Esa fecha vuelve a tomar reservas."
+            : null;
   const closedDates = useMemo(
     () =>
       (closures ?? []).flatMap((c) => {
@@ -136,6 +401,30 @@ function ClosuresPage() {
       }),
     [closures],
   );
+  // A vacation is one row, not one per day.
+  const runs = useMemo(() => groupClosures(closures ?? []), [closures]);
+  const span = from && to ? formatClosureDays(from, to) : undefined;
+  // Days of the range that already had another closure, which saving
+  // replaces.
+  const replaced = existing ? 0 : picked.length;
+
+  const calendarProps = {
+    locale: es,
+    month,
+    onMonthChange: setMonth,
+    // Picked before the closures load, a date would open with the defaults
+    // and saving would overwrite its closure.
+    disabled: (day: Date) =>
+      closures === undefined ||
+      (firstBookableDay !== null && day < firstBookableDay) ||
+      CLOSED_WEEKDAYS.has(day.getDay()),
+    modifiers: { closed: closedDates },
+    modifiersClassNames: {
+      closed: "[&_button]:font-semibold [&_button]:text-destructive",
+    },
+    // Day cells big enough for a thumb: staff use this on phones.
+    className: "rounded-lg border [--cell-size:--spacing(9)]",
+  };
 
   return (
     <>
@@ -160,50 +449,97 @@ function ClosuresPage() {
       <Card ref={formRef}>
         <CardHeader>
           <CardTitle>
-            {!date
-              ? "Cerrar una fecha"
-              : existing
-                ? `Cierre del ${formatClosureDay(date)}`
-                : `Cerrar el ${formatClosureDay(date)}`}
+            {!from
+              ? mode === "range"
+                ? "Cerrar varios días"
+                : "Cerrar una fecha"
+              : !span
+                ? `Cerrar desde el ${formatClosureDay(from)}`
+                : existing
+                  ? `Cierre del ${span}`
+                  : from === to
+                    ? `Cerrar el ${span}`
+                    : `Cerrar del ${span}`}
           </CardTitle>
           <CardDescription>
-            {existing
-              ? "Esta fecha ya tiene un cierre. Cambialo o quitalo para volver a tomar reservas."
-              : "Elegí la fecha y qué servicio deja de tomar reservas online. Las fechas en rojo ya tienen un cierre."}
+            {tooLong
+              ? `Se pueden cerrar hasta ${MAX_CLOSURE_DAYS} días de una vez. Tocá otra fecha para empezar de nuevo.`
+              : mode === "range" && !from
+                ? "Tocá el primer día y después el último. Las fechas en rojo ya tienen un cierre."
+                : mode === "range" && !to
+                  ? "Ahora tocá el último día."
+                  : existing
+                    ? days.length > 1
+                      ? "Estos días ya tienen este cierre. Cambialo o quitalo para volver a tomar reservas."
+                      : "Esta fecha ya tiene un cierre. Cambialo o quitalo para volver a tomar reservas."
+                    : days.length > 1
+                      ? rangeSummary(
+                          days.length,
+                          from && to ? daysInSpan(from, to) : 0,
+                          replaced,
+                        )
+                      : "Elegí la fecha y qué servicio deja de tomar reservas online. Las fechas en rojo ya tienen un cierre."}
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={onSubmit} className="flex flex-col gap-6">
-            <Calendar
-              mode="single"
-              locale={es}
-              selected={date ? (parseLocalDate(date) ?? undefined) : undefined}
-              onSelect={(next) => {
-                if (next) selectDate(toLocalISODate(next));
-              }}
-              // Picked before the closures load, a date would open with the
-              // defaults and saving would overwrite its closure.
-              disabled={(day) =>
-                closures === undefined ||
-                (firstBookableDay !== null && day < firstBookableDay) ||
-                CLOSED_WEEKDAYS.has(day.getDay())
-              }
-              modifiers={{ closed: closedDates }}
-              modifiersClassNames={{
-                closed: "[&_button]:font-semibold [&_button]:text-destructive",
-              }}
-              // Day cells big enough for a thumb: staff use this on phones.
-              className="mx-auto rounded-lg border [--cell-size:--spacing(9)]"
-            />
+            <div className="flex flex-col items-center gap-3">
+              <ToggleGroup
+                variant="outline"
+                size="lg"
+                spacing={0}
+                aria-label="Qué cerrar"
+                value={[mode]}
+                onValueChange={(value) => {
+                  // Tapping the pressed one leaves it pressed.
+                  if (value[0]) changeMode(value[0] as Mode);
+                }}
+              >
+                <ToggleGroupItem value="day" className={MODE_OPTION}>
+                  Un día
+                </ToggleGroupItem>
+                <ToggleGroupItem value="range" className={MODE_OPTION}>
+                  Varios días
+                </ToggleGroupItem>
+              </ToggleGroup>
+              {mode === "range" ? (
+                <Calendar
+                  {...calendarProps}
+                  mode="range"
+                  selected={
+                    from
+                      ? {
+                          from: parseLocalDate(from) ?? undefined,
+                          to: to
+                            ? (parseLocalDate(to) ?? undefined)
+                            : undefined,
+                        }
+                      : undefined
+                  }
+                  onSelect={(_, day) => tapRangeDay(day)}
+                />
+              ) : (
+                <Calendar
+                  {...calendarProps}
+                  mode="single"
+                  selected={
+                    from ? (parseLocalDate(from) ?? undefined) : undefined
+                  }
+                  onSelect={(next) => {
+                    if (next) tapDay(next);
+                  }}
+                />
+              )}
+            </div>
 
-            {date ? (
+            {isOpen ? (
               <>
                 <FieldSet>
                   <FieldLegend variant="label">Servicio</FieldLegend>
                   <RadioGroup
-                    value={serviceChoice}
+                    value={values.serviceChoice}
                     onValueChange={(value) =>
-                      setServiceChoice(value as ServiceChoice)
+                      editValues({ serviceChoice: value as ServiceChoice })
                     }
                     className="flex flex-wrap gap-x-6 gap-y-3"
                   >
@@ -233,8 +569,10 @@ function ClosuresPage() {
                 <FieldSet>
                   <FieldLegend variant="label">Motivo</FieldLegend>
                   <RadioGroup
-                    value={reason}
-                    onValueChange={(value) => setReason(value as ClosureReason)}
+                    value={values.reason}
+                    onValueChange={(value) =>
+                      editValues({ reason: value as ClosureReason })
+                    }
                   >
                     {(Object.keys(REASON_LABELS) as ClosureReason[]).map(
                       (value) => (
@@ -266,10 +604,12 @@ function ClosuresPage() {
                   </FieldLabel>
                   <Input
                     id="closure-note"
-                    value={note}
+                    value={values.note}
                     maxLength={MAX_NOTE_LENGTH}
                     placeholder="Ej.: casamiento de los Pérez"
-                    onChange={(event) => setNote(event.target.value)}
+                    onChange={(event) =>
+                      editValues({ note: event.target.value })
+                    }
                   />
                   <FieldDescription className="text-xs">
                     Solo la ve el equipo, no los clientes.
@@ -281,36 +621,70 @@ function ClosuresPage() {
                     Así lo ven los clientes
                   </p>
                   <p className="rounded-md border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-3 text-sm leading-relaxed text-[#7c6344] [&_a]:underline [&_a]:underline-offset-4">
-                    <ClosureNotice closure={{ date, services, reason }} />
+                    <ClosureNotice
+                      closure={{
+                        date: days[0],
+                        services,
+                        reason: values.reason,
+                      }}
+                    />
                   </p>
+                  {days.length > 1 ? (
+                    <p className="text-xs text-muted-foreground">
+                      Cada día muestra su propia fecha.
+                    </p>
+                  ) : null}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button type="submit" disabled={save.isPending}>
-                    {save.isPending
-                      ? "Guardando…"
-                      : existing
-                        ? "Guardar cambios"
-                        : "Guardar cierre"}
-                  </Button>
-                  {existing ? (
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Button
+                      type="submit"
+                      // An unchanged closure has nothing to save.
+                      disabled={busy || (existing !== undefined && !isDirty)}
+                    >
+                      {save.isPending
+                        ? "Guardando…"
+                        : existing
+                          ? "Guardar cambios"
+                          : "Guardar cierre"}
+                    </Button>
                     <Button
                       type="button"
-                      variant="destructive"
-                      disabled={remove.isPending}
-                      onClick={onRemove}
+                      variant="outline"
+                      // Closing mid-save would hide whether it worked.
+                      disabled={busy}
+                      onClick={closeForm}
                     >
-                      {remove.isPending ? "Quitando…" : "Quitar cierre"}
+                      Cancelar
                     </Button>
-                  ) : null}
-                  <p role="status" className="text-sm text-muted-foreground">
-                    {save.isSuccess
-                      ? "Guardado. La página de reservas ya lo muestra."
-                      : remove.isSuccess
-                        ? "Cierre quitado. Esa fecha vuelve a tomar reservas."
-                        : null}
+                    {picked.length > 0 ? (
+                      // Away from "Guardar", so it isn't tapped instead.
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        className="ml-auto"
+                        disabled={busy}
+                        onClick={onRemove}
+                      >
+                        {remove.isPending
+                          ? "Quitando…"
+                          : picked.length > 1
+                            ? "Quitar cierres"
+                            : "Quitar cierre"}
+                      </Button>
+                    ) : null}
+                  </div>
+                  {/* Always there, a line tall: a live region must exist
+                      before its text, and the buttons don't jump when
+                      "Cambios sin guardar" comes and goes while typing. */}
+                  <p
+                    role="status"
+                    className="min-h-5 text-sm text-muted-foreground"
+                  >
+                    {status}
                   </p>
-                  {save.isError || remove.isError ? (
+                  {failed ? (
                     <p role="alert" className="text-sm text-destructive">
                       {save.isError
                         ? "No se pudo guardar. Revisá la conexión y probá de nuevo."
@@ -338,46 +712,107 @@ function ClosuresPage() {
             </p>
           ) : (
             <ul className="divide-y">
-              {closures.map((closure) => (
-                <li
-                  key={closure._id}
-                  className="flex items-center justify-between gap-3 py-3"
-                >
-                  <div className="flex min-w-0 flex-col gap-1">
-                    <span className="font-medium capitalize">
-                      {formatClosureDay(closure.date)}
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      <Badge variant="secondary">
-                        {formatServices(closure.services)}
-                      </Badge>
-                      <Badge variant="outline">
-                        {REASON_LABELS[closure.reason]}
-                      </Badge>
-                    </div>
-                    {closure.note ? (
-                      <span className="truncate text-sm text-muted-foreground">
-                        {closure.note}
-                      </span>
-                    ) : null}
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      selectDate(closure.date);
-                      formRef.current?.scrollIntoView({ behavior: "smooth" });
-                    }}
+              {runs.map((run) => {
+                const closure = run[0];
+                const last = run[run.length - 1];
+                return (
+                  <li
+                    key={closure._id}
+                    className="flex items-center justify-between gap-3 py-3"
                   >
-                    Editar
-                  </Button>
-                </li>
-              ))}
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <span className="font-medium first-letter:uppercase">
+                        {formatClosureDays(closure.date, last.date)}
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        <Badge variant="secondary">
+                          {formatServices(closure.services)}
+                        </Badge>
+                        <Badge variant="outline">
+                          {REASON_LABELS[closure.reason]}
+                        </Badge>
+                      </div>
+                      {closure.note ? (
+                        <span className="truncate text-sm text-muted-foreground">
+                          {closure.note}
+                        </span>
+                      ) : null}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        pick({
+                          mode: run.length > 1 ? "range" : "day",
+                          selection: { from: closure.date, to: last.date },
+                          jump: true,
+                          scroll: true,
+                        })
+                      }
+                    >
+                      Editar
+                    </Button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </CardContent>
       </Card>
+
+      <Dialog
+        open={askDiscard || leaving.status === "blocked"}
+        onOpenChange={(open) => {
+          if (!open) keepEditing();
+        }}
+        onOpenChangeComplete={(open) => {
+          // Closed by "Descartar cambios" (the other ways out clear it).
+          if (open || !pendingPick) return;
+          setPendingPick(undefined);
+          showPick(pendingPick);
+        }}
+      >
+        <DialogContent showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>¿Descartar los cambios?</DialogTitle>
+            <DialogDescription>
+              {!span
+                ? null
+                : existing
+                  ? `Cambiaste el cierre del ${span} y todavía no lo guardaste.`
+                  : `El cierre del ${span} todavía no está guardado.`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={keepEditing}>
+              Seguir editando
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={discardChanges}
+            >
+              Descartar cambios
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
+}
+
+/**
+ * What saving a range does: how many days it closes, and how many of them
+ * had another closure it replaces.
+ */
+function rangeSummary(days: number, spanned: number, replaced: number) {
+  const closes =
+    days < spanned
+      ? `Abarca ${days} días (los martes ya están cerrados).`
+      : `Abarca ${days} días.`;
+  if (replaced === 0) return closes;
+  return replaced === 1
+    ? `${closes} Uno ya tiene otro cierre: al guardar, queda con este.`
+    : `${closes} ${replaced} ya tienen otro cierre: al guardar, quedan con este.`;
 }

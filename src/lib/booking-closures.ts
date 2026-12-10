@@ -1,4 +1,9 @@
-import { DINNER_SLOTS, LUNCH_SLOTS, parseLocalDate } from "./booking";
+import {
+  CLOSED_WEEKDAYS,
+  DINNER_SLOTS,
+  LUNCH_SLOTS,
+  parseLocalDate,
+} from "./booking";
 
 /* --------------------------------------------------------------------------
  * Booking closures: services of a specific day that can't be booked online.
@@ -9,13 +14,25 @@ import { DINNER_SLOTS, LUNCH_SLOTS, parseLocalDate } from "./booking";
  * ------------------------------------------------------------------------ */
 
 export type Service = "lunch" | "dinner";
-export type ClosureReason = "nearly_full" | "private_event" | "closed";
+export type ClosureReason =
+  | "nearly_full"
+  | "private_event"
+  | "vacation"
+  | "closed";
 
 export interface BookingClosure {
   date: string;
   services: readonly Service[];
   reason: ClosureReason;
 }
+
+/** A closure as the staff see it, with its internal note. */
+export interface StaffClosure extends BookingClosure {
+  note?: string;
+}
+
+/** The most days one save closes or reopens: a long vacation fits. */
+export const MAX_CLOSURE_DAYS = 90;
 
 /** A piece of a notice: plain text, or a link to WhatsApp with `message` typed. */
 export type NoticeSegment = string | { label: string; whatsappMessage: string };
@@ -33,6 +50,7 @@ export const SERVICE_LABELS: Record<Service, string> = {
 export const REASON_LABELS: Record<ClosureReason, string> = {
   nearly_full: "Salón casi completo",
   private_event: "Evento privado",
+  vacation: "Vacaciones",
   closed: "Cerrado",
 };
 
@@ -55,6 +73,13 @@ export function formatClosureDay(iso: string): string {
   return `${WEEKDAYS[d.getDay()]} ${day}/${month}`;
 }
 
+/** `jueves 24/12`, or `jueves 24/12 al domingo 03/01` for several days. */
+export function formatClosureDays(from: string, to: string): string {
+  return from === to
+    ? formatClosureDay(from)
+    : `${formatClosureDay(from)} al ${formatClosureDay(to)}`;
+}
+
 /** "Almuerzo", "Cena" or "Todo el día". */
 export function formatServices(services: readonly Service[]): string {
   const open = openService(services);
@@ -67,6 +92,109 @@ export function findClosure(
   date: string,
 ): BookingClosure | undefined {
   return closures?.find((c) => c.date === date);
+}
+
+/* --------------------------------------------------------------------------
+ * Several days at once (a vacation): the staff pick a range and every day in
+ * it gets its own closure, so the booking page keeps reading one per date.
+ * Dates are counted in UTC: the same calendar in the browser and in Convex.
+ * ------------------------------------------------------------------------ */
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function utcOf(date: string): number {
+  const [year, month, day] = date.split("-").map(Number);
+  return Date.UTC(year, month - 1, day);
+}
+
+function dayAfter(date: string): string {
+  return new Date(utcOf(date) + DAY_MS).toISOString().slice(0, 10);
+}
+
+/** Whether `date` takes bookings at all: Tuesdays don't. */
+function isOpenWeekday(date: string): boolean {
+  return !CLOSED_WEEKDAYS.has(new Date(utcOf(date)).getUTCDay());
+}
+
+/** The first day after `date` that takes bookings. */
+function nextClosableDay(date: string): string {
+  let next = dayAfter(date);
+  while (!isOpenWeekday(next)) next = dayAfter(next);
+  return next;
+}
+
+/** How many days `from` to `to` (`YYYY-MM-DD`) spans, both included. */
+export function daysInSpan(from: string, to: string): number {
+  return Math.round((utcOf(to) - utcOf(from)) / DAY_MS) + 1;
+}
+
+/**
+ * The days from `from` to `to`, both included, that a closure closes: all
+ * but the weekdays the restaurant is closed anyway.
+ */
+export function closableDays(from: string, to: string): string[] {
+  const days: string[] = [];
+  // ISO dates compare as text.
+  for (let date = from; date <= to; date = dayAfter(date)) {
+    if (isOpenWeekday(date)) days.push(date);
+  }
+  return days;
+}
+
+/** Whether `a` and `b` close the same services, for the same reason and note. */
+export function sameClosure(a: StaffClosure, b: StaffClosure): boolean {
+  return (
+    a.reason === b.reason &&
+    (a.note ?? "") === (b.note ?? "") &&
+    a.services.length === b.services.length &&
+    a.services.every((service) => b.services.includes(service))
+  );
+}
+
+/**
+ * The closure every one of `days` has, when they all have the same one:
+ * picking them edits it.
+ */
+export function sharedClosure<C extends StaffClosure>(
+  days: readonly string[],
+  closures: readonly C[],
+): C | undefined {
+  const byDate = new Map(closures.map((c) => [c.date, c]));
+  const first = byDate.get(days[0]);
+  if (!first) return undefined;
+  return days.every((day) => {
+    const closure = byDate.get(day);
+    return closure !== undefined && sameClosure(closure, first);
+  })
+    ? first
+    : undefined;
+}
+
+/**
+ * `closures`, sorted by date, in runs of the same closure on consecutive
+ * days (a Tuesday in between doesn't break one): a vacation saved at once
+ * comes back as one run. A run spans `MAX_CLOSURE_DAYS` at most, so picking
+ * it can always edit or remove it.
+ */
+export function groupClosures<C extends StaffClosure>(
+  closures: readonly C[],
+): C[][] {
+  const runs: C[][] = [];
+  for (const closure of closures) {
+    const run = runs[runs.length - 1];
+    const last = run?.[run.length - 1];
+    if (
+      last &&
+      closure.date === nextClosableDay(last.date) &&
+      sameClosure(last, closure) &&
+      daysInSpan(run[0].date, closure.date) <= MAX_CLOSURE_DAYS
+    ) {
+      run.push(closure);
+    } else {
+      runs.push([closure]);
+    }
+  }
+  return runs;
 }
 
 export function isClosedSlot(
@@ -91,6 +219,13 @@ function openService(services: readonly Service[]): Service | undefined {
 const MEAL = { lunch: "el almuerzo", dinner: "la cena" } as const;
 const VERB = { lunch: "almorzar", dinner: "cenar" } as const;
 const TIME_OF_DAY = { lunch: "al mediodía", dinner: "a la noche" } as const;
+
+/** Why the restaurant is closed, after "está cerrado". */
+const CLOSED_BECAUSE: Record<Exclude<ClosureReason, "nearly_full">, string> = {
+  private_event: " por un evento privado",
+  vacation: " por vacaciones",
+  closed: "",
+};
 
 /** The note shown under the date picker when `closure`'s date is picked. */
 export function closureNotice(closure: BookingClosure): NoticeSegment[] {
@@ -118,7 +253,7 @@ export function closureNotice(closure: BookingClosure): NoticeSegment[] {
         ];
   }
 
-  const why = closure.reason === "private_event" ? " por un evento privado" : "";
+  const why = CLOSED_BECAUSE[closure.reason];
   return open
     ? [
         `El ${day} ${TIME_OF_DAY[closed]} el restaurante está cerrado${why}. Podés reservar para ${MEAL[open]}.`,
@@ -138,6 +273,10 @@ export function closedSlotMessage(closure: BookingClosure): string {
       return open
         ? "Este horario no está disponible por un evento privado. Elegí otro horario."
         : "Este día no está disponible por un evento privado. Elegí otra fecha.";
+    case "vacation":
+      return open
+        ? "Este horario no está disponible por vacaciones. Elegí otro horario."
+        : "Este día el restaurante está cerrado por vacaciones. Elegí otra fecha.";
     case "closed":
       return open
         ? "Este horario no está disponible. Elegí otro horario."

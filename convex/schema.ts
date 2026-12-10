@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { menuContentValidator } from "./lib/menu";
 
 /** The two services a day can be booked for (see `src/lib/booking.ts`). */
 export const serviceValidator = v.union(v.literal("lunch"), v.literal("dinner"));
@@ -11,11 +12,13 @@ export const serviceValidator = v.union(v.literal("lunch"), v.literal("dinner"))
  * - `nearly_full`: it might still have room, so customers are sent to
  *   WhatsApp to ask.
  * - `private_event`: the restaurant is booked for an event.
- * - `closed`: the restaurant is closed (holiday, vacation, …).
+ * - `vacation`: the restaurant is closed for the staff's vacation.
+ * - `closed`: the restaurant is closed (holiday, …).
  */
 export const closureReasonValidator = v.union(
   v.literal("nearly_full"),
   v.literal("private_event"),
+  v.literal("vacation"),
   v.literal("closed"),
 );
 
@@ -124,6 +127,42 @@ export const whatsappSendValidator = v.object({
 });
 
 export default defineSchema({
+  /**
+   * The menu /menu shows, as the staff last saved it in /admin/menu
+   * (`menu.ts`). One row per restaurant; until the first save there is none,
+   * and the page shows `DEFAULT_MENU` (`lib/menu.ts`).
+   */
+  menus: defineTable({
+    orgId: v.string(),
+    content: menuContentValidator,
+    /**
+     * 1 on the first save, then one more on each. A save says which version
+     * it was edited from, and is refused if someone saved another since.
+     */
+    version: v.number(),
+    updatedAt: v.number(),
+    /** Clerk user id of whoever saved it last. */
+    updatedBy: v.string(),
+  }).index("by_org", ["orgId"]),
+
+  /**
+   * Notices ("Avisos") the staff show at the top of the public pages for
+   * some days, from /admin/avisos (`notices.ts`, `lib/notices.ts`).
+   */
+  notices: defineTable({
+    orgId: v.string(),
+    /** The notice, as the banner shows it from `sm` up. */
+    message: v.string(),
+    /** What phones show instead; unset to show `message` there too. */
+    shortMessage: v.optional(v.string()),
+    /** First and last day it shows (`YYYY-MM-DD`, Argentina), both included. */
+    startDate: v.string(),
+    endDate: v.string(),
+    /** Clerk user id of whoever created it, and of whoever changed it last. */
+    createdBy: v.string(),
+    updatedBy: v.optional(v.string()),
+  }).index("by_org_and_end", ["orgId", "endDate"]),
+
   /**
    * Services of a specific day that can't be booked online. One row per
    * restaurant and date; a row closing both services closes the whole day.

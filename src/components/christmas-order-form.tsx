@@ -22,13 +22,6 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { lineKey, linesOf, type LineKey } from "@/lib/christmas-orders";
 import { api } from "../../convex/_generated/api";
@@ -43,7 +36,6 @@ import {
 } from "../../convex/lib/christmasMenu";
 import {
   PICKUP_DATE,
-  PICKUP_SLOTS,
   validateStaffPickup,
   type Pickup,
 } from "../../convex/lib/christmasPickup";
@@ -51,7 +43,6 @@ import { normalizeWhatsappNumber } from "../../convex/lib/phone";
 import {
   NAME_MAX_LENGTH,
   NOTES_MAX_LENGTH,
-  isPastSlot,
   restaurantNow,
   validateName,
   validateNotes,
@@ -208,7 +199,6 @@ function OrderForm({
     return () => onSavingChange(false);
   }, [save.isPending, onSavingChange]);
 
-  const date = useStore(form.store, (state) => state.values.date);
   const quantities = useStore(form.store, (state) => state.values.quantities);
   const total = orderTotal(linesOf(quantities));
   const clock = restaurantNow();
@@ -416,33 +406,16 @@ function OrderForm({
               return (
                 <Field data-invalid={Boolean(error)}>
                   <FieldLabel htmlFor="add-order-time">Horario</FieldLabel>
-                  <Select
+                  <Input
+                    id="add-order-time"
+                    type="time"
+                    required
                     value={field.state.value}
-                    onValueChange={(value) => {
-                      if (value !== null) field.handleChange(value);
-                    }}
-                  >
-                    <SelectTrigger
-                      id="add-order-time"
-                      aria-invalid={Boolean(error)}
-                      aria-describedby={error ? errorId("time") : undefined}
-                      className="w-full"
-                      onBlur={field.handleBlur}
-                    >
-                      <SelectValue>{field.state.value || "Elegí un horario"}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {PICKUP_SLOTS.map((slot) => (
-                        <SelectItem
-                          key={slot}
-                          value={slot}
-                          disabled={isPastSlot(date, slot, clock)}
-                        >
-                          {slot}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={error ? errorId("time") : undefined}
+                    onBlur={field.handleBlur}
+                    onChange={(event) => field.handleChange(event.target.value)}
+                  />
                   <FieldError id={errorId("time")} errors={toFieldErrors(error)} />
                 </Field>
               );

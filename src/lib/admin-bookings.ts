@@ -1,5 +1,9 @@
 import { latestSubmission } from "../../convex/lib/repeats";
-import { SERVICE_SLOTS, type Service } from "./booking-closures";
+import {
+  SERVICE_SLOTS,
+  type ClosureReason,
+  type Service,
+} from "./booking-closures";
 
 /* --------------------------------------------------------------------------
  * How /admin groups and counts bookings. Kept out of the route so it can be
@@ -57,6 +61,59 @@ export function groupByDate<T extends { date: string }>(
     else days.set(booking.date, [booking]);
   }
   return [...days].map(([date, list]) => ({ date, bookings: list }));
+}
+
+/** What the bookings page needs from a closure (see `bookingClosures.list`). */
+type ListedClosure = {
+  date: string;
+  services: readonly Service[];
+  reason: ClosureReason;
+};
+
+/**
+ * The closures /admin shows among the bookings, as a reminder: a private
+ * event is the restaurant booked out, which the staff get ready for like a
+ * booking. The other reasons only change what /reserva offers.
+ */
+export function isPrivateEvent(closure: ListedClosure): boolean {
+  return closure.reason === "private_event";
+}
+
+export type UpcomingDay<B, C> = { date: string; bookings: B[]; event?: C };
+
+/**
+ * The days of the upcoming list, by date: those with bookings and those with
+ * a private event. Events from `missingFrom` on are left out like the
+ * bookings of those days, so no day shows without its bookings.
+ */
+export function upcomingDays<
+  B extends { date: string },
+  C extends ListedClosure,
+>(
+  bookings: readonly B[],
+  closures: readonly C[],
+  missingFrom?: string,
+): UpcomingDay<B, C>[] {
+  // A date has one closure at most (`bookingClosures.save`).
+  const events = new Map(
+    closures
+      .filter(
+        (c) =>
+          isPrivateEvent(c) &&
+          (missingFrom === undefined || c.date < missingFrom),
+      )
+      .map((c) => [c.date, c]),
+  );
+  const days: UpcomingDay<B, C>[] = groupByDate(bookings).map((day) => {
+    const event = events.get(day.date);
+    events.delete(day.date);
+    return event ? { ...day, event } : day;
+  });
+  for (const [date, event] of events) {
+    days.push({ date, bookings: [], event });
+  }
+  // ISO dates sort as text.
+  return days.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
 /** Opens the chat with the customer, with `message` typed if given. */

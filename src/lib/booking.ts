@@ -1,14 +1,15 @@
 /* --------------------------------------------------------------------------
  * Booking schedule, shared by the booking page and the admin.
  *
- * The WhatsApp number and schedule mirror the values displayed in `menu.tsx`
- * (`ContactFooter` + `PRICING`). If those change, update them here too —
- * there's currently no shared source of truth.
+ * The WhatsApp number and schedule mirror what /menu shows: its footer
+ * (`ContactFooter` in `menu.tsx`) and its buffet, which the staff edit in
+ * /admin/menu. If those change, update them here too — there's currently no
+ * shared source of truth.
  * ------------------------------------------------------------------------ */
 export const RESTAURANT_WHATSAPP = "5491128845383";
 
-// 0 = Sunday, 1 = Monday, ..., 6 = Saturday. Tuesday is closed all day in
-// `PRICING` (`menu.tsx`).
+// 0 = Sunday, 1 = Monday, ..., 6 = Saturday. Tuesday is closed all day, as
+// /menu's buffet says.
 export const CLOSED_WEEKDAYS = new Set<number>([2]);
 
 // Service windows (Wed–Mon): 11:30–15:00 lunch, 19:30–23:00 dinner. We offer

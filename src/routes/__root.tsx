@@ -20,6 +20,7 @@ import type { QueryClient } from '@tanstack/react-query'
 
 import { redactEventUrl } from '../lib/analytics'
 import { LANG_INIT_SCRIPT } from '../lib/lang'
+import { NAVIDAD_INIT_SCRIPT } from '../lib/christmas-season'
 
 interface MyRouterContext {
   queryClient: QueryClient
@@ -71,11 +72,14 @@ function RootLayout() {
 
 function RootDocument({ children }: { children: React.ReactNode }) {
   return (
-    // The script below sets `data-lang` before React takes the page over.
+    // The scripts below set `data-lang` and `data-navidad` before React takes
+    // the page over.
     <html lang="es" suppressHydrationWarning>
       <head>
         {/* Picks the visitor's language before anything is painted. */}
         <script dangerouslySetInnerHTML={{ __html: LANG_INIT_SCRIPT }} />
+        {/* Whether Christmas orders are still taken, the same way. */}
+        <script dangerouslySetInnerHTML={{ __html: NAVIDAD_INIT_SCRIPT }} />
         <HeadContent />
       </head>
       <body>

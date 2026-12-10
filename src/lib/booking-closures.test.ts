@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
+  MAX_CLOSURE_DAYS,
+  closableDays,
   closedSlotMessage,
   closureNotice,
+  daysInSpan,
   findClosure,
   formatClosureDay,
+  formatClosureDays,
   formatServices,
+  groupClosures,
   isClosedSlot,
+  sharedClosure,
   type BookingClosure,
+  type StaffClosure,
 } from "./booking-closures.ts";
 
 /** Plain text of a notice, with links as `[label](message)`. */
@@ -92,6 +99,20 @@ describe("closureNotice", () => {
       "El sábado 10/10 a la noche el restaurante está cerrado. Podés reservar para el almuerzo.",
     );
   });
+
+  it("says the restaurant is closed for vacation", () => {
+    const vacation: BookingClosure = {
+      date: "2026-10-10",
+      services: ["lunch", "dinner"],
+      reason: "vacation",
+    };
+    expect(text(vacation)).toBe(
+      "El sábado 10/10 el restaurante está cerrado por vacaciones.",
+    );
+    expect(text({ ...vacation, services: ["dinner"] })).toBe(
+      "El sábado 10/10 a la noche el restaurante está cerrado por vacaciones. Podés reservar para el almuerzo.",
+    );
+  });
 });
 
 describe("closedSlotMessage", () => {
@@ -102,5 +123,144 @@ describe("closedSlotMessage", () => {
     expect(
       closedSlotMessage({ ...sundayLunch, services: ["lunch", "dinner"], reason: "closed" }),
     ).toBe("Este día el restaurante está cerrado. Elegí otra fecha.");
+    expect(
+      closedSlotMessage({ ...sundayLunch, services: ["lunch", "dinner"], reason: "vacation" }),
+    ).toBe("Este día el restaurante está cerrado por vacaciones. Elegí otra fecha.");
+  });
+});
+
+// December 2026: Tuesdays (closed anyway) are the 1st, 8th, 15th, 22nd and
+// 29th.
+const vacation = (date: string, note?: string): StaffClosure => ({
+  date,
+  services: ["lunch", "dinner"],
+  reason: "vacation",
+  note,
+});
+
+describe("formatClosureDays", () => {
+  it("names one day, or the first and last of several", () => {
+    expect(formatClosureDays("2026-12-24", "2026-12-24")).toBe("jueves 24/12");
+    expect(formatClosureDays("2026-12-24", "2027-01-03")).toBe(
+      "jueves 24/12 al domingo 03/01",
+    );
+  });
+});
+
+describe("daysInSpan", () => {
+  it("counts both ends, across months and years", () => {
+    expect(daysInSpan("2026-12-24", "2026-12-24")).toBe(1);
+    expect(daysInSpan("2026-12-24", "2027-01-03")).toBe(11);
+    expect(daysInSpan("2027-02-27", "2027-03-01")).toBe(3);
+  });
+});
+
+describe("closableDays", () => {
+  it("lists every day of the range but the Tuesdays", () => {
+    expect(closableDays("2026-12-21", "2026-12-27")).toEqual([
+      "2026-12-21",
+      "2026-12-23",
+      "2026-12-24",
+      "2026-12-25",
+      "2026-12-26",
+      "2026-12-27",
+    ]);
+  });
+
+  it("crosses into the next year", () => {
+    expect(closableDays("2026-12-30", "2027-01-02")).toEqual([
+      "2026-12-30",
+      "2026-12-31",
+      "2027-01-01",
+      "2027-01-02",
+    ]);
+  });
+
+  it("is one day for a one-day range, none for a Tuesday", () => {
+    expect(closableDays("2026-12-24", "2026-12-24")).toEqual(["2026-12-24"]);
+    expect(closableDays("2026-12-22", "2026-12-22")).toEqual([]);
+  });
+});
+
+describe("sharedClosure", () => {
+  const days = ["2026-12-21", "2026-12-23"];
+
+  it("is the closure every day has", () => {
+    const closures = [vacation("2026-12-21"), vacation("2026-12-23")];
+    expect(sharedClosure(days, closures)).toBe(closures[0]);
+  });
+
+  it("is none when a day has no closure, or another one", () => {
+    expect(sharedClosure(days, [vacation("2026-12-21")])).toBeUndefined();
+    expect(
+      sharedClosure(days, [
+        vacation("2026-12-21"),
+        { ...vacation("2026-12-23"), services: ["dinner"] },
+      ]),
+    ).toBeUndefined();
+    expect(
+      sharedClosure(days, [
+        vacation("2026-12-21"),
+        vacation("2026-12-23", "Arreglos en la cocina"),
+      ]),
+    ).toBeUndefined();
+  });
+
+  it("ignores the order of the services and an empty note", () => {
+    expect(
+      sharedClosure(days, [
+        { ...vacation("2026-12-21"), services: ["dinner", "lunch"] },
+        vacation("2026-12-23", ""),
+      ]),
+    ).toBeDefined();
+  });
+});
+
+describe("groupClosures", () => {
+  const dates = (runs: StaffClosure[][]) =>
+    runs.map((run) => run.map((c) => c.date));
+
+  it("joins the same closure on consecutive days, over a Tuesday", () => {
+    expect(
+      dates(
+        groupClosures([
+          vacation("2026-12-20"),
+          vacation("2026-12-21"),
+          vacation("2026-12-23"),
+          vacation("2026-12-24"),
+        ]),
+      ),
+    ).toEqual([["2026-12-20", "2026-12-21", "2026-12-23", "2026-12-24"]]);
+  });
+
+  it("splits on a day without the closure, or with another one", () => {
+    expect(
+      dates(
+        groupClosures([
+          vacation("2026-12-23"),
+          vacation("2026-12-25"),
+          vacation("2026-12-26"),
+          { ...vacation("2026-12-27"), reason: "closed" },
+          vacation("2026-12-28", "Vuelve Juan"),
+        ]),
+      ),
+    ).toEqual([
+      ["2026-12-23"],
+      ["2026-12-25", "2026-12-26"],
+      ["2026-12-27"],
+      ["2026-12-28"],
+    ]);
+  });
+
+  it("ends a run before it spans more days than one save can edit", () => {
+    // Two saves back to back: January to March 2027, then April 1st and 2nd.
+    const runs = groupClosures(
+      closableDays("2027-01-01", "2027-04-02").map((date) => vacation(date)),
+    );
+    expect(runs.map((run) => [run[0].date, run[run.length - 1].date])).toEqual([
+      ["2027-01-01", "2027-03-31"],
+      ["2027-04-01", "2027-04-02"],
+    ]);
+    expect(daysInSpan("2027-01-01", "2027-03-31")).toBe(MAX_CLOSURE_DAYS);
   });
 });

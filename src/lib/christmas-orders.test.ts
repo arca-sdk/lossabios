@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   cancelConsequence,
   formatSlot,
+  furthestStep,
   groupByPickup,
   kitchenTotals,
   orderChatMessage,
@@ -10,6 +11,8 @@ import {
   addedOrderMessage,
   paymentLinkMessage,
   paymentReceivedMessage,
+  parseOrderStep,
+  stepToShow,
   typedOrderMessage,
 } from "./christmas-orders";
 
@@ -181,7 +184,7 @@ describe("kitchenTotals", () => {
       ]),
     ).toEqual([
       { name: "Menú navideño de sushi (versión vegana)", quantity: 1 },
-      { name: "Menú navideño chino", quantity: 3 },
+      { name: "Menú navideño taiwanés", quantity: 3 },
       { name: "Sabia picada navideña", quantity: 3 },
     ]);
   });
@@ -223,13 +226,53 @@ describe("addedOrderMessage", () => {
 
   it("says what was written down, and that the payment is due", () => {
     expect(addedOrderMessage({ ...added, paid: false })).toBe(
-      "¡Hola Rosa! Anotamos tu pedido navideño: 12 × Menú navideño chino. Total: $3.000.000. Queda confirmado cuando recibamos el pago. Lo retirás el jueves 24/12/2026 a las 13:00 hs en Av. Corrientes 3733. ¡Gracias!",
+      "¡Hola Rosa! Anotamos tu pedido navideño: 12 × Menú navideño taiwanés. Total: $3.000.000. Queda confirmado cuando recibamos el pago. Lo retirás el jueves 24/12/2026 a las 13:00 hs en Av. Corrientes 3733. ¡Gracias!",
     );
   });
 
   it("confirms it when it's paid", () => {
     expect(addedOrderMessage({ ...added, paid: true })).toBe(
-      "¡Hola Rosa! Anotamos tu pedido navideño: 12 × Menú navideño chino. Total: $3.000.000. Recibimos tu pago: está confirmado. Te esperamos el jueves 24/12/2026 a las 13:00 hs en Av. Corrientes 3733. ¡Gracias!",
+      "¡Hola Rosa! Anotamos tu pedido navideño: 12 × Menú navideño taiwanés. Total: $3.000.000. Recibimos tu pago: está confirmado. Te esperamos el jueves 24/12/2026 a las 13:00 hs en Av. Corrientes 3733. ¡Gracias!",
     );
+  });
+});
+
+describe("the steps of /navidad", () => {
+  const typed = {
+    lines: [{ combo: "sushi" as const, vegan: false, quantity: 1 }],
+    time: "15:00",
+    name: "María",
+    phone: "11 2884-5383",
+  };
+
+  it("reads the step from the address, the first one by default", () => {
+    expect(parseOrderStep("datos")).toBe("datos");
+    expect(parseOrderStep("pago")).toBe("pago");
+    expect(parseOrderStep(undefined)).toBe("pedido");
+    expect(parseOrderStep("envio")).toBe("pedido");
+    expect(parseOrderStep(2)).toBe("pedido");
+  });
+
+  it("stays on the combos until there is one", () => {
+    expect(furthestStep({ ...typed, lines: [] })).toBe("pedido");
+  });
+
+  it("stays on the details until the pickup, the name and the phone are right", () => {
+    expect(furthestStep({ ...typed, time: "" })).toBe("datos");
+    expect(furthestStep({ ...typed, time: "03:00" })).toBe("datos");
+    expect(furthestStep({ ...typed, name: " " })).toBe("datos");
+    expect(furthestStep({ ...typed, phone: "1234" })).toBe("datos");
+  });
+
+  it("reaches the payment with everything filled in", () => {
+    expect(furthestStep(typed)).toBe("pago");
+  });
+
+  it("shows the step asked for, or the furthest one when the form is short of it", () => {
+    expect(stepToShow("pago", "pedido")).toBe("pedido");
+    expect(stepToShow("pago", "datos")).toBe("datos");
+    expect(stepToShow("datos", "pago")).toBe("datos");
+    expect(stepToShow("pedido", "pago")).toBe("pedido");
+    expect(stepToShow("pago", "pago")).toBe("pago");
   });
 });

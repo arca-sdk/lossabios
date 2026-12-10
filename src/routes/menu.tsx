@@ -1,3 +1,5 @@
+import { convexQuery } from "@convex-dev/react-query";
+import { useSuspenseQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import {
   CalendarCheck,
@@ -12,6 +14,18 @@ import {
   UtensilsCrossed,
 } from "lucide-react";
 
+import { api } from "../../convex/_generated/api";
+import {
+  WEEKDAY_KEYS,
+  formatAmount,
+  sharedPrice,
+  type Beverage,
+  type BuffetSlot,
+  type Dish,
+  type Flavor,
+  type RamenItem,
+  type WeekdayKey,
+} from "../../convex/lib/menu";
 import {
   Table,
   TableBody,
@@ -28,10 +42,20 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { ChristmasEffect } from "@/components/christmas-effects";
+import { NavidadLink } from "@/components/promos/navidad-promo";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import { Image } from "@unpic/react";
+
+/**
+ * The menu, as the staff save it in /admin/menu (`convex/menu.ts`). On
+ * Vercel this is an ISR page (src/lib/isr.ts): the server renders it, with
+ * the menu the loader reads, Vercel keeps that HTML for every visitor, and
+ * each save has it rendered again. Once the page loads, the query follows
+ * the menu live as well, so a page open during a save changes too.
+ */
+const menuQuery = convexQuery(api.menu.get, {});
 
 export const Route = createFileRoute("/menu")({
   head: () => ({
@@ -47,321 +71,25 @@ export const Route = createFileRoute("/menu")({
       { property: "og:type", content: "website" },
     ],
   }),
+  // Returns nothing: the menu reaches the page through the query cache, and
+  // returned it would go into the HTML a second time, as loader data.
+  loader: async ({ context }) => {
+    await context.queryClient.ensureQueryData(menuQuery);
+  },
   component: Menu,
 });
 
-type Slot =
-  | { kind: "closed" }
-  | { kind: "flat"; amount: string; takeoutAmount?: string }
-  | { kind: "weight"; amount: string };
+/** A single price, shown like a buffet's. */
+const flat = (amount: number): BuffetSlot => ({ kind: "flat", amount });
 
-type Price = { lunch: Slot; dinner: Slot };
-
-const closed: Slot = { kind: "closed" };
-const flat = (amount: string, takeoutAmount?: string): Slot =>
-  takeoutAmount
-    ? { kind: "flat", amount, takeoutAmount }
-    : { kind: "flat", amount };
-const perKg = (amount: string): Slot => ({ kind: "weight", amount });
-
-const DAYS: Array<{ key: string; short: string; long: string }> = [
-  { key: "mon", short: "Lun", long: "Lunes" },
-  { key: "tue", short: "Mar", long: "Martes" },
-  { key: "wed", short: "Mié", long: "Miércoles" },
-  { key: "thu", short: "Jue", long: "Jueves" },
-  { key: "fri", short: "Vie", long: "Viernes" },
-  { key: "sat", short: "Sáb", long: "Sábado" },
-  { key: "sun", short: "Dom", long: "Domingo" },
-];
-
-// Pricing rules:
-//   - Weekday lunch (Mon, Wed, Thu, Fri): pricing by weight (per kilogram).
-//     Friday lunch is intentionally weekday-priced because it's still a
-//     working day.
-//   - Weekday dinner (Mon, Wed, Thu, Fri): flat AYCE price.
-//   - Weekend lunch & dinner (Sat, Sun): flat AYCE price.
-//   - Tuesday: closed all day.
-type RamenItem = {
-  name: string;
-  small: string;
-  big: string;
-  outOfStock?: boolean;
-};
-
-const RAMEN: Array<RamenItem> = [
-  { name: "Salsa de soja", small: "23.000", big: "28.000" },
-  { name: "Miso", small: "23.000", big: "28.000" },
-  { name: "Verdura", small: "25.000", big: "30.000" },
-  { name: "Tomate", small: "25.000", big: "30.000" },
-];
-
-type PriceOnlyItem = { name: string; price: string; outOfStock?: boolean };
-
-const PLANCHAS: Array<PriceOnlyItem> = [
-  { name: "Melena de León a la plancha", price: "28.000" },
-  { name: "Fideo a la plancha", price: "25.000" },
-  { name: "Hongo enoki a la plancha", price: "28.000" },
-  { name: "Hongo shitake a la plancha", price: "28.000" },
-  { name: "Tofu a la plancha", price: "25.000" },
-];
-
-/**
- * `image` is an optional path under /public. When any flavor of a beverage has
- * one, the whole flavor list renders as image tiles instead of text badges
- * (see `BeverageCard`). Keep the files small and square — 320x320 WebP is
- * plenty for a thumbnail — they live in /public/drinks.
- */
-type Flavor = {
-  name: string;
-  /** Chinese name (brand + product, as printed on the label when available). */
-  zh?: string;
-  image?: string;
-  outOfStock?: boolean;
-};
-
-type BeverageItem = {
-  name: string;
-  /** Chinese name shown next to the group title. */
-  zh?: string;
-  price: string;
-  flavors?: Array<string | Flavor>;
-  outOfStock?: boolean;
-};
-
-/**
- * Allow flavor lists to be authored as plain strings or as `{ name, outOfStock }`
- * objects, so individual flavors can be marked unavailable without forcing a
- * full schema migration on every existing entry.
- */
-function normalizeFlavor(flavor: string | Flavor): Flavor {
-  return typeof flavor === "string" ? { name: flavor } : flavor;
-}
-
-const BEVERAGES: Array<BeverageItem> = [
-  {
-    // Sodas and water share one price and all have product photos, so they
-    // render as an image-tile group (full width) at the top of the list.
-    name: "Gaseosas y agua",
-    zh: "汽水與礦泉水",
-    price: "5.000",
-    flavors: [
-      {
-        name: "Coca-Cola Sabor Original",
-        zh: "可口可樂",
-        image: "/drinks/coca-cola-original.webp",
-      },
-      {
-        name: "Coca-Cola Zero",
-        zh: "無糖可口可樂",
-        image: "/drinks/coca-cola-zero.webp",
-      },
-      {
-        name: "Sprite Lima-Limón",
-        zh: "雪碧",
-        image: "/drinks/sprite-lima-limon.webp",
-      },
-      { name: "Sprite Zero", zh: "無糖雪碧", image: "/drinks/sprite-zero.webp" },
-      {
-        name: "Aquarius Manzana",
-        zh: "Aquarius 蘋果",
-        image: "/drinks/aquarius-manzana.webp",
-      },
-      {
-        name: "Aquarius Pera",
-        zh: "Aquarius 梨",
-        image: "/drinks/aquarius-pera.webp",
-      },
-      {
-        name: "Aquarius Pomelo Cero",
-        zh: "Aquarius 葡萄柚 無糖",
-        image: "/drinks/aquarius-pomelo-cero.webp",
-      },
-      {
-        name: "Agua Villavicencio sin gas",
-        zh: "礦泉水",
-        image: "/drinks/agua-villavicencio-sin-gas.webp",
-      },
-      {
-        name: "Agua Villavicencio con gas",
-        zh: "氣泡礦泉水",
-        image: "/drinks/agua-villavicencio-con-gas.webp",
-      },
-    ],
-  },
-  {
-    name: "Limonada Jarra de 900mL",
-    price: "12.000",
-    flavors: [
-      "Solo Limonada",
-      "Con Jengibre",
-      "Con Menta",
-      "Con Menta y Jengibre",
-    ],
-  },
-  {
-    name: "Te caliente",
-    price: "12.000",
-  },
-];
-
-/**
- * Imported Asian drinks — every one of these is $7.000 and has a product
- * photo, so they render as image tiles grouped by kind rather than as a
- * flat list. The `zh` fields carry the brand + product name as printed on
- * the label, always in traditional Chinese.
- */
-const ASIAN_BEVERAGE_PRICE = "7.000";
-
-const ASIAN_BEVERAGES: Array<BeverageItem> = [
-  {
-    name: "Tés",
-    zh: "茶飲",
-    price: ASIAN_BEVERAGE_PRICE,
-    flavors: [
-      {
-        name: "Te verde",
-        zh: "康師傅 綠茶",
-        image: "/drinks/te-verde-kang-shifu.webp",
-      },
-      {
-        name: "Te verde con ciruela",
-        zh: "古道 梅子綠茶",
-        image: "/drinks/te-verde-ciruela-kudao.webp",
-      },
-      {
-        name: "Te verde con ciruela verde",
-        zh: "康師傅 青梅綠茶",
-        image: "/drinks/te-verde-ciruela-kang-shifu.webp",
-      },
-      {
-        name: "Te negro con limón",
-        zh: "紅牌 檸檬紅茶",
-        image: "/drinks/te-negro-limon-rico.webp",
-      },
-      {
-        name: "Te negro tropical",
-        zh: "康師傅 冰紅茶 熱帶風味",
-        image: "/drinks/te-negro-tropical-kang-shifu.webp",
-      },
-      {
-        name: "Tong Kua (melón de invierno)",
-        zh: "巧口 冬瓜茶",
-        image: "/drinks/tong-kua-chiao-kuo.webp",
-      },
-      {
-        name: "Tong Kua (melón de invierno)",
-        zh: "紅牌 冬瓜露",
-        image: "/drinks/tong-kua-rico.webp",
-      },
-    ],
-  },
-  {
-    name: "Jugos",
-    zh: "果汁",
-    price: ASIAN_BEVERAGE_PRICE,
-    flavors: [
-      {
-        name: "Mango",
-        zh: "巧口 芒果",
-        image: "/drinks/mango-chiao-kuo.webp",
-      },
-      {
-        name: "Guayaba roja de Taiwan",
-        zh: "黑松 紅芭樂",
-        image: "/drinks/guayaba-hey-song.webp",
-      },
-      {
-        name: "Durazno",
-        zh: "名屋 水蜜桃汁",
-        image: "/drinks/durazno-famous-house.webp",
-      },
-      {
-        name: "Uva",
-        zh: "名屋 葡萄果汁",
-        image: "/drinks/uva-famous-house.webp",
-      },
-      {
-        name: "Lichi",
-        zh: "巧口 荔枝",
-        image: "/drinks/lichi-chiao-kuo.webp",
-      },
-      {
-        name: "Lichi",
-        zh: "名屋 荔枝汁",
-        image: "/drinks/lichi-famous-house.webp",
-      },
-      {
-        name: "Pera con azúcar cande",
-        zh: "康師傅 冰糖雪梨",
-        image: "/drinks/pera-kang-shifu.webp",
-      },
-    ],
-  },
-  {
-    name: "Aloe Vera",
-    zh: "蘆薈飲料",
-    price: ASIAN_BEVERAGE_PRICE,
-    flavors: [
-      {
-        name: "Original",
-        zh: "蘆薈 原味",
-        image: "/drinks/aloe-original-tropical.webp",
-      },
-      {
-        name: "Frutilla",
-        zh: "蘆薈 草莓",
-        image: "/drinks/aloe-frutilla-nawon.webp",
-      },
-      {
-        name: "Mango",
-        zh: "蘆薈 芒果",
-        image: "/drinks/aloe-mango-nawon.webp",
-      },
-      {
-        name: "Maracuyá",
-        zh: "蘆薈 百香果",
-        image: "/drinks/aloe-maracuya-nawon.webp",
-      },
-    ],
-  },
-  {
-    name: "OKF Sparkling",
-    zh: "OKF 氣泡飲料",
-    price: ASIAN_BEVERAGE_PRICE,
-    flavors: [
-      { name: "Frutilla", zh: "草莓", image: "/drinks/okf-frutilla.webp" },
-      { name: "Manzana", zh: "蘋果", image: "/drinks/okf-manzana.webp" },
-      { name: "Melón", zh: "哈密瓜", image: "/drinks/okf-melon.webp" },
-      { name: "Coco", zh: "椰子", image: "/drinks/okf-coco.webp" },
-      { name: "Durazno", zh: "水蜜桃", image: "/drinks/okf-durazno.webp" },
-      { name: "Arándano", zh: "藍莓", image: "/drinks/okf-arandano.webp" },
-      { name: "Uva", zh: "葡萄", image: "/drinks/okf-uva.webp" },
-    ],
-  },
-  {
-    name: "Paolisu",
-    zh: "寶力素",
-    price: ASIAN_BEVERAGE_PRICE,
-    flavors: [
-      {
-        name: "Maracuyá",
-        zh: "百香果",
-        image: "/drinks/paolisu-maracuya.webp",
-      },
-      { name: "Uva", zh: "葡萄", image: "/drinks/paolisu-uva.webp" },
-      { name: "Lichi", zh: "荔枝", image: "/drinks/paolisu-lichi.webp" },
-    ],
-  },
-];
-
-const PRICING: Record<string, Price> = {
-  mon: { lunch: perKg("25.000"), dinner: flat("28.000", "25.000") },
-  tue: { lunch: closed, dinner: closed },
-  wed: { lunch: perKg("25.000"), dinner: flat("28.000", "25.000") },
-  thu: { lunch: perKg("25.000"), dinner: flat("28.000", "25.000") },
-  fri: { lunch: perKg( "25.000"), dinner: flat("32.000", "25.000") },
-  sat: { lunch: flat("32.000", "25.000"), dinner: flat("32.000", "25.000") },
-  sun: { lunch: flat("32.000", "25.000"), dinner: flat("32.000", "25.000") },
+const DAYS: Record<WeekdayKey, { short: string; long: string }> = {
+  mon: { short: "Lun", long: "Lunes" },
+  tue: { short: "Mar", long: "Martes" },
+  wed: { short: "Mié", long: "Miércoles" },
+  thu: { short: "Jue", long: "Jueves" },
+  fri: { short: "Vie", long: "Viernes" },
+  sat: { short: "Sáb", long: "Sábado" },
+  sun: { short: "Dom", long: "Domingo" },
 };
 
 /* --------------------------------------------------------------------------
@@ -380,10 +108,13 @@ const brandAccent = "text-[#7c6344]";
  * Each entry corresponds to a Card on the page; the `id` is used both as the
  * anchor target (on the Card) and as the link `href`. Using `scroll-mt-*` on
  * the targets ensures the sticky nav doesn't cover the section heading when
- * a user jumps to it.
+ * a user jumps to it. A section the staff left empty in /admin/menu is
+ * left out, card and link.
  * ------------------------------------------------------------------------ */
+type SectionId = "buffet" | "ramen" | "planchas" | "bebidas";
+
 const SECTIONS: Array<{
-  id: string;
+  id: SectionId;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
@@ -393,7 +124,7 @@ const SECTIONS: Array<{
   { id: "bebidas", label: "Bebidas", icon: CupSoda },
 ];
 
-function SectionNav() {
+function SectionNav({ shown }: { shown: ReadonlySet<SectionId> }) {
   return (
     <nav
       aria-label="Secciones de la página"
@@ -407,7 +138,7 @@ function SectionNav() {
           "mx-auto flex max-w-3xl items-center justify-around gap-1 rounded-full border border-[#7c6344]/20 bg-white p-1.5 shadow-md backdrop-blur-md sm:gap-2 sm:p-2",
         )}
       >
-        {SECTIONS.map((section) => {
+        {SECTIONS.filter((section) => shown.has(section.id)).map((section) => {
           const Icon = section.icon;
           return (
             <li key={section.id} className="flex-1">
@@ -440,7 +171,7 @@ function PriceTag({
   size = "md",
   showLabel = true,
 }: {
-  slot: Slot;
+  slot: BuffetSlot;
   size?: "sm" | "md" | "lg";
   showLabel?: boolean;
 }) {
@@ -471,7 +202,7 @@ function PriceTag({
           <span
             className={cn("font-semibold tabular-nums", brandText, priceSize)}
           >
-            {slot.amount}
+            {formatAmount(slot.amount)}
           </span>
         </span>
         {label && (
@@ -480,7 +211,7 @@ function PriceTag({
           </span>
         )}
       </span>
-      {takeoutAmount && (
+      {takeoutAmount !== undefined && (
         <span className="inline-flex flex-col items-start">
           <span className="inline-flex items-baseline gap-1">
             <span className="text-[0.65em] font-medium text-[#7c6344]/70">
@@ -489,7 +220,7 @@ function PriceTag({
             <span
               className={cn("font-semibold tabular-nums", brandText, priceSize)}
             >
-              {takeoutAmount}
+              {formatAmount(takeoutAmount)}
               <span className="text-[0.55em] font-medium text-[#7c6344]/70">
                 /kg
               </span>
@@ -513,7 +244,7 @@ function CompactSlot({
 }: {
   icon: React.ComponentType<{ className?: string }>;
   label: string;
-  slot: Slot;
+  slot: BuffetSlot;
 }) {
   const isClosed = slot.kind === "closed";
   const isWeight = slot.kind === "weight";
@@ -545,13 +276,13 @@ function CompactSlot({
                 brandText,
               )}
             >
-              {slot.amount}
+              {formatAmount(slot.amount)}
             </span>
             <span className="ml-1 text-[8px] font-medium uppercase leading-[1.1] tracking-wider text-[#7c6344]/60">
               {isWeight ? "por kilo" : "tenedor libre"}
             </span>
           </div>
-          {takeoutAmount && (
+          {takeoutAmount !== undefined && (
             <div className="flex items-center gap-0.5">
               <span className="text-[10px] font-medium leading-none text-[#7c6344]/70">
                 $
@@ -562,7 +293,7 @@ function CompactSlot({
                   brandText,
                 )}
               >
-                {takeoutAmount}
+                {formatAmount(takeoutAmount)}
                 <span className="text-[8px] font-medium text-[#7c6344]/70">
                   /kg
                 </span>
@@ -578,7 +309,7 @@ function CompactSlot({
   );
 }
 
-function PriceCell({ slot }: { slot: Slot }) {
+function PriceCell({ slot }: { slot: BuffetSlot }) {
   const isClosed = slot.kind === "closed";
   return (
     <TableCell
@@ -647,7 +378,7 @@ function OutOfStockBadge({ className }: { className?: string }) {
 }
 
 function RamenRow({ item }: { item: RamenItem }) {
-  const isOut = item.outOfStock === true;
+  const isOut = item.outOfStock;
   return (
     <li
       aria-disabled={isOut || undefined}
@@ -671,13 +402,13 @@ function RamenRow({ item }: { item: RamenItem }) {
           <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7c6344]/80">
             Indiv.
           </span>
-          <PriceTag slot={flat(item.small)} size="sm" showLabel={false} />
+          <PriceTag slot={flat(item.individual)} size="sm" showLabel={false} />
         </div>
         <div className="flex items-center gap-1.5 rounded-md bg-[#f0eada]/60 px-2 py-1 sm:gap-2 sm:px-3 sm:py-1.5">
           <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7c6344]/80">
             Combo
           </span>
-          <PriceTag slot={flat(item.big)} size="sm" showLabel={false} />
+          <PriceTag slot={flat(item.combo)} size="sm" showLabel={false} />
         </div>
       </div>
     </li>
@@ -701,7 +432,7 @@ function FlavorTile({
   beverageName: string;
   flavor: Flavor;
 }) {
-  const isOut = flavor.outOfStock === true;
+  const isOut = flavor.outOfStock;
   return (
     <li
       aria-disabled={isOut || undefined}
@@ -759,10 +490,10 @@ function FlavorTile({
   );
 }
 
-function BeverageCard({ item }: { item: BeverageItem }) {
-  const isOut = item.outOfStock === true;
-  const flavors = item.flavors?.map(normalizeFlavor);
-  const hasImages = flavors?.some((flavor) => flavor.image) === true;
+function BeverageCard({ item }: { item: Beverage }) {
+  const isOut = item.outOfStock;
+  const flavors = item.flavors;
+  const hasImages = flavors.some((flavor) => flavor.image);
   return (
     <div
       aria-disabled={isOut || undefined}
@@ -793,15 +524,15 @@ function BeverageCard({ item }: { item: BeverageItem }) {
         </div>
         <PriceTag slot={flat(item.price)} size="sm" showLabel={false} />
       </div>
-      {flavors && flavors.length > 0 && hasImages && (
+      {flavors.length > 0 && hasImages && (
         <>
           <Separator className="my-3 bg-[#7c6344]/10" />
           <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5">
-            {flavors.map((flavor) => (
-              // Same Spanish name can appear twice (two brands of lychee /
-              // winter melon), so the key needs the Chinese name too.
+            {flavors.map((flavor, index) => (
+              // By position: the same name can appear twice (two brands of
+              // lychee / winter melon), and the staff can repeat any.
               <FlavorTile
-                key={`${flavor.name}|${flavor.zh ?? ""}`}
+                key={index}
                 beverageName={item.name}
                 flavor={flavor}
               />
@@ -809,14 +540,14 @@ function BeverageCard({ item }: { item: BeverageItem }) {
           </ul>
         </>
       )}
-      {flavors && flavors.length > 0 && !hasImages && (
+      {flavors.length > 0 && !hasImages && (
         <>
           <Separator className="my-2.5 bg-[#7c6344]/10" />
           <ul className="flex flex-wrap gap-1.5">
-            {flavors.map((flavor) => {
-              const flavorOut = flavor.outOfStock === true;
+            {flavors.map((flavor, index) => {
+              const flavorOut = flavor.outOfStock;
               return (
-                <li key={flavor.name}>
+                <li key={index}>
                   <Badge
                     variant="secondary"
                     title={flavorOut ? "Hoy no disponible" : undefined}
@@ -838,8 +569,8 @@ function BeverageCard({ item }: { item: BeverageItem }) {
   );
 }
 
-function PriceOnlyRow({ item }: { item: PriceOnlyItem }) {
-  const isOut = item.outOfStock === true;
+function PriceOnlyRow({ item }: { item: Dish }) {
+  const isOut = item.outOfStock;
   return (
     <li
       aria-disabled={isOut || undefined}
@@ -866,6 +597,14 @@ function PriceOnlyRow({ item }: { item: PriceOnlyItem }) {
 }
 
 function Menu() {
+  const { data: menu } = useSuspenseQuery(menuQuery);
+  const { buffet, ramen, planchas, beverages, asianBeverages } = menu;
+  const asianPrice = sharedPrice(asianBeverages);
+  const shown = new Set<SectionId>(["buffet"]);
+  if (ramen.length > 0) shown.add("ramen");
+  if (planchas.length > 0) shown.add("planchas");
+  if (beverages.length > 0 || asianBeverages.length > 0) shown.add("bebidas");
+
   return (
     <div
       className="relative min-h-screen w-full scroll-smooth bg-cover bg-center bg-no-repeat"
@@ -914,10 +653,11 @@ function Menu() {
             <CalendarCheck className="size-5" aria-hidden="true" />
             Reservar una mesa
           </Link>
+          <NavidadLink className="mt-4" />
         </header>
 
         {/* ----- Section navigation ----- */}
-        <SectionNav />
+        <SectionNav shown={shown} />
 
         {/* ----- Weekly schedule ----- */}
         <Card
@@ -934,8 +674,8 @@ function Menu() {
               <Table className="table-fixed border-collapse">
                 <colgroup>
                   <col className="w-[14%]" />
-                  {DAYS.map((day) => (
-                    <col key={day.key} className="w-[12.2857%]" />
+                  {WEEKDAY_KEYS.map((day) => (
+                    <col key={day} className="w-[12.2857%]" />
                   ))}
                 </colgroup>
                 <TableHeader>
@@ -949,13 +689,13 @@ function Menu() {
                     >
                       Servicio
                     </TableHead>
-                    {DAYS.map((day) => {
+                    {WEEKDAY_KEYS.map((day) => {
                       const isClosed =
-                        PRICING[day.key].lunch.kind === "closed" &&
-                        PRICING[day.key].dinner.kind === "closed";
+                        buffet[day].lunch.kind === "closed" &&
+                        buffet[day].dinner.kind === "closed";
                       return (
                         <TableHead
-                          key={day.key}
+                          key={day}
                           scope="col"
                           className={cn(
                             "border border-[#7c6344]/15 px-2 py-3 text-center text-sm font-semibold",
@@ -963,7 +703,7 @@ function Menu() {
                           )}
                         >
                           <span className="block uppercase tracking-wide">
-                            {day.short}
+                            {DAYS[day].short}
                           </span>
                         </TableHead>
                       );
@@ -984,8 +724,8 @@ function Menu() {
                         Almuerzo
                       </span>
                     </TableHead>
-                    {DAYS.map((day) => (
-                      <PriceCell key={day.key} slot={PRICING[day.key].lunch} />
+                    {WEEKDAY_KEYS.map((day) => (
+                      <PriceCell key={day} slot={buffet[day].lunch} />
                     ))}
                   </TableRow>
                   <TableRow>
@@ -1001,8 +741,8 @@ function Menu() {
                         Cena
                       </span>
                     </TableHead>
-                    {DAYS.map((day) => (
-                      <PriceCell key={day.key} slot={PRICING[day.key].dinner} />
+                    {WEEKDAY_KEYS.map((day) => (
+                      <PriceCell key={day} slot={buffet[day].dinner} />
                     ))}
                   </TableRow>
                 </TableBody>
@@ -1011,13 +751,13 @@ function Menu() {
 
             {/* Mobile compact list */}
             <ul className="divide-y divide-[#7c6344]/10 overflow-hidden rounded-lg border border-[#7c6344]/15 bg-white/40 md:hidden">
-              {DAYS.map((day) => {
-                const { lunch, dinner } = PRICING[day.key];
+              {WEEKDAY_KEYS.map((day) => {
+                const { lunch, dinner } = buffet[day];
                 const isClosed =
                   lunch.kind === "closed" && dinner.kind === "closed";
                 return (
                   <li
-                    key={day.key}
+                    key={day}
                     className={cn(
                       "flex items-center gap-3 px-3 py-2.5",
                       isClosed ? "bg-[#e9dec5]/40" : "bg-white/60",
@@ -1029,7 +769,7 @@ function Menu() {
                         isClosed ? "text-[#7c6344]/60" : brandText,
                       )}
                     >
-                      {day.long}
+                      {DAYS[day].long}
                     </span>
                     {isClosed ? (
                       <span className="ml-auto text-xs font-medium italic text-[#7c6344]/70">
@@ -1049,86 +789,98 @@ function Menu() {
         </Card>
 
         {/* ----- Ramen ----- */}
-        <Card
-          id="ramen"
-          className="mb-10 scroll-mt-24 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md"
-        >
-          <SectionHeader
-            icon={Soup}
-            title="Ramen"
-            description="Disponible en individual y en combo"
-          />
-          <CardContent>
-            <ul className="divide-y divide-[#7c6344]/10 overflow-hidden rounded-lg border border-[#7c6344]/15 bg-white/40">
-              {RAMEN.map((item) => (
-                <RamenRow key={item.name} item={item} />
-              ))}
-            </ul>
-          </CardContent>
-        </Card>
+        {shown.has("ramen") && (
+          <Card
+            id="ramen"
+            className="mb-10 scroll-mt-24 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md"
+          >
+            <SectionHeader
+              icon={Soup}
+              title="Ramen"
+              description="Disponible en individual y en combo"
+            />
+            <CardContent>
+              <ul className="divide-y divide-[#7c6344]/10 overflow-hidden rounded-lg border border-[#7c6344]/15 bg-white/40">
+                {ramen.map((item, index) => (
+                  <RamenRow key={index} item={item} />
+                ))}
+              </ul>
+            </CardContent>
+          </Card>
+        )}
 
         {/* ----- Planchas ----- */}
-        <Card
-          id="planchas"
-          className="mb-10 scroll-mt-24 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md"
-        >
-          <SectionHeader
-            icon={Flame}
-            title="Planchas"
-            description="Especialidades preparadas a la plancha"
-          />
-          <CardContent>
-            <ul className="grid gap-3 sm:grid-cols-2">
-              {PLANCHAS.map((item) => (
-                <PriceOnlyRow key={item.name} item={item} />
-              ))}
-            </ul>
-          </CardContent>
-        </Card>
+        {shown.has("planchas") && (
+          <Card
+            id="planchas"
+            className="mb-10 scroll-mt-24 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md"
+          >
+            <SectionHeader
+              icon={Flame}
+              title="Planchas"
+              description="Especialidades preparadas a la plancha"
+            />
+            <CardContent>
+              <ul className="grid gap-3 sm:grid-cols-2">
+                {planchas.map((item, index) => (
+                  <PriceOnlyRow key={index} item={item} />
+                ))}
+              </ul>
+            </CardContent>
+          </Card>
+        )}
 
         {/* ----- Beverages ----- */}
-        <Card
-          id="bebidas"
-          className="mb-10 scroll-mt-24 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md"
-        >
-          <SectionHeader
-            icon={CupSoda}
-            title="Bebidas"
-            description="Refrescos, jugos y más."
-          />
-          <CardContent>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {BEVERAGES.map((item) => (
-                <BeverageCard key={item.name} item={item} />
-              ))}
-            </div>
+        {shown.has("bebidas") && (
+          <Card
+            id="bebidas"
+            className="mb-10 scroll-mt-24 border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md"
+          >
+            <SectionHeader
+              icon={CupSoda}
+              title="Bebidas"
+              description="Refrescos, jugos y más."
+            />
+            <CardContent>
+              {beverages.length > 0 && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {beverages.map((item, index) => (
+                    <BeverageCard key={index} item={item} />
+                  ))}
+                </div>
+              )}
 
-            {/* Imported Asian drinks: one flat price, rendered as image tiles. */}
-            <div className="mt-8">
-              <div className="mb-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-1 px-1">
-                <h3
-                  className={cn(
-                    "text-xl font-bold tracking-tight",
-                    brandText,
-                  )}
-                >
-                  Bebidas asiáticas{" "}
-                  <span lang="zh" className="font-normal text-[#7c6344]/80">
-                    亞洲飲品
-                  </span>
-                </h3>
-                <span className="text-xs font-medium uppercase tracking-wider text-[#7c6344]/70">
-                  Todas a ${ASIAN_BEVERAGE_PRICE}
-                </span>
-              </div>
-              <div className="grid gap-3">
-                {ASIAN_BEVERAGES.map((item) => (
-                  <BeverageCard key={item.name} item={item} />
-                ))}
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+              {/* Imported Asian drinks: one flat price, rendered as image tiles. */}
+              {asianBeverages.length > 0 && (
+                <div className={cn(beverages.length > 0 && "mt-8")}>
+                  <div className="mb-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-1 px-1">
+                    <h3
+                      className={cn(
+                        "text-xl font-bold tracking-tight",
+                        brandText,
+                      )}
+                    >
+                      Bebidas asiáticas{" "}
+                      <span lang="zh" className="font-normal text-[#7c6344]/80">
+                        亞洲飲品
+                      </span>
+                    </h3>
+                    {asianPrice !== undefined && (
+                      <span className="text-xs font-medium uppercase tracking-wider text-[#7c6344]/70">
+                        Todas a ${formatAmount(asianPrice)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid gap-3">
+                    {asianBeverages.map((item, index) => (
+                      <BeverageCard key={index} item={item} />
+                    ))}
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
 
         {/* ----- Contact / location ----- */}
         <ContactFooter />
