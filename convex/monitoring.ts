@@ -7,6 +7,7 @@ import {
   type MutationCtx,
 } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { requireAdminOrgId } from "./auth";
 import {
   checkInEnvelope,
   envelopeHeaders,
@@ -67,7 +68,26 @@ const reportValidator = v.object({
 
 export const send = internalAction({
   args: { event: reportValidator },
-  handler: (_ctx, { event }) => sendEvent(event),
+  handler: async (_ctx, { event }) => {
+    await sendEvent(event);
+  },
+});
+
+/**
+ * Sends Sentry an error made on purpose and says how it went, for the owner
+ * to see one arrive from Convex (the /admin/sentry page).
+ */
+export const sendTest = action({
+  args: {},
+  handler: async (ctx): Promise<Delivery> => {
+    await requireAdminOrgId(ctx);
+    return sendEvent({
+      level: "error",
+      message: "Sentry test: an error in Convex",
+      fingerprint: ["sentry-test"],
+      tags: { function: "monitoring:sendTest" },
+    });
+  },
 });
 
 /**
@@ -315,7 +335,7 @@ function log(event: Report): void {
   else write(message, details);
 }
 
-function sendEvent(event: Report): Promise<void> {
+function sendEvent(event: Report): Promise<Delivery> {
   return sendToSentry((dsn) =>
     eventEnvelope(dsn, event, { eventId: newId(), nowMs: Date.now(), environment: environment() }),
   );
@@ -323,10 +343,16 @@ function sendEvent(event: Report): Promise<void> {
 
 const TIMEOUT_MS = 5_000;
 
+/**
+ * What became of a report: Sentry took it, there is no SENTRY_DSN to send it
+ * to ("off"), or it didn't get there.
+ */
+export type Delivery = "sent" | "off" | "failed";
+
 /** POSTs an envelope to Sentry, if SENTRY_DSN is set. Failures are logged. */
-async function sendToSentry(build: (dsn: SentryDsn) => string): Promise<void> {
+async function sendToSentry(build: (dsn: SentryDsn) => string): Promise<Delivery> {
   const dsn = parseDsn(process.env.SENTRY_DSN);
-  if (!dsn) return;
+  if (!dsn) return "off";
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
@@ -336,12 +362,12 @@ async function sendToSentry(build: (dsn: SentryDsn) => string): Promise<void> {
       body: build(dsn),
       signal: controller.signal,
     });
-    if (!response.ok) {
-      console.error(`Sentry answered HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
-    }
+    if (response.ok) return "sent";
+    console.error(`Sentry answered HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
   } catch (error) {
     console.error("Could not reach Sentry:", error);
   } finally {
     clearTimeout(timer);
   }
+  return "failed";
 }

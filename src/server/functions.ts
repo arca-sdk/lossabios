@@ -3,6 +3,7 @@ import { auth, clerkClient } from "@clerk/tanstack-react-start/server";
 import { ConvexHttpClient } from "convex/browser";
 
 import { api } from "../../convex/_generated/api";
+import { TEST_ERROR } from "../lib/monitoring";
 import * as members from "./members";
 
 /**
@@ -77,6 +78,19 @@ export const checkMembership = createServerFn({ method: "POST" }).handler(
       userId,
     });
     return { organizationId: isMember ? organizationId : null };
+  },
+);
+
+/**
+ * Fails on purpose, for the owner to see an error from the app's server
+ * arrive in Sentry (the /admin/sentry page). Without SENTRY_DSN nothing
+ * would arrive, and it says so instead.
+ */
+export const failForSentry = createServerFn({ method: "POST" }).handler(
+  async (): Promise<"off"> => {
+    await requireRestaurantAdmin();
+    if (!process.env.SENTRY_DSN) return "off";
+    throw new Error(`${TEST_ERROR}: an error on the app's server`);
   },
 );
 

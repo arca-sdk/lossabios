@@ -28,6 +28,9 @@ export interface OrgSession {
 
 export type OrgRole = "admin" | "member";
 
+/** What queries, mutations and actions all have: the caller's token. */
+type AuthCtx = Pick<QueryCtx, "auth">;
+
 /**
  * The active organization of a token. Clerk's Convex integration sends the
  * session token itself, where the organization travels as `o: { id }`; a
@@ -56,7 +59,7 @@ function activeOrg(
  * an `orgId` parameter would let any authenticated client read or overwrite
  * another organization's rows.
  */
-export async function requireOrg(ctx: QueryCtx): Promise<OrgSession> {
+export async function requireOrg(ctx: AuthCtx): Promise<OrgSession> {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) {
     throw new Error("No autenticado.");
@@ -72,12 +75,12 @@ export async function requireOrg(ctx: QueryCtx): Promise<OrgSession> {
 }
 
 /** The Clerk organization id of the caller's restaurant. */
-export async function requireOrgId(ctx: QueryCtx): Promise<string> {
+export async function requireOrgId(ctx: AuthCtx): Promise<string> {
   return (await requireOrg(ctx)).orgId;
 }
 
 /** Like requireOrgId, for what only an owner of the restaurant may change. */
-export async function requireAdminOrgId(ctx: QueryCtx): Promise<string> {
+export async function requireAdminOrgId(ctx: AuthCtx): Promise<string> {
   const session = await requireOrg(ctx);
   if (session.role !== "admin") {
     throw new Error("Solo un administrador del restaurante puede cambiar esto.");

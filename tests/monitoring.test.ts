@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConvexError } from "convex/values";
-import { report, reportingErrors, whatsappFailed } from "../convex/monitoring";
+import { report, reportingErrors, sendTest, whatsappFailed } from "../convex/monitoring";
 
 describe("report", () => {
   afterEach(() => {
@@ -77,6 +77,57 @@ describe("reportingErrors", () => {
     await expect(handler()).rejects.toThrow("x");
     expect(fetchMock).not.toHaveBeenCalled();
     expect(console.error).toHaveBeenCalled();
+  });
+});
+
+describe("sendTest", () => {
+  const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response("{}"));
+  /** The action's handler, called as a session with `role` in the restaurant. */
+  const run = (role: "admin" | "member"): Promise<string> =>
+    (sendTest as any)._handler(
+      { auth: { getUserIdentity: async () => ({ subject: "user_1", o: { id: "org_1", rol: role } }) } },
+      {},
+    );
+
+  beforeEach(() => {
+    vi.stubEnv("RESTAURANT_ORG_ID", "org_1");
+    vi.stubEnv("SENTRY_DSN", "https://key@o1.ingest.sentry.io/7");
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    fetchMock.mockClear();
+  });
+
+  it("sends Sentry an error and says it got there", async () => {
+    await expect(run("admin")).resolves.toBe("sent");
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(String(init.body).split("\n")[2])).toMatchObject({
+      level: "error",
+      message: { formatted: "Sentry test: an error in Convex" },
+    });
+  });
+
+  it("says so when SENTRY_DSN isn't set", async () => {
+    vi.stubEnv("SENTRY_DSN", "");
+    await expect(run("admin")).resolves.toBe("off");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("says so when Sentry refuses the report or can't be reached", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("bad key", { status: 403 }));
+    await expect(run("admin")).resolves.toBe("failed");
+    fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
+    await expect(run("admin")).resolves.toBe("failed");
+  });
+
+  it("is for owners only", async () => {
+    await expect(run("member")).rejects.toThrow("Solo un administrador");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 

@@ -27,6 +27,7 @@ import { Route as AdminAuthedAdminAvisosRouteImport } from './routes/admin._auth
 import { Route as AdminAuthedAdminCierresRouteImport } from './routes/admin._authed._admin.cierres'
 import { Route as AdminAuthedAdminMenuRouteImport } from './routes/admin._authed._admin.menu'
 import { Route as AdminAuthedAdminNavidadRouteImport } from './routes/admin._authed._admin.navidad'
+import { Route as AdminAuthedAdminSentryRouteImport } from './routes/admin._authed._admin.sentry'
 import { Route as AdminAuthedAdminMembersSplatRouteImport } from './routes/admin._authed._admin.members.$'
 
 const IndexRoute = IndexRouteImport.update({
@@ -117,6 +118,11 @@ const AdminAuthedAdminNavidadRoute = AdminAuthedAdminNavidadRouteImport.update({
   path: '/navidad',
   getParentRoute: () => AdminAuthedAdminRoute,
 } as any)
+const AdminAuthedAdminSentryRoute = AdminAuthedAdminSentryRouteImport.update({
+  id: '/sentry',
+  path: '/sentry',
+  getParentRoute: () => AdminAuthedAdminRoute,
+} as any)
 const AdminAuthedAdminMembersSplatRoute =
   AdminAuthedAdminMembersSplatRouteImport.update({
     id: '/members/$',
@@ -140,6 +146,7 @@ export interface FileRoutesByFullPath {
   '/admin/cierres': typeof AdminAuthedAdminCierresRoute
   '/admin/menu': typeof AdminAuthedAdminMenuRoute
   '/admin/navidad': typeof AdminAuthedAdminNavidadRoute
+  '/admin/sentry': typeof AdminAuthedAdminSentryRoute
   '/admin/': typeof AdminAuthedAdminIndexRoute
   '/admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
 }
@@ -159,6 +166,7 @@ export interface FileRoutesByTo {
   '/admin/cierres': typeof AdminAuthedAdminCierresRoute
   '/admin/menu': typeof AdminAuthedAdminMenuRoute
   '/admin/navidad': typeof AdminAuthedAdminNavidadRoute
+  '/admin/sentry': typeof AdminAuthedAdminSentryRoute
   '/admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
 }
 export interface FileRoutesById {
@@ -180,6 +188,7 @@ export interface FileRoutesById {
   '/admin/_authed/_admin/cierres': typeof AdminAuthedAdminCierresRoute
   '/admin/_authed/_admin/menu': typeof AdminAuthedAdminMenuRoute
   '/admin/_authed/_admin/navidad': typeof AdminAuthedAdminNavidadRoute
+  '/admin/_authed/_admin/sentry': typeof AdminAuthedAdminSentryRoute
   '/admin/_authed/_admin/': typeof AdminAuthedAdminIndexRoute
   '/admin/_authed/_admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
 }
@@ -201,6 +210,7 @@ export interface FileRouteTypes {
     | '/admin/cierres'
     | '/admin/menu'
     | '/admin/navidad'
+    | '/admin/sentry'
     | '/admin/'
     | '/admin/members/$'
   fileRoutesByTo: FileRoutesByTo
@@ -220,6 +230,7 @@ export interface FileRouteTypes {
     | '/admin/cierres'
     | '/admin/menu'
     | '/admin/navidad'
+    | '/admin/sentry'
     | '/admin/members/$'
   id:
     | '__root__'
@@ -240,6 +251,7 @@ export interface FileRouteTypes {
     | '/admin/_authed/_admin/cierres'
     | '/admin/_authed/_admin/menu'
     | '/admin/_authed/_admin/navidad'
+    | '/admin/_authed/_admin/sentry'
     | '/admin/_authed/_admin/'
     | '/admin/_authed/_admin/members/$'
   fileRoutesById: FileRoutesById
@@ -382,6 +394,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminAuthedAdminNavidadRouteImport
       parentRoute: typeof AdminAuthedAdminRoute
     }
+    '/admin/_authed/_admin/sentry': {
+      id: '/admin/_authed/_admin/sentry'
+      path: '/sentry'
+      fullPath: '/admin/sentry'
+      preLoaderRoute: typeof AdminAuthedAdminSentryRouteImport
+      parentRoute: typeof AdminAuthedAdminRoute
+    }
     '/admin/_authed/_admin/members/$': {
       id: '/admin/_authed/_admin/members/$'
       path: '/members/$'
@@ -397,6 +416,7 @@ interface AdminAuthedAdminRouteChildren {
   AdminAuthedAdminCierresRoute: typeof AdminAuthedAdminCierresRoute
   AdminAuthedAdminMenuRoute: typeof AdminAuthedAdminMenuRoute
   AdminAuthedAdminNavidadRoute: typeof AdminAuthedAdminNavidadRoute
+  AdminAuthedAdminSentryRoute: typeof AdminAuthedAdminSentryRoute
   AdminAuthedAdminIndexRoute: typeof AdminAuthedAdminIndexRoute
   AdminAuthedAdminMembersSplatRoute: typeof AdminAuthedAdminMembersSplatRoute
 }
@@ -406,6 +426,7 @@ const AdminAuthedAdminRouteChildren: AdminAuthedAdminRouteChildren = {
   AdminAuthedAdminCierresRoute: AdminAuthedAdminCierresRoute,
   AdminAuthedAdminMenuRoute: AdminAuthedAdminMenuRoute,
   AdminAuthedAdminNavidadRoute: AdminAuthedAdminNavidadRoute,
+  AdminAuthedAdminSentryRoute: AdminAuthedAdminSentryRoute,
   AdminAuthedAdminIndexRoute: AdminAuthedAdminIndexRoute,
   AdminAuthedAdminMembersSplatRoute: AdminAuthedAdminMembersSplatRoute,
 }
