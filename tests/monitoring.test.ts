@@ -1,6 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConvexError } from "convex/values";
-import { reportingErrors, whatsappFailed } from "../convex/monitoring";
+import { report, reportingErrors, whatsappFailed } from "../convex/monitoring";
+
+describe("report", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("keeps phone numbers out of the log too", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await report({
+      level: "warning",
+      message: "Invalid number +5491128845383",
+      extra: { error: "to +54 9 11 2884-5383", order: 12 },
+    });
+    expect(warn).toHaveBeenCalledWith("Invalid number [number]", {
+      error: "to [number]",
+      order: 12,
+    });
+  });
+});
 
 describe("reportingErrors", () => {
   const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response("{}"));

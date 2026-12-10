@@ -13,7 +13,9 @@ import { startPostHog } from "./lib/posthog";
  */
 if (import.meta.env.VITE_SENTRY_DSN) {
   const stopHolding = holdEarlyErrors();
-  whenIdle(() => void import("./instrument.client").then(stopHolding));
+  // If the chunk doesn't load (the connection dropped), stop keeping them
+  // too: nothing will come for them.
+  whenIdle(() => void import("./instrument.client").then(stopHolding, stopHolding));
 }
 
 /**

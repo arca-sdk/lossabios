@@ -12,6 +12,8 @@ import {
   envelopeHeaders,
   eventEnvelope,
   parseDsn,
+  scrubDeep,
+  scrubPhoneNumbers,
   type Report,
   type SentryDsn,
 } from "./lib/sentry";
@@ -303,12 +305,14 @@ function newId(): string {
   return crypto.randomUUID().replace(/-/g, "");
 }
 
+/** The deployment's log gets what Sentry gets: no phone numbers. */
 function log(event: Report): void {
   const write =
     event.level === "error" ? console.error : event.level === "warning" ? console.warn : console.log;
-  const details = event.error?.stack ?? event.extra;
-  if (details === undefined) write(event.message);
-  else write(event.message, details);
+  const message = scrubPhoneNumbers(event.message);
+  const details = scrubDeep(event.error?.stack ?? event.extra);
+  if (details === undefined) write(message);
+  else write(message, details);
 }
 
 function sendEvent(event: Report): Promise<void> {

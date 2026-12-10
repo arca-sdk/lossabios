@@ -145,8 +145,12 @@ const config = defineConfig(({ command, mode, isPreview }) => {
  * the VITE_ variables of this process, read after this config runs.
  */
 function exposeSentryToBrowser(mode: string) {
-  process.env.VITE_SENTRY_DSN ??= readEnv(mode, "SENTRY_DSN") ?? "";
-  process.env.VITE_SENTRY_ENVIRONMENT ??= process.env.VERCEL_ENV ?? mode;
+  // The shell's values and the `.env*` files', the shell's first: a VITE_
+  // variable set in either wins over what is derived here.
+  const env = loadEnv(mode, process.cwd(), "");
+  process.env.VITE_SENTRY_DSN = env.VITE_SENTRY_DSN ?? env.SENTRY_DSN ?? "";
+  process.env.VITE_SENTRY_ENVIRONMENT =
+    env.VITE_SENTRY_ENVIRONMENT ?? process.env.VERCEL_ENV ?? mode;
 }
 
 /** A variable from the shell or the `.env*` files, as Vite would read it. */

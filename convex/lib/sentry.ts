@@ -173,16 +173,22 @@ export function stackFrames(stack: string): Frame[] {
 /**
  * Hides phone numbers: YCloud's and WhatsApp's errors can quote the
  * customer's. A run of 10 or more digits (spaces, dashes, dots and brackets
- * in between) counts as one, unless it starts with a date; prices are
- * shorter.
+ * in between) counts as one; prices are shorter. A date and its time are
+ * read first and kept, so a number right after them is still a run of its
+ * own.
  */
 export function scrubPhoneNumbers(text: string): string {
-  return text.replace(/\+?\d[\d\s().-]{8,}\d/g, (run) =>
-    run.replace(/\D/g, "").length >= 10 && !/^\d{4}-\d{2}-\d{2}/.test(run) ? "[number]" : run,
+  return text.replace(DATE_TIME_OR_DIGITS, (run, dateTime: string | undefined) =>
+    dateTime === undefined && run.replace(/\D/g, "").length >= 10 ? "[number]" : run,
   );
 }
 
-function scrubDeep<T>(value: T, depth = 0): T {
+/** `2026-12-24`, with ` 20:30`, `T20:30:15` or `T20:30:15.123` if it follows; or a run of digits. */
+const DATE_TIME_OR_DIGITS =
+  /(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?)|\+?\d[\d\s().-]{8,}\d/g;
+
+/** `scrubPhoneNumbers` on every string in `value`. */
+export function scrubDeep<T>(value: T, depth = 0): T {
   if (typeof value === "string") return scrubPhoneNumbers(value) as T;
   if (depth > 8 || value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.map((item) => scrubDeep(item, depth + 1)) as T;

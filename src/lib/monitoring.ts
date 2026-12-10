@@ -25,7 +25,7 @@ export const sentryOptions = {
   beforeSend(event: SentrySdk.ErrorEvent, hint: SentrySdk.EventHint) {
     // The router throws these to navigate; they aren't failures.
     const error = hint.originalException;
-    if (isRedirect(error) || isNotFound(error)) return null;
+    if (isRedirect(error) || isNotFound(error) || isExpected(error)) return null;
     return redactPrivateDeep(event);
   },
   beforeBreadcrumb(breadcrumb: SentrySdk.Breadcrumb) {
@@ -79,13 +79,22 @@ export function holdEarlyErrors(): () => void {
 }
 
 /**
+ * Errors the pages expect: a ConvexError carries a message meant for the
+ * visitor, and a timeout means the connection is down. `beforeSend` drops
+ * them however they were caught (an error boundary, an unhandled rejection).
+ */
+function isExpected(error: unknown): boolean {
+  return error instanceof ConvexError || error instanceof TimeoutError;
+}
+
+/**
  * Sends Sentry an error that the page caught and turned into a message for
- * the visitor, unless it's one the page expects: a ConvexError carries a
- * message meant for them, and a timeout means the connection is down.
- * Anything else (a bug in a Convex function shows up as "Server Error") is
- * otherwise only seen by whoever got the message.
+ * the visitor, unless it's one the page expects (`isExpected`). Anything
+ * else (a bug in a Convex function shows up as "Server Error") is otherwise
+ * only seen by whoever got the message.
  */
 export function reportUnexpected(error: unknown): void {
-  if (error instanceof ConvexError || error instanceof TimeoutError) return;
+  // Checked here too, so an expected one doesn't wait in the queue.
+  if (isExpected(error)) return;
   captureError(error);
 }

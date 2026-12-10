@@ -174,5 +174,13 @@ describe("scrubPhoneNumbers", () => {
   it("keeps dates, times, prices and error codes", () => {
     const text = "131026 · order #12 for 2026-12-24 21:30, $45.000 (HTTP 400)";
     expect(scrubPhoneNumbers(text)).toBe(text);
+    expect(scrubPhoneNumbers("at 2026-12-24T21:30:15.123Z")).toBe("at 2026-12-24T21:30:15.123Z");
+  });
+
+  it("hides a number that follows a date", () => {
+    expect(scrubPhoneNumbers("2026-12-24 011 15 2884-5383")).toBe("2026-12-24 [number]");
+    expect(scrubPhoneNumbers("2026-12-24 21:30 5491128845383 failed")).toBe(
+      "2026-12-24 21:30 [number] failed",
+    );
   });
 });

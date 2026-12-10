@@ -21,13 +21,35 @@ const MASKED_TEXT = ".ph-mask, .ph-mask *";
 
 let posthog: PostHog | undefined;
 
+/** Funnel steps recorded while PostHog was still loading. */
+const waiting: Parameters<typeof track>[] = [];
+const MAX_WAITING = 10;
+
 /**
  * The staff's pages aren't for analytics, and they show every customer's
- * details: PostHog doesn't start on them, and drops what it would send from
- * them after a navigation there.
+ * details: PostHog doesn't start on them, and entering them from a public
+ * page stops it (`stopPostHog`).
  */
 function onAdmin(): boolean {
   return window.location.pathname.startsWith("/admin");
+}
+
+/** Set by `stopPostHog`, until a public page is loaded afresh. */
+let stopped = false;
+
+/**
+ * Stops PostHog for the rest of this page's life: nothing more is sent, the
+ * replay stops recording, and what it had not sent yet is dropped. The
+ * /admin route calls it before any of its pages render (src/routes/admin.tsx).
+ * Dropping by the address at the time of sending isn't enough: a replay sends
+ * what it recorded a couple of seconds later, by when the staff may be back
+ * on a public page.
+ */
+export function stopPostHog(): void {
+  if (stopped) return;
+  stopped = true;
+  waiting.length = 0;
+  posthog?.stopSessionRecording();
 }
 
 /**
@@ -37,9 +59,13 @@ function onAdmin(): boolean {
  */
 export function startPostHog(): void {
   const key = KEY;
-  if (!key || onAdmin()) return;
+  if (!key || onAdmin()) {
+    stopped = true;
+    return;
+  }
   whenIdle(() => {
     void import("./posthog-client").then(({ client, extensions }) => {
+      if (stopped) return;
       client.init(key, {
         __extensionClasses: extensions,
         api_host: HOST,
@@ -55,23 +81,30 @@ export function startPostHog(): void {
           // token or the WhatsApp message with the customer's details.
           maskAttributeFn: (_name, value) => redactPrivate(value),
         },
-        before_send: (event) => (event && !onAdmin() ? redactPrivateDeep(event) : null),
+        before_send: (event) => {
+          // In case /admin was reached some way that skipped `stopPostHog`.
+          if (onAdmin()) stopPostHog();
+          return event && !stopped ? redactPrivateDeep(event) : null;
+        },
       });
       posthog = client;
+      for (const step of waiting.splice(0)) track(...step);
     });
   });
 }
 
 /**
  * Records one of the steps the funnels are made of. Sent at once rather than
- * batched, as the page may leave for Mercado Pago right after. Before
- * PostHog has loaded (the first seconds of a visit) the step isn't recorded.
+ * batched, as the page may leave for Mercado Pago right after. A step taken
+ * before PostHog has loaded (the first seconds of a visit) waits for it.
  */
 export function track(
   event: AnalyticsEvent,
   properties?: Record<string, string | number | boolean>,
 ): void {
-  posthog?.capture(event, properties, { send_instantly: true });
+  if (stopped) return;
+  if (posthog) posthog.capture(event, properties, { send_instantly: true });
+  else if (waiting.length < MAX_WAITING) waiting.push([event, properties]);
 }
 
 export type AnalyticsEvent =

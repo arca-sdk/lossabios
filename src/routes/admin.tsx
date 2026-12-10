@@ -3,6 +3,7 @@ import { ClerkProvider, useAuth } from "@clerk/tanstack-react-start";
 import { ConvexProviderWithClerk } from "convex/react-clerk";
 
 import { withTokenRetry } from "@/lib/outage-auth";
+import { stopPostHog } from "@/lib/posthog";
 
 /**
  * Clerk's `useAuth` as Convex sees it: a token request that fails because
@@ -17,6 +18,11 @@ export const Route = createFileRoute("/admin")({
       { name: "robots", content: "noindex, nofollow" },
     ],
   }),
+  // Before any staff page renders: a replay started on a public page must
+  // not record them. (On the server there is no PostHog to stop.)
+  beforeLoad: () => {
+    if (!import.meta.env.SSR) stopPostHog();
+  },
   component: AdminRoot,
 });
 
