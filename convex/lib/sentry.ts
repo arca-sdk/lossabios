@@ -174,8 +174,7 @@ export function stackFrames(stack: string): Frame[] {
  * Hides phone numbers: YCloud's and WhatsApp's errors can quote the
  * customer's. A run of 10 or more digits (spaces, dashes, dots and brackets
  * in between) counts as one; prices are shorter. A date and its time are
- * read first and kept, so a number right after them is still a run of its
- * own.
+ * read first and kept, so a number next to them is still a run of its own.
  */
 export function scrubPhoneNumbers(text: string): string {
   return text.replace(DATE_TIME_OR_DIGITS, (run, dateTime: string | undefined) =>
@@ -183,14 +182,24 @@ export function scrubPhoneNumbers(text: string): string {
   );
 }
 
-/** `2026-12-24`, with ` 20:30`, `T20:30:15` or `T20:30:15.123` if it follows; or a run of digits. */
-const DATE_TIME_OR_DIGITS =
-  /(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?)|\+?\d[\d\s().-]{8,}\d/g;
+/**
+ * `2026-12-24`, with ` 20:30`, `T20:30:15` or `T20:30:15.123` if it follows.
+ * Whole, not the start or the end of a longer number.
+ */
+const DATE_TIME = String.raw`(?<!\d)\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?!\d)`;
+
+/** A date and time (the group), or a run of digits that stops before one. */
+const DATE_TIME_OR_DIGITS = new RegExp(
+  String.raw`(${DATE_TIME})|\+?\d(?:(?!\s*${DATE_TIME})[\d\s().-]){8,}\d`,
+  "g",
+);
 
 /** `scrubPhoneNumbers` on every string in `value`. */
 export function scrubDeep<T>(value: T, depth = 0): T {
   if (typeof value === "string") return scrubPhoneNumbers(value) as T;
-  if (depth > 8 || value === null || typeof value !== "object") return value;
+  if (value === null || typeof value !== "object") return value;
+  // Deeper than any report goes: left out rather than passed on unread.
+  if (depth > 8) return "[nested]" as T;
   if (Array.isArray(value)) return value.map((item) => scrubDeep(item, depth + 1)) as T;
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [key, scrubDeep(item, depth + 1)]),

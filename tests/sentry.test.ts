@@ -4,6 +4,7 @@ import {
   envelopeHeaders,
   eventEnvelope,
   parseDsn,
+  scrubDeep,
   scrubPhoneNumbers,
   stackFrames,
 } from "../convex/lib/sentry";
@@ -177,10 +178,27 @@ describe("scrubPhoneNumbers", () => {
     expect(scrubPhoneNumbers("at 2026-12-24T21:30:15.123Z")).toBe("at 2026-12-24T21:30:15.123Z");
   });
 
+  it("hides a number written like a date, and keeps a date after a number", () => {
+    expect(scrubPhoneNumbers("Invalid number 2026-12-2456")).toBe("Invalid number [number]");
+    expect(scrubPhoneNumbers("1123456789 2026-12-24")).toBe("[number] 2026-12-24");
+    expect(scrubPhoneNumbers("+54 9 11 2884-5383 at 2026-12-24T21:30:15")).toBe(
+      "[number] at 2026-12-24T21:30:15",
+    );
+  });
+
   it("hides a number that follows a date", () => {
     expect(scrubPhoneNumbers("2026-12-24 011 15 2884-5383")).toBe("2026-12-24 [number]");
     expect(scrubPhoneNumbers("2026-12-24 21:30 5491128845383 failed")).toBe(
       "2026-12-24 21:30 [number] failed",
     );
+  });
+});
+
+describe("scrubDeep", () => {
+  it("scrubs nested strings, and leaves out what is deeper than it reads", () => {
+    expect(scrubDeep({ a: ["to +5491128845383"], n: 3 })).toEqual({ a: ["to [number]"], n: 3 });
+    let deep: unknown = { phone: "+5491128845383" };
+    for (let i = 0; i < 12; i++) deep = { deep };
+    expect(JSON.stringify(scrubDeep(deep))).not.toContain("5491128845383");
   });
 });
