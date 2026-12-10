@@ -1,7 +1,14 @@
 import { v } from "convex/values";
-import { internalAction, internalMutation, type MutationCtx } from "./_generated/server";
+import { internalMutation, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import {
+  report,
+  reportAfterCommit,
+  reportedInternalAction,
+  whatsappFailed,
+  whatsappOff,
+} from "./monitoring";
 import { whatsappStatus } from "./schema";
 import { orderMessage } from "./lib/orderTemplates";
 import { describeMessageError, readSending, sendTemplateMessage } from "./lib/ycloud";
@@ -42,7 +49,7 @@ export async function queueConfirmation(
  * and 5xx; other errors (template not approved yet, invalid number, no
  * balance…) are stored on the order and /admin shows them.
  */
-export const send = internalAction({
+export const send = reportedInternalAction("christmasWhatsapp:send", {
   args: { orderId: v.id("christmasOrders") },
   handler: async (ctx, { orderId }) => {
     const order = await ctx.runQuery(internal.christmasOrders.load, { orderId });
@@ -63,7 +70,7 @@ export const send = internalAction({
 
     const sending = readSending();
     if (sending.kind === "off") {
-      console.warn(`${sending.reason}; skipping the order's WhatsApp.`);
+      await report(whatsappOff(sending.reason));
       await ctx.runMutation(internal.christmasWhatsapp.recordSendResult, {
         orderId,
         status: "not_configured",
@@ -132,6 +139,12 @@ export const recordSendResult = internalMutation({
           ? args.status
           : current.status
         : mergeWhatsappStatus(current.status, args.status);
+    if (status === "failed" && current.status !== "failed") {
+      await reportAfterCommit(
+        ctx,
+        whatsappFailed({ order: order.number }, args.error ?? current.error),
+      );
+    }
     await ctx.db.patch(args.orderId, {
       whatsapp: {
         status,
@@ -168,6 +181,12 @@ export async function applyOrderMessageStatus(
 
   const status = mergeWhatsappStatus(current.status, update.status);
   if (status === current.status && current.messageId === update.messageId) return true;
+  if (status === "failed" && current.status !== "failed") {
+    await reportAfterCommit(
+      ctx,
+      whatsappFailed({ order: order.number }, update.error ?? current.error),
+    );
+  }
   await ctx.db.patch(order._id, {
     whatsapp: {
       ...current,

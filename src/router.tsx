@@ -1,7 +1,8 @@
 import { createRouter as createTanStackRouter } from "@tanstack/react-router";
 import { ConvexQueryClient } from "@convex-dev/react-query";
-import { QueryClient } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
+import { reportUnexpected } from "./lib/monitoring";
 import { routeTree } from "./routeTree.gen";
 
 /**
@@ -14,6 +15,10 @@ const CONVEX_URL: string = import.meta.env.VITE_CONVEX_URL;
 export function getRouter() {
   const convexQueryClient = new ConvexQueryClient(CONVEX_URL);
   const queryClient = new QueryClient({
+    // The admin shows a failed query or mutation as a message on the page;
+    // Sentry hears of those the page didn't expect.
+    queryCache: new QueryCache({ onError: reportUnexpected }),
+    mutationCache: new MutationCache({ onError: reportUnexpected }),
     defaultOptions: {
       queries: {
         queryKeyHashFn: convexQueryClient.hashFn(),

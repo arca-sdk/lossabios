@@ -33,6 +33,8 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { buildWhatsappUrl } from "@/lib/booking";
 import { orderChatMessage } from "@/lib/christmas-orders";
+import { reportUnexpected } from "@/lib/monitoring";
+import { track } from "@/lib/posthog";
 import { withTimeout } from "@/lib/with-timeout";
 import { cn } from "@/lib/utils";
 
@@ -165,7 +167,8 @@ function OrderPage() {
         </h1>
       </header>
 
-      <Card className="border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
+      {/* ph-mask: session replays hide the order. */}
+      <Card className="ph-mask border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
         <CardContent className="space-y-6 py-2">
           {isError || (isPending && stalled) ? (
             <Notice
@@ -435,9 +438,11 @@ function PayButton({ token, primary = false }: { token: string; primary?: boolea
         convexClient.action(api.christmasOrders.checkout, { token }),
         CALL_TIMEOUT_MS,
       );
+      track("christmas_checkout_opened");
       window.location.assign(checkoutUrl);
       return; // Keep the spinner while the browser leaves.
     } catch (e) {
+      reportUnexpected(e);
       setError(
         e instanceof ConvexError && typeof e.data?.message === "string"
           ? e.data.message

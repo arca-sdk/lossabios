@@ -237,6 +237,8 @@ export default defineSchema({
     .index("by_phone_and_slot", ["phone", "date", "time"])
     .index("by_org_and_date_and_time", ["orgId", "date", "time"])
     .index("by_whatsapp_message", ["whatsapp.messageId"])
+    /** For the health check (`monitoring.ts`): sends that never finished. */
+    .index("by_whatsapp_status", ["whatsapp.status", "whatsapp.updatedAt"])
     .index("by_cancel_token", ["cancelToken"]),
 
   /** Christmas take-away orders from /navidad (`christmasOrders.ts`). */
@@ -317,5 +319,8 @@ export default defineSchema({
     .index("by_org_and_number", ["orgId", "number"])
     .index("by_token", ["token"])
     .index("by_phone", ["phone"])
-    .index("by_whatsapp_message", ["whatsapp.messageId"]),
+    .index("by_whatsapp_message", ["whatsapp.messageId"])
+    /** For the health check (`monitoring.ts`): sends and refunds that never finished. */
+    .index("by_whatsapp_status", ["whatsapp.status", "whatsapp.updatedAt"])
+    .index("by_refund_status", ["refund.status", "refund.requestedAt"]),
 });

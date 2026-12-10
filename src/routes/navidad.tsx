@@ -111,6 +111,8 @@ import {
   localizeMessage,
 } from "@/lib/christmas-zh";
 import { useLang, type Lang } from "@/lib/lang";
+import { reportUnexpected } from "@/lib/monitoring";
+import { track } from "@/lib/posthog";
 import { TimeoutError, withTimeout } from "@/lib/with-timeout";
 import { cn } from "@/lib/utils";
 
@@ -458,6 +460,15 @@ function OrderForm() {
     return lastRequest.current.id;
   }
 
+  // The funnel step, once per order: a retry gets the same order back, and
+  // an order saved after the timeout answers late (see `onSubmit`).
+  const trackedRequests = useRef(new Set<string>());
+  function trackPlaced(requestId: string, result: { checkoutUrl?: string }) {
+    if (trackedRequests.current.has(requestId)) return;
+    trackedRequests.current.add(requestId);
+    track("christmas_order_placed", { checkout: result.checkoutUrl !== undefined });
+  }
+
   /**
    * Opens the saved order's page, then Mercado Pago's checkout when there is
    * one. The order's page takes this page's place in the history, so going
@@ -501,6 +512,7 @@ function OrderForm() {
       });
       try {
         const result = await withTimeout(request, SUBMIT_TIMEOUT_MS);
+        trackPlaced(requestId, result);
         await openOrder(result, { checkout: true });
       } catch (error) {
         setRedirecting(false);
@@ -511,12 +523,14 @@ function OrderForm() {
           // sent a different order: that's the one to show.
           request
             .then((result) => {
+              trackPlaced(requestId, result);
               if (lastRequest.current?.id !== requestId) return;
               return openOrder(result, { checkout: false });
             })
             .catch(() => {});
           setSubmitError(NO_ANSWER_MESSAGE);
         } else {
+          reportUnexpected(error);
           setSubmitError(submitErrorMessage(error));
         }
       }
@@ -891,7 +905,8 @@ function OrderForm() {
                             {!error && (
                               <FieldDescription
                                 id="phone-description"
-                                className={hintClass}
+                                // ph-mask: session replays hide the number.
+                                className={cn("ph-mask", hintClass)}
                               >
                                 <Es>
                                   {normalized.ok
@@ -1004,7 +1019,8 @@ function OrderForm() {
                 locked={busy}
                 onEdit={() => void goTo("datos")}
               >
-                <dl className={cn("space-y-1.5", brandText)}>
+                {/* ph-mask: session replays hide what the customer typed. */}
+                <dl className={cn("ph-mask space-y-1.5", brandText)}>
                   <ReviewRow icon={Clock} es="Retiro" zh="取餐">
                     <Es>
                       {formatPickup({ date: PICKUP_DATE, time: details.time })}

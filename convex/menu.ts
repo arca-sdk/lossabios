@@ -4,6 +4,7 @@ import { internalAction, mutation, query, type QueryCtx } from "./_generated/ser
 import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
 import { DEFAULT_MENU, menuContentValidator, normalizeMenu, validateMenu } from "./lib/menu";
 import { readSiteUrl } from "./lib/mercadoPago";
+import { report, type Report } from "./monitoring";
 
 /** Convex exposes deployment env vars on `process.env`, without Node's types. */
 declare const process: { env: Record<string, string | undefined> };
@@ -122,13 +123,22 @@ export const renderPage = internalAction({
         headers: { "x-prerender-revalidate": token },
         signal: controller.signal,
       });
-      if (!response.ok) {
-        console.error(`Asking for ${url} to be rendered again got HTTP ${response.status}.`);
-      }
+      if (!response.ok) await report(renderFailed(url, `HTTP ${response.status}`));
     } catch (error) {
-      console.error(`Asking for ${url} to be rendered again failed:`, error);
+      await report(renderFailed(url, error instanceof Error ? error.message : String(error)));
     } finally {
       clearTimeout(timer);
     }
   },
 });
+
+/** The saved menu is live, but /menu's stored HTML stays old for up to an hour. */
+function renderFailed(url: string, reason: string): Report {
+  return {
+    level: "warning",
+    message: `Asking Vercel to render /menu again failed: ${reason}`,
+    fingerprint: ["menu-render-failed"],
+    tags: { area: "menu" },
+    extra: { url },
+  };
+}

@@ -62,6 +62,8 @@ import {
   toLocalISODate,
 } from "@/lib/booking";
 import { findClosure, isClosedSlot } from "@/lib/booking-closures";
+import { reportUnexpected } from "@/lib/monitoring";
+import { track } from "@/lib/posthog";
 import {
   missingConfirmationMessage,
   typedBookingMessage,
@@ -343,6 +345,7 @@ function ReservationForm({
           people,
           notes: value.notes || undefined,
         });
+        track("reservation_confirmed", { people });
         onConfirmed({
           reservationId: result.reservationId,
           phone: result.phone,
@@ -352,6 +355,7 @@ function ReservationForm({
           people,
         });
       } catch (error) {
+        reportUnexpected(error);
         setSubmitError(submitErrorMessage(error));
       } finally {
         if (slowTimer.current) clearTimeout(slowTimer.current);
@@ -487,7 +491,8 @@ function ReservationForm({
                     {!error && (
                       <FieldDescription
                         id="phone-description"
-                        className="mt-1 text-xs text-[#7c6344]/70"
+                        // ph-mask: session replays hide the number.
+                        className="ph-mask mt-1 text-xs text-[#7c6344]/70"
                       >
                         {normalized.ok
                           ? `Te enviamos la confirmación al ${formatWhatsappNumber(normalized.e164)}.`
@@ -968,7 +973,8 @@ function ReservationConfirmed({
   ];
 
   return (
-    <Card className="border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
+    // ph-mask: session replays hide the booking.
+    <Card className="ph-mask border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
       <CardContent className="space-y-6 py-2 text-center">
         <div className="mx-auto flex size-14 items-center justify-center rounded-full bg-[#e7f4ea] text-[#2f7a45] ring-1 ring-[#2f7a45]/20">
           <CheckCircle2 className="size-8" aria-hidden="true" />

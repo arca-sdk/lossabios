@@ -1,5 +1,9 @@
 import { clerkMiddleware } from "@clerk/tanstack-react-start/server";
 import {
+  sentryGlobalFunctionMiddleware,
+  sentryGlobalRequestMiddleware,
+} from "@sentry/tanstackstart-react";
+import {
   createCsrfMiddleware,
   createMiddleware,
   createStart,
@@ -90,9 +94,14 @@ const clerkExceptIsrPages = createMiddleware({ type: "request" }).server(
   },
 );
 
-/** Global request middleware. */
+/**
+ * Global request middleware. Sentry's come first, so they see errors from
+ * all the others (see src/instrument.server.ts).
+ */
 export const startInstance = createStart(() => ({
+  functionMiddleware: [sentryGlobalFunctionMiddleware],
   requestMiddleware: [
+    sentryGlobalRequestMiddleware,
     cacheControlMiddleware,
     csrfMiddleware,
     clerkExceptIsrPages,
