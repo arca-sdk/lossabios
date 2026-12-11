@@ -622,10 +622,6 @@ server and the tests send nothing.
     gets it in its alert rule. A failed WhatsApp message is grouped by its
     reason, so a reason only alerts once. Those caused by the customer's
     number (not on WhatsApp, for instance) can be ignored for good.
-- To see it work, open `/admin/sentry` as an owner (nothing links to it). It
-  has a button that makes an error on purpose in each place: the browser, the
-  app's server and Convex. Each shows up in Sentry's Issues as "Sentry
-  test: …"; the page says so if that place has no `SENTRY_DSN`.
 
 **PostHog**:
 

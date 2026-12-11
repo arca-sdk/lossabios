@@ -33,9 +33,6 @@ export const sentryOptions = {
   },
 } satisfies SentrySdk.BrowserOptions;
 
-/** How the errors made on purpose at /admin/sentry start. */
-export const TEST_ERROR = "Sentry test";
-
 type CaptureContext = { contexts: Record<string, Record<string, unknown>> };
 type Sdk = Pick<typeof SentrySdk, "captureException">;
 
