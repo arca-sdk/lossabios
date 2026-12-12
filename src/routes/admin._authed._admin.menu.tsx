@@ -1,10 +1,18 @@
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, useBlocker } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import { ConvexError } from "convex/values";
-import { ArrowDown, ArrowUp, ExternalLink, Plus, Trash2 } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ExternalLink,
+  Loader2,
+  Plus,
+  Trash2,
+  Upload,
+} from "lucide-react";
 
 import { api } from "../../convex/_generated/api";
 import type { SaveMenuError } from "../../convex/menu";
@@ -13,6 +21,8 @@ import {
   MENU_NAME_MAX_LENGTH,
   SERVICES,
   WEEKDAY_KEYS,
+  isUploadedPhoto,
+  uploadedPhotos,
   type BuffetSlotKind,
   type MenuService,
   type WeekdayKey,
@@ -46,6 +56,7 @@ import {
   removeAt,
   replaceAt,
   toDraft,
+  withFlavorImage,
   type DraftBeverage,
   type DraftDish,
   type DraftFlavor,
@@ -53,6 +64,11 @@ import {
   type DraftSlot,
   type MenuDraft,
 } from "@/lib/menu-draft";
+import {
+  deleteUnusedPhotos,
+  photoUploadMessage,
+  uploadMenuPhoto,
+} from "@/lib/menu-photo-upload";
 
 export const Route = createFileRoute("/admin/_authed/_admin/menu")({
   component: MenuEditorPage,
@@ -87,6 +103,16 @@ const AMOUNT_TITLE = "En pesos, sin centavos: 25000 o 25.000.";
 const NO_PHOTO = "none";
 
 /**
+ * The flavor photos being uploaded and those that failed, by the flavor's
+ * key, and how to upload one. Passed down to each flavor's photo field.
+ */
+interface PhotoUploads {
+  uploading: (key: string) => boolean;
+  error: (key: string) => string | undefined;
+  upload: (key: string, file: File) => void;
+}
+
+/**
  * The menu /menu shows: prices, dishes and drinks, and what's out of stock
  * today. The staff edit a copy and save it whole; /menu follows the saved
  * menu live (`convex/menu.ts`).
@@ -105,6 +131,17 @@ function MenuEditorPage() {
     null,
   );
   const [badPrice, setBadPrice] = useState(false);
+  // Flavor photos on their way to the store, by the flavor's key, each with
+  // the way to stop it; and the reason of those that failed.
+  const [uploads, setUploads] = useState<ReadonlyMap<string, AbortController>>(
+    () => new Map(),
+  );
+  const [photoErrors, setPhotoErrors] = useState<
+    Readonly<Record<string, string>>
+  >({});
+  // Photos uploaded since the last save or discard. Those the saved menu
+  // doesn't show are deleted then (`deleteUnusedPhotos`).
+  const uploadedPhotoUrls = useRef<string[]>([]);
 
   const saveMenu = useConvexMutation(api.menu.save);
   const save = useMutation({
@@ -139,6 +176,7 @@ function MenuEditorPage() {
     );
   }
   const version = data.version;
+  const savedContent = data.content;
   const shown = draft;
 
   function change(update: (current: MenuDraft) => MenuDraft) {
@@ -152,20 +190,99 @@ function MenuEditorPage() {
   }
 
   function discard() {
+    for (const controller of uploads.values()) controller.abort();
+    setUploads(new Map());
+    setPhotoErrors({});
+    deleteUnusedPhotos(takeUploadedPhotos());
     save.reset();
     setBadPrice(false);
     setEdit(null);
   }
 
+  /** The photos uploaded since the last save or discard, forgetting them. */
+  function takeUploadedPhotos(): string[] {
+    const urls = uploadedPhotoUrls.current;
+    uploadedPhotoUrls.current = [];
+    return urls;
+  }
+
+  /**
+   * Uploads `file` as the photo of the flavor whose key is `key`, and sets it
+   * on the flavor once it's in the store. Starting it is a change, so leaving
+   * the page asks first; the menu can't be saved until it ends.
+   */
+  function uploadPhoto(key: string, file: File) {
+    const controller = new AbortController();
+    change((d) => d);
+    setUploads((current) => new Map(current).set(key, controller));
+    setPhotoErrors((current) => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+    uploadMenuPhoto(file, controller.signal)
+      .then(
+        (url) => {
+          uploadedPhotoUrls.current.push(url);
+          // Discarded meanwhile: the next save or discard deletes it.
+          if (controller.signal.aborted) return;
+          setEdit(
+            (current) =>
+              current && {
+                ...current,
+                draft: withFlavorImage(current.draft, key, url),
+              },
+          );
+        },
+        (error: unknown) => {
+          if (controller.signal.aborted) return;
+          setPhotoErrors((current) => ({
+            ...current,
+            [key]: photoUploadMessage(error),
+          }));
+        },
+      )
+      .finally(() => {
+        setUploads((current) => {
+          if (current.get(key) !== controller) return current;
+          const next = new Map(current);
+          next.delete(key);
+          return next;
+        });
+      });
+  }
+
+  const photos: PhotoUploads = {
+    uploading: (key) => uploads.has(key),
+    error: (key) => photoErrors[key],
+    upload: uploadPhoto,
+  };
+  const uploading = uploads.size > 0;
+
   function onSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (!edit || save.isPending) return;
+    if (!edit || save.isPending || uploading) return;
     const content = fromDraft(edit.draft);
     if (!content) {
       setBadPrice(true);
       return;
     }
-    save.mutate({ content, version: edit.version });
+    // The uploaded photos this save leaves out of the menu: the ones it
+    // shows now, and those uploaded for it.
+    const replaced = [
+      ...uploadedPhotos(savedContent),
+      ...uploadedPhotoUrls.current,
+    ];
+    save.mutate(
+      { content, version: edit.version },
+      {
+        onSuccess: () => {
+          takeUploadedPhotos();
+          setPhotoErrors({});
+          deleteUnusedPhotos(replaced);
+        },
+      },
+    );
   }
 
   const saveError =
@@ -218,12 +335,14 @@ function MenuEditorPage() {
             title="Bebidas"
             description="Las gaseosas, el agua, las limonadas y el té. Cada bebida tiene un precio para todos sus sabores."
             items={shown.beverages}
+            photos={photos}
             onChange={(beverages) => change((d) => ({ ...d, beverages }))}
           />
           <BeveragesCard
             title="Bebidas asiáticas"
             description="Van bajo su propio título. Si todas tienen el mismo precio, el menú dice «Todas a $…»."
             items={shown.asianBeverages}
+            photos={photos}
             onChange={(asianBeverages) =>
               change((d) => ({ ...d, asianBeverages }))
             }
@@ -231,8 +350,15 @@ function MenuEditorPage() {
         </fieldset>
 
         <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center gap-3 border-t bg-background/95 px-4 py-3 backdrop-blur">
-          <Button type="submit" disabled={!dirty || save.isPending || conflict}>
-            {save.isPending ? "Guardando…" : "Guardar menú"}
+          <Button
+            type="submit"
+            disabled={!dirty || save.isPending || conflict || uploading}
+          >
+            {save.isPending
+              ? "Guardando…"
+              : uploading
+                ? "Subiendo foto…"
+                : "Guardar menú"}
           </Button>
           {dirty && !save.isPending ? (
             <Button
@@ -557,11 +683,13 @@ function BeveragesCard({
   title,
   description,
   items,
+  photos,
   onChange,
 }: {
   title: string;
   description: string;
   items: DraftBeverage[];
+  photos: PhotoUploads;
   onChange: (items: DraftBeverage[]) => void;
 }) {
   const idPrefix = useId();
@@ -615,6 +743,7 @@ function BeveragesCard({
             <FlavorList
               id={id}
               flavors={item.flavors}
+              photos={photos}
               onChange={(flavors) => set({ flavors })}
             />
           </Row>
@@ -631,10 +760,12 @@ function BeveragesCard({
 function FlavorList({
   id,
   flavors,
+  photos,
   onChange,
 }: {
   id: string;
   flavors: DraftFlavor[];
+  photos: PhotoUploads;
   onChange: (flavors: DraftFlavor[]) => void;
 }) {
   return (
@@ -648,6 +779,7 @@ function FlavorList({
             const flavorId = `${id}-${flavor.key}`;
             const set = (next: Partial<DraftFlavor>) =>
               onChange(replaceAt(flavors, index, { ...flavor, ...next }));
+            const photoError = photos.error(flavor.key);
             return (
               <li
                 key={flavor.key}
@@ -671,9 +803,12 @@ function FlavorList({
                   onChange={(event) => set({ zh: event.target.value })}
                   className="sm:w-40"
                 />
-                <PhotoSelect
+                <PhotoField
                   value={flavor.image}
+                  what={flavor.name || "este sabor"}
+                  uploading={photos.uploading(flavor.key)}
                   onChange={(image) => set({ image })}
+                  onUpload={(file) => photos.upload(flavor.key, file)}
                 />
                 <div className="flex items-center justify-between gap-3 sm:ml-auto">
                   <OutOfStockSwitch
@@ -689,6 +824,11 @@ function FlavorList({
                     onRemove={() => onChange(removeAt(flavors, index))}
                   />
                 </div>
+                {photoError ? (
+                  <p role="alert" className="text-sm text-destructive sm:basis-full">
+                    {photoError}
+                  </p>
+                ) : null}
               </li>
             );
           })}
@@ -709,19 +849,41 @@ function FlavorList({
   );
 }
 
-function PhotoSelect({
+/**
+ * A flavor's photo: one of `DRINK_PHOTOS`, or one the staff upload from the
+ * phone or the computer, which goes up as soon as it's picked
+ * (`uploadMenuPhoto`) and shows on /menu once the menu is saved.
+ */
+function PhotoField({
   value,
+  what,
+  uploading,
   onChange,
+  onUpload,
 }: {
   value: string;
+  /** Names the flavor in the upload button's label. */
+  what: string;
+  uploading: boolean;
   onChange: (image: string) => void;
+  onUpload: (file: File) => void;
 }) {
-  const photo = DRINK_PHOTOS.find((p) => p.path === value);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const listed = DRINK_PHOTOS.find((p) => p.path === value);
+  const uploaded = !listed && isUploadedPhoto(value) ? value : undefined;
+  const src = listed?.path ?? uploaded;
   return (
     <div className="flex items-center gap-2">
-      {photo ? (
+      {uploading ? (
+        <span className="flex size-8 shrink-0 items-center justify-center rounded border">
+          <Loader2
+            className="size-4 animate-spin text-muted-foreground"
+            aria-hidden="true"
+          />
+        </span>
+      ) : src ? (
         <img
-          src={photo.path}
+          src={src}
           alt=""
           width={32}
           height={32}
@@ -732,15 +894,19 @@ function PhotoSelect({
       )}
       <Select
         value={value || NO_PHOTO}
+        disabled={uploading}
         onValueChange={(next) => {
           if (next) onChange(next === NO_PHOTO ? "" : next);
         }}
       >
         <SelectTrigger aria-label="Foto" className="w-full sm:w-56">
-          <SelectValue>{photo?.label ?? "Sin foto"}</SelectValue>
+          <SelectValue>
+            {listed?.label ?? (uploaded ? "Foto subida" : "Sin foto")}
+          </SelectValue>
         </SelectTrigger>
         <SelectContent>
           <SelectItem value={NO_PHOTO}>Sin foto</SelectItem>
+          {uploaded ? <SelectItem value={uploaded}>Foto subida</SelectItem> : null}
           {DRINK_PHOTOS.map((p) => (
             <SelectItem key={p.path} value={p.path}>
               {p.label}
@@ -748,6 +914,31 @@ function PhotoSelect({
           ))}
         </SelectContent>
       </Select>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-label={`Subir una foto de ${what}`}
+        disabled={uploading}
+        onClick={() => fileInput.current?.click()}
+      >
+        <Upload aria-hidden="true" />
+        {uploading ? "Subiendo…" : "Subir"}
+      </Button>
+      <input
+        ref={fileInput}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          // Picking the same file again must fire `change` again.
+          event.target.value = "";
+          if (file) onUpload(file);
+        }}
+      />
     </div>
   );
 }

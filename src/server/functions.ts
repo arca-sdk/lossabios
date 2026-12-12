@@ -1,9 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
 import { auth, clerkClient } from "@clerk/tanstack-react-start/server";
+import { del } from "@vercel/blob";
+import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
 import { ConvexHttpClient } from "convex/browser";
 
 import { api } from "../../convex/_generated/api";
 import * as members from "./members";
+import * as menuPhotos from "./menu-photos";
 
 /**
  * The auth + membership state, read on the server so the admin's route
@@ -79,6 +82,88 @@ export const checkMembership = createServerFn({ method: "POST" }).handler(
     return { organizationId: isMember ? organizationId : null };
   },
 );
+
+/**
+ * Where to upload one of the menu's flavor photos and the token that lets
+ * the browser do it, or why it can't (see ./menu-photos.ts).
+ */
+export type MenuPhotoUpload =
+  | { ok: true; pathname: string; token: string }
+  | { ok: false; message: string };
+
+export const menuPhotoUploadToken = createServerFn({ method: "POST" })
+  .validator((input: { contentType: string }) => {
+    if (!menuPhotos.isPhotoType(input?.contentType)) {
+      throw new Error("Unsupported photo type.");
+    }
+    return { contentType: input.contentType };
+  })
+  .handler(async ({ data }): Promise<MenuPhotoUpload> => {
+    if (!(await staffConvex())) {
+      return { ok: false, message: "Tu sesión no puede cambiar el menú. Volvé a entrar." };
+    }
+    const readWriteToken = blobToken();
+    if (!readWriteToken) {
+      return { ok: false, message: "Subir fotos todavía no está configurado en este sitio." };
+    }
+    const pathname = menuPhotos.newPhotoPathname(process.env.VERCEL_ENV, data.contentType);
+    const token = await generateClientTokenFromReadWriteToken({
+      token: readWriteToken,
+      pathname,
+      allowedContentTypes: [data.contentType],
+      maximumSizeInBytes: menuPhotos.MAX_PHOTO_BYTES,
+      validUntil: Date.now() + menuPhotos.UPLOAD_TOKEN_TTL_MS,
+      cacheControlMaxAge: menuPhotos.PHOTO_CACHE_SECONDS,
+    });
+    return { ok: true, pathname, token };
+  });
+
+/**
+ * Deletes those of `urls` the saved menu doesn't show: the flavor photos a
+ * save replaced or removed, and those uploaded for changes that were then
+ * discarded (see `unusedPhotos`).
+ */
+export const deleteUnusedMenuPhotos = createServerFn({ method: "POST" })
+  .validator((input: { urls: string[] }) => ({
+    urls: menuPhotos.deletablePhotos(input?.urls, process.env.VERCEL_ENV),
+  }))
+  .handler(async ({ data }) => {
+    const readWriteToken = blobToken();
+    if (data.urls.length === 0 || !readWriteToken) return { deleted: 0 };
+    const convex = await staffConvex();
+    if (!convex) return { deleted: 0 };
+    const saved = await convex.query(api.menu.forStaff, {});
+    const unused = menuPhotos.unusedPhotos(data.urls, saved.content);
+    if (unused.length === 0) return { deleted: 0 };
+    try {
+      await del(unused, { token: readWriteToken });
+    } catch (error) {
+      // Left in the store, where a photo takes some 50 KB; the menu is right.
+      console.error("[Menu photos not deleted]", unused, error);
+      return { deleted: 0 };
+    }
+    return { deleted: unused.length };
+  });
+
+function blobToken(): string | undefined {
+  return process.env.BLOB_READ_WRITE_TOKEN?.trim() || undefined;
+}
+
+/**
+ * A Convex client acting as the signed-in staff member, the same as their
+ * browser, or null when the session isn't the restaurant's (Convex decides,
+ * as for every admin page). Every member edits the menu.
+ */
+async function staffConvex(): Promise<ConvexHttpClient | null> {
+  const { userId, orgId, getToken } = await auth();
+  if (!userId || !orgId) return null;
+  const token = await getToken();
+  if (!token || !(await canUseAdmin(token))) return null;
+  // One client per request: `setAuth` binds it to this caller.
+  const convex = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
+  convex.setAuth(token);
+  return convex;
+}
 
 /**
  * The organization of the caller's session, provided they are an owner

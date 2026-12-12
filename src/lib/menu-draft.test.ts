@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { DEFAULT_MENU } from "../../convex/lib/menu";
-import { fromDraft, moveAt, newFlavor, removeAt, replaceAt, toDraft } from "./menu-draft";
+import {
+  fromDraft,
+  moveAt,
+  newFlavor,
+  removeAt,
+  replaceAt,
+  toDraft,
+  withFlavorImage,
+} from "./menu-draft";
 
 describe("the menu as /admin/menu edits it", () => {
   it("comes back unchanged when nothing was edited", () => {
@@ -61,6 +69,29 @@ describe("the menu as /admin/menu edits it", () => {
     expect(fromDraft(draft)?.beverages[2].flavors).toEqual([
       { name: "Jazmín", zh: undefined, image: undefined, outOfStock: false },
     ]);
+  });
+});
+
+describe("an uploaded photo", () => {
+  const photo = "https://abc123.public.blob.vercel-storage.com/menu/1b2c.webp";
+
+  it("goes to its flavor, in whichever list it is now", () => {
+    const draft = toDraft(DEFAULT_MENU);
+    const flavor = draft.asianBeverages[1].flavors[3];
+    // Moved up while the photo was on its way.
+    draft.asianBeverages[1].flavors = moveAt(draft.asianBeverages[1].flavors, 3, -1);
+
+    const next = withFlavorImage(draft, flavor.key, photo);
+    expect(next.asianBeverages[1].flavors[2]).toEqual({ ...flavor, image: photo });
+    expect(fromDraft(next)?.asianBeverages[1].flavors[2].image).toBe(photo);
+    // Nothing else changes.
+    expect(next.beverages).toEqual(draft.beverages);
+    expect(next.asianBeverages[0]).toBe(draft.asianBeverages[0]);
+  });
+
+  it("changes nothing when its flavor was removed meanwhile", () => {
+    const draft = toDraft(DEFAULT_MENU);
+    expect(withFlavorImage(draft, newFlavor().key, photo)).toEqual(draft);
   });
 });
 

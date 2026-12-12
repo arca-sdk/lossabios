@@ -40,7 +40,10 @@ export type DraftFlavor = {
   key: string;
   name: string;
   zh: string;
-  /** A path from `DRINK_PHOTOS`, or empty for none. */
+  /**
+   * A path from `DRINK_PHOTOS`, the URL of a photo the staff uploaded, or
+   * empty for none.
+   */
   image: string;
   outOfStock: boolean;
 };
@@ -211,6 +214,30 @@ export const newFlavor = (): DraftFlavor => ({
   image: "",
   outOfStock: false,
 });
+
+/**
+ * `draft` with the photo of the flavor whose key is `key` set to `image`, in
+ * whichever list of drinks it is now. An upload ends after the staff may have
+ * moved its flavor, or removed it: then nothing changes.
+ */
+export function withFlavorImage(draft: MenuDraft, key: string, image: string): MenuDraft {
+  const inList = (beverages: DraftBeverage[]) =>
+    beverages.map((beverage) =>
+      beverage.flavors.some((flavor) => flavor.key === key)
+        ? {
+            ...beverage,
+            flavors: beverage.flavors.map((flavor) =>
+              flavor.key === key ? { ...flavor, image } : flavor,
+            ),
+          }
+        : beverage,
+    );
+  return {
+    ...draft,
+    beverages: inList(draft.beverages),
+    asianBeverages: inList(draft.asianBeverages),
+  };
+}
 
 /** `list` with its `index`th item replaced by `item`. */
 export function replaceAt<T>(list: readonly T[], index: number, item: T): T[] {
