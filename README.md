@@ -636,9 +636,11 @@ server and the tests send nothing.
   extension is added in `src/lib/posthog-client.ts`.
 - Privacy: PostHog never runs on `/admin`. Booking and order tokens in
   addresses become `[token]`, and the message in a WhatsApp link `[message]`,
-  in events, replays and Sentry reports. Replays hide what's typed, and the
-  text of any element with class `ph-mask`: add it to anything new that shows
-  a customer's details.
+  in events, replays (the page's address and each request's included) and
+  Sentry reports. Replays hide what's typed, and the text of any element with
+  class `ph-mask`: add it to anything new that shows a customer's details.
+  They never keep request headers or bodies, whatever the project's settings
+  say.
 
 ### CI
 

@@ -58,6 +58,33 @@ describe("startPostHog", () => {
     expect(sent?.properties.$current_url).toBe("https://lossabios.com.ar/reserva/cancelar/[token]");
   });
 
+  it("redacts the addresses a replay keeps, and leaves request bodies out", async () => {
+    const { startPostHog } = await load();
+    startPostHog();
+    await loaded();
+    const replay = client.init.mock.calls[0][1].session_recording;
+    // The page's own address: PostHog passes only `name`.
+    expect(
+      replay.maskCapturedNetworkRequestFn({
+        name: "https://lossabios.com.ar/navidad/pedido/abc123",
+      }),
+    ).toEqual({ name: "https://lossabios.com.ar/navidad/pedido/[token]" });
+    // A request: the rest of it is kept.
+    expect(
+      replay.maskCapturedNetworkRequestFn({
+        name: "https://lossabios.com.ar/reserva/cancelar/abc123?_data=1",
+        entryType: "resource",
+        duration: 12,
+      }),
+    ).toEqual({
+      name: "https://lossabios.com.ar/reserva/cancelar/[token]?_data=1",
+      entryType: "resource",
+      duration: 12,
+    });
+    expect(replay.recordHeaders).toBe(false);
+    expect(replay.recordBody).toBe(false);
+  });
+
   it("doesn't start on /admin, nor without a key", async () => {
     location.pathname = "/admin/navidad";
     (await load()).startPostHog();

@@ -80,6 +80,18 @@ export function startPostHog(): void {
           // reach (it gets them compressed): a link's address can hold a
           // token or the WhatsApp message with the customer's details.
           maskAttributeFn: (_name, value) => redactPrivate(value),
+          // Nor does `before_send` reach the addresses a replay keeps: the
+          // page's own, shown above the recording, and, with network timing
+          // on in the project, each request's. Both pass through here.
+          maskCapturedNetworkRequestFn: (request) => ({
+            ...request,
+            name: redactPrivate(request.name),
+          }),
+          // What the customer typed travels in request bodies, and with a
+          // function above PostHog no longer scrubs them itself: they stay
+          // out even if the project's settings ask for them.
+          recordHeaders: false,
+          recordBody: false,
         },
         before_send: (event) => {
           // In case /admin was reached some way that skipped `stopPostHog`.
