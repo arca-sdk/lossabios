@@ -65,8 +65,10 @@ export const pickupValidator = v.object({ date: v.string(), time: v.string() });
 /**
  * `transfer`: paid outside Mercado Pago, as agreed with the staff (a
  * transfer, cash…), who mark it received in /admin. The orders the staff add,
- * and those they moved off Mercado Pago while /admin offered it. The name is
- * from then; stored orders carry it.
+ * those placed on /navidad whose payment the staff received that way, and
+ * those they moved off Mercado Pago while /admin offered "Pasar a
+ * transferencia" (until December 2026). The name is from then; stored orders
+ * carry it.
  */
 export const paymentMethodValidator = v.union(v.literal("mercadopago"), v.literal("transfer"));
 
@@ -284,8 +286,8 @@ export default defineSchema({
     mercadoPago: v.object({
       /**
        * The checkout the customer is sent to, reused while it can be paid.
-       * Unset once it ends (a rejected payment, its expiry, a switch to
-       * transfer); paying again makes another.
+       * Unset once it ends (a rejected payment, its expiry, a payment
+       * received outside Mercado Pago); paying again makes another.
        */
       checkoutId: v.optional(v.string()),
       checkoutUrl: v.optional(v.string()),

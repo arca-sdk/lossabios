@@ -134,7 +134,7 @@ export const place = reportedAction("christmasOrders:place", {
     }
     const order: { orderId: Id<"christmasOrders">; token: string; paymentMethod: string } =
       await ctx.runMutation(internal.christmasOrders.insert, { ...args, token: newOrderToken() });
-    // Sent again after the staff moved it to a transfer: no checkout.
+    // Sent again after the staff marked it paid outside Mercado Pago: no checkout.
     if (order.paymentMethod === "transfer") return { token: order.token };
     const checkout = await openCheckout(ctx, order.orderId);
     return { token: order.token, checkoutUrl: checkout.kind === "ok" ? checkout.url : undefined };
@@ -585,7 +585,7 @@ async function openCheckout(
 /**
  * Keeps the checkout on the order and records that it's paid with Mercado
  * Pago, unless the order changed since `openCheckout` read it (`read`): it
- * was cancelled, paid, switched to a transfer, its pickup moved past the
+ * was cancelled, paid (outside Mercado Pago too), its pickup moved past the
  * checkout's `expiresAtMs`, or another tab stored its own checkout first.
  * Then the checkout made meanwhile is ended, since nothing would find it,
  * and the customer gets the stored one if it can still be paid. Returns
@@ -686,11 +686,11 @@ export async function syncMercadoPagoCheckout(
 
 /**
  * Records a checkout as Mercado Pago reported it. A payment under way or
- * approved also makes Mercado Pago the order's method, even if the staff
- * had moved it to a transfer meanwhile: that's how it was paid. Not once
- * the staff received the transfer, though: then it was paid twice, which
- * /admin shows. Checkouts of cancelled orders are recorded too, so the staff
- * see what to return.
+ * approved also makes Mercado Pago the order's method, even for one to be
+ * paid outside it (the staff added it): that's how it was paid. Not once
+ * the staff marked a payment received outside it, though: then it was paid
+ * twice, which /admin shows. Checkouts of cancelled orders are recorded
+ * too, so the staff see what to return.
  *
  * The order lets go of its open checkout once that one has ended without a
  * payment, so paying again makes a new one.
@@ -728,8 +728,9 @@ export const applyCheckout = internalMutation({
 /**
  * The order's Mercado Pago fields without its open checkout, which is ended
  * right after (`endCheckout`): a cancelled order must not be paid there,
- * nor a moved one past its new pickup, from a tab left open. Paying online
- * again makes a new checkout. What the checkouts reported stays.
+ * nor one paid outside Mercado Pago, nor a moved one past its new pickup,
+ * from a tab left open. Paying online again makes a new checkout. What the
+ * checkouts reported stays.
  */
 async function withoutCheckout(
   ctx: MutationCtx,
@@ -890,39 +891,60 @@ async function staffOrder(ctx: MutationCtx, id: Id<"christmasOrders">, orgId: st
 
 /**
  * A payment outside Mercado Pago arrived (or, `paid: false`, was marked by
- * mistake).
+ * mistake). The orders the staff add are paid that way. So can be one
+ * placed on /navidad that nobody paid with Mercado Pago yet, when its
+ * customer pays by transfer or in cash instead: it moves off Mercado Pago.
+ *
+ * Either way the order's open checkout is ended (`withoutCheckout`), so it
+ * isn't paid there too from a tab or link left open; the order's page
+ * doesn't open another for a paid order. A payment already under way there
+ * still reaches the order, and /admin says it was paid twice.
  */
 export const setTransferPaid = mutation({
   args: { id: v.id("christmasOrders"), paid: v.boolean() },
   handler: async (ctx, { id, paid }) => {
     const { orgId, userId } = await requireOrg(ctx);
     const order = await staffOrder(ctx, id, orgId);
-    // Orders paid outside Mercado Pago: the ones the staff add, and those
-    // they moved to a transfer while /admin offered it.
-    if (paid && order.paymentMethod !== "transfer") {
-      throw new ConvexError({ message: "Este pedido se paga con Mercado Pago." });
+    if (paid) {
+      if (order.paymentMethod === "mercadopago") {
+        if (order.status !== "active") {
+          throw new ConvexError({ message: "Restaurá el pedido antes de marcarlo como pagado." });
+        }
+        if (!canChangePaymentMethod(order.paymentStatus)) {
+          throw new ConvexError({ message: "Este pedido ya tiene un pago de Mercado Pago." });
+        }
+      }
+      await ctx.db.patch(
+        id,
+        withStatus(order, {
+          paymentMethod: "transfer",
+          transferPaidAt: Date.now(),
+          transferPaidBy: userId,
+          mercadoPago: await withoutCheckout(ctx, order),
+        }),
+      );
+      // No "confirmed" WhatsApp: the staff are already in the chat where the
+      // payment was agreed, and confirm it there (/admin opens the chat with
+      // the message typed), which is free; a template would be a paid repeat.
+      return;
     }
-    // Undoing a mistaken receipt: a Mercado Pago payment that arrived after
-    // it (`applyCheckout` kept the transfer) is now how the order is paid.
+
+    if (order.transferPaidAt === undefined) return;
+    // Undoing a mistaken receipt. A Mercado Pago payment that arrived after
+    // it (`applyCheckout` kept the transfer) is now how the order is paid;
+    // one placed on /navidad goes back to waiting for one, with its payment
+    // link (a new checkout).
     const online = mercadoPagoStatus(order.mercadoPago.checkouts, order.total);
+    const backToMercadoPago =
+      order.addedBy === undefined || (online !== "unpaid" && online !== "rejected");
     await ctx.db.patch(
       id,
-      withStatus(
-        order,
-        paid
-          ? { transferPaidAt: Date.now(), transferPaidBy: userId }
-          : {
-              transferPaidAt: undefined,
-              transferPaidBy: undefined,
-              ...(online !== "unpaid" && online !== "rejected"
-                ? { paymentMethod: "mercadopago" as const }
-                : {}),
-            },
-      ),
+      withStatus(order, {
+        transferPaidAt: undefined,
+        transferPaidBy: undefined,
+        ...(backToMercadoPago ? { paymentMethod: "mercadopago" as const } : {}),
+      }),
     );
-    // No "confirmed" WhatsApp: the staff are already in the chat where the
-    // payment was agreed, and confirm it there (/admin opens the chat with
-    // the message typed), which is free; a template would be a paid repeat.
   },
 });
 

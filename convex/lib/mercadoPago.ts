@@ -186,8 +186,8 @@ export async function createCheckout(
 
 /**
  * Ends a checkout nobody paid (`POST /v1/orders/{id}/cancel`), so its link
- * stops taking payments: the order was switched to a transfer or cancelled,
- * and must not be paid twice.
+ * stops taking payments: the order was paid outside Mercado Pago, moved,
+ * or cancelled, and must not be paid twice.
  *
  * - ok: ended now, or already.
  * - in_use: Mercado Pago won't end it, because a payment was made or tried

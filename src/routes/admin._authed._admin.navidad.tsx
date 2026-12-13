@@ -1,4 +1,12 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -85,6 +93,18 @@ const toneClass = {
   problem: "bg-destructive/10 text-destructive",
 };
 
+/**
+ * The orders whose payment was marked received on this page: their rows
+ * offer the chat with the confirmation typed, the order's only one. Kept
+ * above the rows because one placed on /navidad moves, once paid, from
+ * «Sin pagar en Mercado Pago» to its pickup day, and its row starts anew
+ * there.
+ */
+const PaymentMarked = createContext<{
+  ids: ReadonlySet<Id<"christmasOrders">>;
+  add: (id: Id<"christmasOrders">) => void;
+}>({ ids: new Set(), add: () => {} });
+
 /** The Christmas take-away orders from /navidad, and those the staff add. */
 function ChristmasOrdersPage() {
   // Wait for Convex to have the Clerk token: asked before, `list` would
@@ -101,6 +121,17 @@ function ChristmasOrdersPage() {
     return byStage;
   }, [orders]);
   const days = useMemo(() => groupByPickup(stages.active), [stages.active]);
+  const [paymentMarked, setPaymentMarked] = useState<
+    ReadonlySet<Id<"christmasOrders">>
+  >(new Set());
+  const paymentMarkedValue = useMemo(
+    () => ({
+      ids: paymentMarked,
+      add: (id: Id<"christmasOrders">) =>
+        setPaymentMarked((ids) => new Set(ids).add(id)),
+    }),
+    [paymentMarked],
+  );
 
   // `adding` outlives `addOpen` while the dialog animates out; each opening
   // gets a new key, so it starts from a blank form.
@@ -188,7 +219,7 @@ function ChristmasOrdersPage() {
           </CardContent>
         </Card>
       ) : (
-        <>
+        <PaymentMarked.Provider value={paymentMarkedValue}>
           {days.map((day) => (
             <OrderGroup
               key={day.date}
@@ -205,14 +236,14 @@ function ChristmasOrdersPage() {
           {stages.checkout.length > 0 ? (
             <OrderGroup
               title="Sin pagar en Mercado Pago"
-              description="Empezaron a pagar con Mercado Pago y no terminaron (o se les rechazó el pago). No hay que prepararlos. Con «Enviar link de pago» les escribís por WhatsApp con el link para pagarlo; si ya pasó su horario de retiro, cambialo primero."
+              description="Empezaron a pagar con Mercado Pago y no terminaron (o se les rechazó el pago). No hay que prepararlos. Con «Enviar link de pago» les escribís por WhatsApp con el link para pagarlo; si ya pasó su horario de retiro, cambialo primero. Si te pagan por transferencia o en efectivo, marcalo en «Más» › «Marcar como pagado»: pasa a los pedidos para preparar y ya no se puede pagar con Mercado Pago."
               orders={stages.checkout}
             />
           ) : null}
           {stages.cancelled.length > 0 ? (
             <OrderGroup title="Cancelados" orders={stages.cancelled} />
           ) : null}
-        </>
+        </PaymentMarked.Provider>
       )}
     </>
   );
@@ -343,9 +374,8 @@ function OrderRow({
   showPickup: boolean;
 }) {
   const [editingPickup, setEditingPickup] = useState(false);
-  // Set once this row marked the payment as received: offers the chat with
-  // the confirmation typed, the order's only confirmation.
-  const [confirmPayment, setConfirmPayment] = useState(false);
+  const paymentMarked = useContext(PaymentMarked);
+  const rowRef = useRef<HTMLLIElement>(null);
   /**
    * Cancelling, deleting or returning the payment, asked about in the row
    * before it's done.
@@ -369,9 +399,28 @@ function OrderRow({
   /** Nothing paid or under way: the payment method can still change. */
   const unpaid = canChangePaymentMethod(order.paymentStatus);
   const pickedUp = order.pickedUpAt !== undefined;
+  /** Marked received here: the chat with the confirmation typed. */
+  const confirmPayment =
+    paymentMarked.ids.has(order._id) && paid && order.paymentMethod === "transfer";
+  // Marked from «Sin pagar en Mercado Pago», the row is now under its
+  // pickup day: brought into view, so the confirmation isn't missed.
+  useEffect(() => {
+    if (confirmPayment) {
+      rowRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [confirmPayment]);
+  /**
+   * The payment arrived outside Mercado Pago. Kept above the row
+   * (`PaymentMarked`) once saved, as the row may have moved by then.
+   */
+  const markPaid = () =>
+    run.mutate(async () => {
+      await setTransferPaid({ id: order._id, paid: true });
+      paymentMarked.add(order._id);
+    });
 
   return (
-    <li className="flex flex-col gap-2 py-4">
+    <li ref={rowRef} className="flex flex-col gap-2 py-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="font-medium">
           #{order.number} · {order.name}
@@ -434,15 +483,7 @@ function OrderRow({
         // goes under «Más», the cancellation last and apart.
         <div className="flex flex-wrap gap-2">
           {active && unpaid && order.paymentMethod === "transfer" ? (
-            <Button
-              size="sm"
-              disabled={run.isPending}
-              onClick={() =>
-                run.mutate(() => setTransferPaid({ id: order._id, paid: true }), {
-                  onSuccess: () => setConfirmPayment(true),
-                })
-              }
-            >
+            <Button size="sm" disabled={run.isPending} onClick={markPaid}>
               Recibí el pago
             </Button>
           ) : null}
@@ -509,6 +550,10 @@ function OrderRow({
                   Cambiar el retiro
                 </DropdownMenuItem>
               ) : null}
+              {/* Paid by transfer or in cash instead, as agreed on WhatsApp. */}
+              {active && unpaid && order.paymentMethod === "mercadopago" ? (
+                <DropdownMenuItem onClick={markPaid}>Marcar como pagado</DropdownMenuItem>
+              ) : null}
               {order.transferPaidAt !== undefined ? (
                 <DropdownMenuItem
                   onClick={() => run.mutate(() => setTransferPaid({ id: order._id, paid: false }))}
@@ -542,7 +587,7 @@ function OrderRow({
           </DropdownMenu>
         </div>
       )}
-      {confirmPayment && paid && order.paymentMethod === "transfer" ? (
+      {confirmPayment ? (
         <div
           role="status"
           className="flex flex-wrap items-center gap-3 rounded-md border border-[#2f7a45]/30 bg-[#e7f4ea] p-3 text-sm text-[#1f5a33]"

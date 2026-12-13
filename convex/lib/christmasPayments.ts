@@ -4,13 +4,13 @@
  * React and of Convex server imports.
  *
  * Customers pay with Mercado Pago Checkout Pro, and the staff can return
- * that payment from /admin (`christmasOrders.refundPayment`). Until December 2026 the
- * staff could also move an order to a bank transfer agreed on WhatsApp; the
- * orders moved then are marked as received in /admin when it arrives. An
- * order can go
- * through several Mercado Pago checkouts (one ends with a rejected card or
- * expires, and paying again opens another), so every checkout Mercado Pago
- * reports is kept and the status is derived from all of them.
+ * that payment from /admin (`christmasOrders.refundPayment`). One who pays
+ * by transfer or in cash instead, as agreed on WhatsApp, has it marked as
+ * received in /admin (`christmasOrders.setTransferPaid`), like the orders
+ * the staff add. An order can go through several Mercado Pago checkouts
+ * (one ends with a rejected card or expires, and paying again opens
+ * another), so every checkout Mercado Pago reports is kept and the status
+ * is derived from all of them.
  */
 
 export type PaymentMethod = "mercadopago" | "transfer";
@@ -98,7 +98,7 @@ export function paymentStatusOf(order: {
 }): PaymentStatus {
   if (order.transferPaidAt !== undefined) return "paid";
   const status = mercadoPagoStatus(order.checkouts, order.total);
-  // Failed card attempts don't concern a customer who switched to a transfer.
+  // Failed card attempts don't concern a customer who pays outside Mercado Pago.
   if (order.paymentMethod === "transfer" && (status === "unpaid" || status === "rejected")) {
     return "unpaid";
   }
