@@ -399,9 +399,15 @@ function OrderRow({
   /** Nothing paid or under way: the payment method can still change. */
   const unpaid = canChangePaymentMethod(order.paymentStatus);
   const pickedUp = order.pickedUpAt !== undefined;
-  /** Marked received here: the chat with the confirmation typed. */
+  /**
+   * Marked received here: the chat with the confirmation typed. Not once
+   * cancelled, which the message would contradict.
+   */
   const confirmPayment =
-    paymentMarked.ids.has(order._id) && paid && order.paymentMethod === "transfer";
+    active &&
+    paymentMarked.ids.has(order._id) &&
+    paid &&
+    order.paymentMethod === "transfer";
   // Marked from «Sin pagar en Mercado Pago», the row is now under its
   // pickup day: brought into view, so the confirmation isn't missed.
   useEffect(() => {
