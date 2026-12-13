@@ -36,6 +36,14 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -46,6 +54,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
 import {
   fromDraft,
   moveAt,
@@ -780,52 +789,63 @@ function FlavorList({
             const set = (next: Partial<DraftFlavor>) =>
               onChange(replaceAt(flavors, index, { ...flavor, ...next }));
             const photoError = photos.error(flavor.key);
+            const what = flavor.name || "este sabor";
             return (
               <li
                 key={flavor.key}
-                className="flex flex-col gap-2 p-2 sm:flex-row sm:flex-wrap sm:items-center"
+                className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-2 p-2"
               >
-                <Input
-                  aria-label="Sabor"
-                  placeholder="Sabor"
-                  required
-                  maxLength={MENU_NAME_MAX_LENGTH}
-                  value={flavor.name}
-                  onChange={(event) => set({ name: event.target.value })}
-                  className="sm:w-48"
-                />
-                <Input
-                  aria-label="Sabor en chino (opcional)"
-                  placeholder="En chino (opcional)"
-                  lang="zh"
-                  maxLength={MENU_NAME_MAX_LENGTH}
-                  value={flavor.zh}
-                  onChange={(event) => set({ zh: event.target.value })}
-                  className="sm:w-40"
-                />
-                <PhotoField
+                <PhotoThumb
                   value={flavor.image}
-                  what={flavor.name || "este sabor"}
+                  name={flavor.name}
                   uploading={photos.uploading(flavor.key)}
-                  onChange={(image) => set({ image })}
-                  onUpload={(file) => photos.upload(flavor.key, file)}
+                  className="sm:row-span-2"
                 />
-                <div className="flex items-center justify-between gap-3 sm:ml-auto">
-                  <OutOfStockSwitch
-                    id={`${flavorId}-out`}
-                    checked={flavor.outOfStock}
-                    onChange={(outOfStock) => set({ outOfStock })}
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Input
+                    aria-label="Sabor"
+                    placeholder="Sabor"
+                    required
+                    maxLength={MENU_NAME_MAX_LENGTH}
+                    value={flavor.name}
+                    onChange={(event) => set({ name: event.target.value })}
+                    className="sm:w-48"
                   />
-                  <RowActions
-                    index={index}
-                    count={flavors.length}
-                    what={flavor.name || "este sabor"}
-                    onMove={(delta) => onChange(moveAt(flavors, index, delta))}
-                    onRemove={() => onChange(removeAt(flavors, index))}
+                  <Input
+                    aria-label="Sabor en chino (opcional)"
+                    placeholder="En chino (opcional)"
+                    lang="zh"
+                    maxLength={MENU_NAME_MAX_LENGTH}
+                    value={flavor.zh}
+                    onChange={(event) => set({ zh: event.target.value })}
+                    className="sm:w-40"
                   />
                 </div>
+                <div className="col-span-2 flex flex-col gap-2 sm:col-span-1 sm:col-start-2 sm:flex-row sm:flex-wrap sm:items-center">
+                  <PhotoField
+                    value={flavor.image}
+                    what={what}
+                    uploading={photos.uploading(flavor.key)}
+                    onChange={(image) => set({ image })}
+                    onUpload={(file) => photos.upload(flavor.key, file)}
+                  />
+                  <div className="flex items-center justify-between gap-3 sm:ml-auto">
+                    <OutOfStockSwitch
+                      id={`${flavorId}-out`}
+                      checked={flavor.outOfStock}
+                      onChange={(outOfStock) => set({ outOfStock })}
+                    />
+                    <RowActions
+                      index={index}
+                      count={flavors.length}
+                      what={what}
+                      onMove={(delta) => onChange(moveAt(flavors, index, delta))}
+                      onRemove={() => onChange(removeAt(flavors, index))}
+                    />
+                  </div>
+                </div>
                 {photoError ? (
-                  <p role="alert" className="text-sm text-destructive sm:basis-full">
+                  <p role="alert" className="col-span-2 text-sm text-destructive">
                     {photoError}
                   </p>
                 ) : null}
@@ -846,6 +866,89 @@ function FlavorList({
         </Button>
       </div>
     </div>
+  );
+}
+
+/**
+ * Where a flavor's picture is and what the editor calls it: the name of one
+ * of `DRINK_PHOTOS`, or "Foto subida". Nothing for a flavor without a photo.
+ */
+function flavorPhoto(value: string): { src: string; label: string } | undefined {
+  const listed = DRINK_PHOTOS.find((p) => p.path === value);
+  if (listed) return { src: listed.path, label: listed.label };
+  return isUploadedPhoto(value) ? { src: value, label: "Foto subida" } : undefined;
+}
+
+const PHOTO_THUMB = "size-18 shrink-0 rounded-md border";
+
+/**
+ * A flavor's photo, as tall as the two lines of its row, so the staff see at
+ * a glance which one it has (for one they uploaded, nothing else tells) and
+ * notice a wrong one. Clicking it shows the photo large.
+ */
+function PhotoThumb({
+  value,
+  name,
+  uploading,
+  className,
+}: {
+  value: string;
+  /** The flavor's name, for the button's label and the dialog's title. */
+  name: string;
+  uploading: boolean;
+  className?: string;
+}) {
+  const photo = flavorPhoto(value);
+  const what = name || "este sabor";
+  if (uploading) {
+    return (
+      <span className={cn(PHOTO_THUMB, "flex items-center justify-center", className)}>
+        <Loader2
+          className="size-5 animate-spin text-muted-foreground"
+          aria-hidden="true"
+        />
+      </span>
+    );
+  }
+  if (!photo) {
+    return (
+      <span className={cn(PHOTO_THUMB, "border-dashed", className)} aria-hidden="true" />
+    );
+  }
+  return (
+    <Dialog>
+      <DialogTrigger
+        aria-label={`Ver grande la foto de ${what}`}
+        className={cn(
+          PHOTO_THUMB,
+          "cursor-zoom-in overflow-hidden bg-white transition-colors outline-none hover:border-ring focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
+          className,
+        )}
+      >
+        <img
+          src={photo.src}
+          alt=""
+          width={72}
+          height={72}
+          className="size-full object-contain"
+        />
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-xs">
+        <DialogHeader>
+          <DialogTitle>{name || "Sabor sin nombre"}</DialogTitle>
+          <DialogDescription>{photo.label}</DialogDescription>
+        </DialogHeader>
+        <img
+          src={photo.src}
+          alt={`Foto de ${what}`}
+          width={320}
+          height={320}
+          // On a phone held sideways the dialog must not be taller than the
+          // screen: it is fixed, so what sticks out can't be scrolled to.
+          className="aspect-square max-h-[calc(100dvh-8rem)] w-full rounded-md border bg-white object-contain"
+        />
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -871,27 +974,8 @@ function PhotoField({
   const fileInput = useRef<HTMLInputElement>(null);
   const listed = DRINK_PHOTOS.find((p) => p.path === value);
   const uploaded = !listed && isUploadedPhoto(value) ? value : undefined;
-  const src = listed?.path ?? uploaded;
   return (
     <div className="flex items-center gap-2">
-      {uploading ? (
-        <span className="flex size-8 shrink-0 items-center justify-center rounded border">
-          <Loader2
-            className="size-4 animate-spin text-muted-foreground"
-            aria-hidden="true"
-          />
-        </span>
-      ) : src ? (
-        <img
-          src={src}
-          alt=""
-          width={32}
-          height={32}
-          className="size-8 shrink-0 rounded border bg-white object-contain"
-        />
-      ) : (
-        <span className="size-8 shrink-0 rounded border border-dashed" aria-hidden="true" />
-      )}
       <Select
         value={value || NO_PHOTO}
         disabled={uploading}

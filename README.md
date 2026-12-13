@@ -169,6 +169,10 @@ and `menu.save` only takes URLs of public Blob stores under `menu/`
 (`isUploadedPhoto`), so the menu never shows another site's image. The menu
 can't be saved while a photo is still on its way.
 
+Each flavor's row shows its photo at its left, large enough to tell which
+one it is, and clicking the photo opens it larger with the flavor's name:
+that is how the staff notice a flavor with the wrong photo.
+
 After a save, the browser asks the app server to delete the uploaded photos
 it left out (the ones it replaced or removed); after a discard, the ones
 uploaded for the discarded changes. The server reads the saved menu first
