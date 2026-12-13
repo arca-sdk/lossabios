@@ -6,9 +6,11 @@ import {
   MENU_MAX_ITEMS,
   MENU_MAX_PRICE,
   formatAmount,
+  isUploadedPhoto,
   normalizeMenu,
   parseAmount,
   sharedPrice,
+  uploadedPhotos,
   validateMenu,
   type MenuContent,
 } from "../convex/lib/menu";
@@ -84,6 +86,45 @@ describe("drink photos", () => {
   });
 });
 
+/** A photo as Vercel Blob names an upload from /admin/menu. */
+const UPLOADED = "https://ab12cd34.public.blob.vercel-storage.com/menu/0f8e7a7c-5c1e-4f55-9d0b-2b8c1f0e9a11.webp";
+
+describe("uploaded photos", () => {
+  it("are public Vercel Blob files under menu/", () => {
+    expect(isUploadedPhoto(UPLOADED)).toBe(true);
+    expect(isUploadedPhoto(UPLOADED.replace(".webp", ".jpg"))).toBe(true);
+  });
+
+  it("aren't anything else", () => {
+    for (const image of [
+      "/drinks/okf-uva.webp",
+      "https://example.com/menu/x.webp",
+      "https://ab12cd34.public.blob.vercel-storage.com.example.com/menu/x.webp",
+      "http://ab12cd34.public.blob.vercel-storage.com/menu/x.webp",
+      "https://ab12cd34.public.blob.vercel-storage.com/products/x.webp",
+      "https://ab12cd34.public.blob.vercel-storage.com/menu/../products/x.webp",
+      "https://ab12cd34.public.blob.vercel-storage.com/menu/x.webp?track=1",
+      "https://ab12cd34.public.blob.vercel-storage.com/menu/x.webp#top",
+      "https://ab12cd34.public.blob.vercel-storage.com:8443/menu/x.webp",
+      "https://user@ab12cd34.public.blob.vercel-storage.com/menu/x.webp",
+      "HTTPS://AB12CD34.public.blob.vercel-storage.com/menu/x.webp",
+      `https://ab12cd34.public.blob.vercel-storage.com/menu/${"x".repeat(300)}.webp`,
+      "not a url",
+    ]) {
+      expect(isUploadedPhoto(image), image).toBe(false);
+    }
+  });
+
+  it("are listed once each, without the photos of /public/drinks", () => {
+    const menu = menuWith((m) => {
+      m.beverages[0].flavors[0].image = UPLOADED;
+      m.asianBeverages[3].flavors[2].image = UPLOADED;
+    });
+    expect(uploadedPhotos(menu)).toEqual([UPLOADED]);
+    expect(uploadedPhotos(DEFAULT_MENU)).toEqual([]);
+  });
+});
+
 describe("saving the menu", () => {
   it("trims names and drops empty Chinese names and photos", () => {
     const menu = normalizeMenu(
@@ -135,13 +176,20 @@ describe("saving the menu", () => {
     );
   });
 
-  it("refuses a flavor without a name, or with a photo not in the list", () => {
+  it("refuses a flavor without a name, or with a photo neither listed nor uploaded", () => {
     expect(validateMenu(menuWith((m) => void (m.beverages[1].flavors[0].name = "")))).toBe(
       'Bebidas, "Limonada Jarra de 900mL": a un sabor le falta el nombre, o es muy largo.',
     );
     expect(
       validateMenu(menuWith((m) => void (m.beverages[0].flavors[0].image = "https://example.com/x.png"))),
-    ).toBe('Bebidas, "Gaseosas y agua": elegí la foto de "Coca-Cola Sabor Original" de la lista.');
+    ).toBe(
+      'Bebidas, "Gaseosas y agua": la foto de "Coca-Cola Sabor Original" no sirve: elegila de la lista o subila de nuevo.',
+    );
+  });
+
+  it("takes a photo the staff uploaded", () => {
+    const menu = menuWith((m) => void (m.asianBeverages[2].flavors[1].image = UPLOADED));
+    expect(validateMenu(normalizeMenu(menu))).toBeUndefined();
   });
 
   it("caps the lists", () => {

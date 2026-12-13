@@ -422,8 +422,10 @@ function RamenRow({ item }: { item: RamenItem }) {
  *
  * We use unpic's <Image> with `unstyled` so Tailwind controls the sizing; the
  * component still emits width/height (no layout shift), lazy loading and
- * async decoding. Sources are local WebP thumbnails, so there's no CDN
- * transform — the files are already thumbnail-sized.
+ * async decoding. Sources are local WebP thumbnails, or photos the staff
+ * uploaded to Vercel Blob, shrunk before the upload, so there's no CDN
+ * transform — the files are already small. Uploaded photos needn't be square:
+ * `object-contain` fits them in the tile.
  */
 function FlavorTile({
   beverageName,

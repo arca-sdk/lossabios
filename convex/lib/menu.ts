@@ -67,7 +67,10 @@ const flavorValidator = v.object({
   name: v.string(),
   /** Chinese name: brand and product, as printed on the label when it has one. */
   zh: v.optional(v.string()),
-  /** A photo from `DRINK_PHOTOS`. */
+  /**
+   * A photo from `DRINK_PHOTOS` (a path), or one the staff uploaded in
+   * /admin/menu (a URL, see `isUploadedPhoto`).
+   */
   image: v.optional(v.string()),
   outOfStock,
 });
@@ -138,7 +141,8 @@ export function sharedPrice(beverages: readonly Beverage[]): number | undefined 
 /**
  * The photos in /public/drinks, which /admin/menu offers for a flavor. Square
  * 320x320 WebP thumbnails, kept small. A new one goes in that folder and in
- * this list, which is also what `menu.save` accepts.
+ * this list, which is also what `menu.save` accepts, along with the photos
+ * the staff upload (`isUploadedPhoto`).
  */
 export const DRINK_PHOTOS: ReadonlyArray<{ path: string; label: string }> = [
   { path: "/drinks/coca-cola-original.webp", label: "Coca-Cola Sabor Original" },
@@ -184,6 +188,55 @@ export const DRINK_PHOTOS: ReadonlyArray<{ path: string; label: string }> = [
 ];
 
 const DRINK_PHOTO_PATHS = new Set(DRINK_PHOTOS.map((photo) => photo.path));
+
+/**
+ * Where the photos the staff upload in /admin/menu live in Vercel Blob
+ * (`src/server/menu-photos.ts`): the app server only lets the browser upload
+ * under it, and only deletes from it.
+ */
+export const MENU_PHOTO_PREFIX = "menu/";
+
+/** Longest URL a save accepts for an uploaded photo; theirs are about 100. */
+const MENU_PHOTO_URL_MAX_LENGTH = 300;
+
+const BLOB_HOST_PATTERN = /^[a-z0-9]+\.public\.blob\.vercel-storage\.com$/;
+
+/**
+ * Whether `image` is a photo the staff uploaded: a public Vercel Blob file
+ * under `MENU_PHOTO_PREFIX`, written the way Blob returns it. Anything else
+ * (another site's image, a tracking pixel) can't be saved on the menu.
+ */
+export function isUploadedPhoto(image: string): boolean {
+  if (image.length > MENU_PHOTO_URL_MAX_LENGTH) return false;
+  let url: URL;
+  try {
+    url = new URL(image);
+  } catch {
+    return false;
+  }
+  return (
+    // Also refuses what the URL parser would rewrite: `..`, escapes, a port.
+    url.href === image &&
+    url.protocol === "https:" &&
+    BLOB_HOST_PATTERN.test(url.hostname) &&
+    url.port === "" &&
+    url.username === "" &&
+    url.search === "" &&
+    url.hash === "" &&
+    url.pathname.startsWith(`/${MENU_PHOTO_PREFIX}`)
+  );
+}
+
+/** The uploaded photos a menu shows, each once. */
+export function uploadedPhotos(menu: MenuContent): string[] {
+  const photos = new Set<string>();
+  for (const beverage of [...menu.beverages, ...menu.asianBeverages]) {
+    for (const flavor of beverage.flavors) {
+      if (flavor.image && isUploadedPhoto(flavor.image)) photos.add(flavor.image);
+    }
+  }
+  return [...photos];
+}
 
 /* --------------------------------------------------------------------------
  * What the staff may save
@@ -270,8 +323,12 @@ function checkBeverages(section: string, beverages: readonly Beverage[]): string
       if (!isName(flavor.zh, { optional: true })) {
         return `el nombre en chino de "${flavor.name}" es muy largo`;
       }
-      if (flavor.image !== undefined && !DRINK_PHOTO_PATHS.has(flavor.image)) {
-        return `elegí la foto de "${flavor.name}" de la lista`;
+      if (
+        flavor.image !== undefined &&
+        !DRINK_PHOTO_PATHS.has(flavor.image) &&
+        !isUploadedPhoto(flavor.image)
+      ) {
+        return `la foto de "${flavor.name}" no sirve: elegila de la lista o subila de nuevo`;
       }
     }
     return undefined;
