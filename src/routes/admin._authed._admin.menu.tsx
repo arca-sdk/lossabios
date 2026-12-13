@@ -943,7 +943,9 @@ function PhotoThumb({
           alt={`Foto de ${what}`}
           width={320}
           height={320}
-          className="aspect-square w-full rounded-md border bg-white object-contain"
+          // On a phone held sideways the dialog must not be taller than the
+          // screen: it is fixed, so what sticks out can't be scrolled to.
+          className="aspect-square max-h-[calc(100dvh-8rem)] w-full rounded-md border bg-white object-contain"
         />
       </DialogContent>
     </Dialog>
