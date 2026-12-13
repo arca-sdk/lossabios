@@ -236,7 +236,7 @@ function ChristmasOrdersPage() {
           {stages.checkout.length > 0 ? (
             <OrderGroup
               title="Sin pagar en Mercado Pago"
-              description="Empezaron a pagar con Mercado Pago y no terminaron (o se les rechazó el pago). No hay que prepararlos. Con «Enviar link de pago» les escribís por WhatsApp con el link para pagarlo; si ya pasó su horario de retiro, cambialo primero. Si te pagan por transferencia o en efectivo, marcalo en «Más» › «Marcar como pagado»: pasa a los pedidos para preparar y ya no se puede pagar con Mercado Pago."
+              description="Empezaron a pagar con Mercado Pago y no terminaron (o se les rechazó el pago). No hay que prepararlos. Con «Enviar link de pago» les escribís por WhatsApp con el link para pagarlo; si ya pasó su horario de retiro, cambialo primero. Si te pagan por transferencia o en efectivo, tocá «Marcar como pagado»: pasa a los pedidos para preparar y ya no se puede pagar con Mercado Pago."
               orders={stages.checkout}
             />
           ) : null}
@@ -503,6 +503,12 @@ function OrderRow({
               <CopyLinkButton url={order.paymentUrl} />
             </>
           ) : null}
+          {/* Paid by transfer or in cash instead, as agreed on WhatsApp. */}
+          {active && unpaid && order.paymentMethod === "mercadopago" ? (
+            <Button size="sm" variant="outline" disabled={run.isPending} onClick={markPaid}>
+              Marcar como pagado
+            </Button>
+          ) : null}
           {active && paid ? (
             <Button
               size="sm"
@@ -549,10 +555,6 @@ function OrderRow({
                 <DropdownMenuItem onClick={() => setEditingPickup(true)}>
                   Cambiar el retiro
                 </DropdownMenuItem>
-              ) : null}
-              {/* Paid by transfer or in cash instead, as agreed on WhatsApp. */}
-              {active && unpaid && order.paymentMethod === "mercadopago" ? (
-                <DropdownMenuItem onClick={markPaid}>Marcar como pagado</DropdownMenuItem>
               ) : null}
               {order.transferPaidAt !== undefined ? (
                 <DropdownMenuItem

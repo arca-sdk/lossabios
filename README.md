@@ -323,7 +323,7 @@ that, the staff move the pickup first.
 
 A customer who'd rather pay by transfer or in cash (they don't have Mercado
 Pago, say) agrees it on WhatsApp, and the staff mark the order paid with
-**Más › Marcar como pagado** when the money arrives
+**Marcar como pagado** when the money arrives
 (`christmasOrders.setTransferPaid`). It moves to the orders to prepare, as
 paid outside Mercado Pago, and /admin offers the chat with the confirmation
 typed, as for the orders the staff add. Its open checkout is ended at
