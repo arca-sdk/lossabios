@@ -312,6 +312,35 @@ export function groupByPickup<T extends { pickup: Pickup; number: number }>(
   return days;
 }
 
+/**
+ * A pickup day of /admin/navidad: its orders to prepare, slot after slot,
+ * and apart those not paid yet, which aren't prepared until they are.
+ */
+export type AdminPickupDay<T> = PickupDay<T> & {
+  /** By pickup time, then order number. */
+  unpaid: T[];
+};
+
+/**
+ * The pickup days of /admin/navidad, in calendar order. A day whose orders
+ * are all unpaid is a day too, with nothing to prepare.
+ */
+export function adminPickupDays<T extends { pickup: Pickup; number: number }>(
+  toPrepare: readonly T[],
+  unpaid: readonly T[],
+): Array<AdminPickupDay<T>> {
+  const days = new Map<string, AdminPickupDay<T>>();
+  for (const day of groupByPickup(toPrepare)) {
+    days.set(day.date, { ...day, unpaid: [] });
+  }
+  for (const { date, orders } of groupByPickup(unpaid)) {
+    const day = days.get(date);
+    if (day) day.unpaid = orders;
+    else days.set(date, { date, orders: [], slots: [], unpaid: orders });
+  }
+  return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
 /** "11:30 a 12:00 hs": the half hour a pickup slot starts. */
 export function formatSlot(time: string): string {
   const clock = /^(\d{2}):(\d{2})$/.exec(time);

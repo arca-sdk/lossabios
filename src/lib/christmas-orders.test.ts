@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  adminPickupDays,
   cancelConsequence,
   formatSlot,
   furthestStep,
@@ -154,6 +155,42 @@ describe("groupByPickup", () => {
         ["16:00", [1]],
       ],
     ]);
+  });
+});
+
+describe("adminPickupDays", () => {
+  const at = (number: number, date: string, time: string) => ({
+    number,
+    pickup: { date, time },
+  });
+  const days = adminPickupDays(
+    [at(1, "2026-12-24", "16:00"), at(2, "2026-12-24", "11:30")],
+    [
+      at(3, "2026-12-24", "12:00"),
+      at(4, "2026-12-23", "12:00"),
+      at(5, "2026-12-24", "11:30"),
+    ],
+  );
+
+  it("lists a day's unpaid orders apart from those to prepare, by time", () => {
+    const eve = days.find((day) => day.date === "2026-12-24");
+    expect(eve?.orders.map((o) => o.number)).toEqual([2, 1]);
+    expect(eve?.slots.map((s) => s.time)).toEqual(["11:30", "16:00"]);
+    expect(eve?.unpaid.map((o) => o.number)).toEqual([5, 3]);
+  });
+
+  it("keeps a day whose orders are all unpaid, in calendar order", () => {
+    expect(days.map((day) => day.date)).toEqual(["2026-12-23", "2026-12-24"]);
+    expect(days[0]).toEqual({
+      date: "2026-12-23",
+      orders: [],
+      slots: [],
+      unpaid: [at(4, "2026-12-23", "12:00")],
+    });
+  });
+
+  it("leaves a day without unpaid orders with none", () => {
+    expect(adminPickupDays([at(1, "2026-12-24", "16:00")], [])[0].unpaid).toEqual([]);
   });
 });
 
