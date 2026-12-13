@@ -256,9 +256,8 @@ type StagedOrder = {
 };
 
 /**
- * - active: to prepare. Paid, or paid outside Mercado Pago as agreed with the
- *   staff (they added it, or moved it to a transfer), or a Mercado Pago
- *   payment that needs a look.
+ * - active: to prepare. Paid, or to be paid outside Mercado Pago as agreed
+ *   with the staff, or a Mercado Pago payment that needs a look.
  * - checkout: started paying with Mercado Pago and didn't finish. Nothing to
  *   prepare until they do.
  * - cancelled.

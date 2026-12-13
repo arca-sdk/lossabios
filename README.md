@@ -300,8 +300,8 @@ form ──► christmasOrders.place (action: validate, save, open the checkout)
                             (http.ts: check signature, fetch the checkout)
 staff ──► /admin/navidad: what to prepare per day, picked up, change the
           pickup, send an unpaid order its payment link, add an order
-          taken on WhatsApp (christmasOrders.add), payment received,
-          cancel, delete a cancelled one
+          taken on WhatsApp (christmasOrders.add), payment received
+          outside Mercado Pago, cancel, delete a cancelled one
 WhatsApp (christmasWhatsapp.ts, through YCloud like the bookings), one
 paid message per order:
    Mercado Pago approved ──► "Pedido confirmado"
@@ -321,6 +321,17 @@ order's token in it) while the order waits for its payment and its pickup
 is more than 10 minutes away, as the page needs to open a checkout. Past
 that, the staff move the pickup first.
 
+A customer who'd rather pay by transfer or in cash (they don't have Mercado
+Pago, say) agrees it on WhatsApp, and the staff mark the order paid with
+**Marcar como pagado** when the money arrives
+(`christmasOrders.setTransferPaid`). It moves to the orders to prepare, as
+paid outside Mercado Pago, and /admin offers the chat with the confirmation
+typed, as for the orders the staff add. Its open checkout is ended at
+Mercado Pago, so it can't be paid there as well from a link or tab left
+open, and the order's page no longer offers to pay. A payment already under
+way there still reaches the order, which /admin then shows as paid twice.
+"Marcar como no pagado" puts it back under "Sin pagar en Mercado Pago".
+
 Customers who can't order on the page (older ones, say) order on WhatsApp,
 and the staff add the order with **Agregar pedido** (`christmasOrders.add`).
 As for the bookings the staff add, the online limits don't apply: up to 100
@@ -334,10 +345,11 @@ nothing; /admin offers the customer's chat with a summary of the order
 typed, so they can check it, and "Recibí el pago" offers it with the
 confirmation typed. /admin says which orders the staff added.
 
-In the data, these orders have `paymentMethod: "transfer"` and
-`transferPaidAt`: the names are from the staff's old way to move an order
-off Mercado Pago, "Pasar a transferencia", gone since December 2026. Orders
-moved then are handled the same way. The order's page, if the customer gets
+In the data, these orders, and those placed on the page and marked paid,
+have `paymentMethod: "transfer"` and `transferPaidAt`: the names are from
+the staff's old way to move an order off Mercado Pago, "Pasar a
+transferencia", gone since December 2026. Orders moved then are handled the
+same way. The order's page, if the customer gets
 it, says the payment is due and still lets them pay with Mercado Pago
 instead.
 
