@@ -120,6 +120,15 @@ function ChristmasOrdersPage() {
     for (const order of orders ?? []) byStage[orderStage(order)].push(order);
     return byStage;
   }, [orders]);
+  // How many orders each pickup day has «Sin pagar en Mercado Pago», for
+  // its card to point them out: they aren't prepared until they're paid.
+  const unpaidByDate = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { pickup } of stages.checkout) {
+      counts.set(pickup.date, (counts.get(pickup.date) ?? 0) + 1);
+    }
+    return counts;
+  }, [stages.checkout]);
   const days = useMemo(() => groupByPickup(stages.active), [stages.active]);
   const [paymentMarked, setPaymentMarked] = useState<
     ReadonlySet<Id<"christmasOrders">>
@@ -226,6 +235,7 @@ function ChristmasOrdersPage() {
               title={`Retiro el ${formatClosureDay(day.date)}`}
               orders={day.orders}
               slots={day.slots}
+              unpaid={unpaidByDate.get(day.date) ?? 0}
             />
           ))}
           {stages.active.length === 0 ? (
@@ -235,6 +245,7 @@ function ChristmasOrdersPage() {
           ) : null}
           {stages.checkout.length > 0 ? (
             <OrderGroup
+              id={UNPAID_SECTION}
               title="Sin pagar en Mercado Pago"
               description="Empezaron a pagar con Mercado Pago y no terminaron (o se les rechazó el pago). No hay que prepararlos. Con «Enviar link de pago» les escribís por WhatsApp con el link para pagarlo; si ya pasó su horario de retiro, cambialo primero. Si te pagan por transferencia o en efectivo, tocá «Marcar como pagado»: pasa a los pedidos para preparar y ya no se puede pagar con Mercado Pago."
               orders={stages.checkout}
@@ -280,27 +291,34 @@ function AddedAlert({ order }: { order: AddedOrder }) {
   );
 }
 
+/** The card «Sin pagar en Mercado Pago», which the pickup days link to. */
+const UNPAID_SECTION = "sin-pagar";
+
 /**
  * A card of orders. A pickup day's (with `slots`) adds up what is left to
- * prepare and lists its orders under each slot; the others list them with
- * their pickup.
+ * prepare, points out the day's `unpaid` orders, listed apart, and lists its
+ * orders under each slot; the others list them with their pickup.
  */
 function OrderGroup({
+  id,
   title,
   description,
   orders,
   slots,
+  unpaid = 0,
 }: {
+  id?: string;
   title: string;
   description?: string;
   orders: Order[];
   slots?: PickupDay<Order>["slots"];
+  unpaid?: number;
 }) {
   const totals = slots
     ? kitchenTotals(orders.filter((order) => order.pickedUpAt === undefined))
     : [];
   return (
-    <Card>
+    <Card id={id} className="scroll-mt-4">
       <CardHeader>
         <CardTitle>{title}</CardTitle>
         {description ? <CardDescription>{description}</CardDescription> : null}
@@ -314,6 +332,27 @@ function OrderGroup({
                 </li>
               ))}
             </ul>
+          </div>
+        ) : null}
+        {unpaid > 0 ? (
+          <div className="mt-2 rounded-md border border-dashed p-3 text-sm">
+            <p className="font-medium">
+              {unpaid} {unpaid === 1 ? "pedido" : "pedidos"} sin pagar en
+              Mercado Pago
+            </p>
+            <p className="mt-1 text-muted-foreground">
+              {unpaid === 1
+                ? "Retira este día, pero no está en «Para preparar» hasta que pague. Mandale el link de pago desde"
+                : "Retiran este día, pero no están en «Para preparar» hasta que paguen. Mandales el link de pago desde"}{" "}
+              «
+              <a
+                href={`#${UNPAID_SECTION}`}
+                className="text-foreground underline underline-offset-4"
+              >
+                Sin pagar en Mercado Pago
+              </a>
+              ».
+            </p>
           </div>
         ) : null}
       </CardHeader>
