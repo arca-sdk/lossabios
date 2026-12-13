@@ -17,11 +17,9 @@ import {
 import { api } from "../../convex/_generated/api";
 import type { SaveMenuError } from "../../convex/menu";
 import {
-  DRINK_PHOTOS,
   MENU_NAME_MAX_LENGTH,
   SERVICES,
   WEEKDAY_KEYS,
-  isUploadedPhoto,
   uploadedPhotos,
   type BuffetSlotKind,
   type MenuService,
@@ -39,7 +37,6 @@ import {
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -107,9 +104,6 @@ const SLOT_KINDS: Record<BuffetSlotKind, string> = {
 /** Whole pesos, with or without the thousands' dots: what `parseAmount` reads. */
 const AMOUNT_PATTERN = "[0-9]+|[0-9]{1,3}(\\.[0-9]{3})+";
 const AMOUNT_TITLE = "En pesos, sin centavos: 25000 o 25.000.";
-
-/** The photo select's value for a flavor without one (it can't be empty). */
-const NO_PHOTO = "none";
 
 /**
  * The flavor photos being uploaded and those that failed, by the flavor's
@@ -826,7 +820,7 @@ function FlavorList({
                     value={flavor.image}
                     what={what}
                     uploading={photos.uploading(flavor.key)}
-                    onChange={(image) => set({ image })}
+                    onRemove={() => set({ image: "" })}
                     onUpload={(file) => photos.upload(flavor.key, file)}
                   />
                   <div className="flex items-center justify-between gap-3 sm:ml-auto">
@@ -869,22 +863,13 @@ function FlavorList({
   );
 }
 
-/**
- * Where a flavor's picture is and what the editor calls it: the name of one
- * of `DRINK_PHOTOS`, or "Foto subida". Nothing for a flavor without a photo.
- */
-function flavorPhoto(value: string): { src: string; label: string } | undefined {
-  const listed = DRINK_PHOTOS.find((p) => p.path === value);
-  if (listed) return { src: listed.path, label: listed.label };
-  return isUploadedPhoto(value) ? { src: value, label: "Foto subida" } : undefined;
-}
-
 const PHOTO_THUMB = "size-18 shrink-0 rounded-md border";
 
 /**
  * A flavor's photo, as tall as the two lines of its row, so the staff see at
- * a glance which one it has (for one they uploaded, nothing else tells) and
- * notice a wrong one. Clicking it shows the photo large.
+ * a glance which one it has and notice a wrong one: nothing names a photo,
+ * the picture is all there is to tell it by. Clicking it shows the photo
+ * large.
  */
 function PhotoThumb({
   value,
@@ -892,13 +877,13 @@ function PhotoThumb({
   uploading,
   className,
 }: {
+  /** The photo's URL or path, or empty for none. */
   value: string;
   /** The flavor's name, for the button's label and the dialog's title. */
   name: string;
   uploading: boolean;
   className?: string;
 }) {
-  const photo = flavorPhoto(value);
   const what = name || "este sabor";
   if (uploading) {
     return (
@@ -910,7 +895,7 @@ function PhotoThumb({
       </span>
     );
   }
-  if (!photo) {
+  if (!value) {
     return (
       <span className={cn(PHOTO_THUMB, "border-dashed", className)} aria-hidden="true" />
     );
@@ -926,7 +911,7 @@ function PhotoThumb({
         )}
       >
         <img
-          src={photo.src}
+          src={value}
           alt=""
           width={72}
           height={72}
@@ -936,10 +921,9 @@ function PhotoThumb({
       <DialogContent className="sm:max-w-xs">
         <DialogHeader>
           <DialogTitle>{name || "Sabor sin nombre"}</DialogTitle>
-          <DialogDescription>{photo.label}</DialogDescription>
         </DialogHeader>
         <img
-          src={photo.src}
+          src={value}
           alt={`Foto de ${what}`}
           width={320}
           height={320}
@@ -953,62 +937,54 @@ function PhotoThumb({
 }
 
 /**
- * A flavor's photo: one of `DRINK_PHOTOS`, or one the staff upload from the
- * phone or the computer, which goes up as soon as it's picked
- * (`uploadMenuPhoto`) and shows on /menu once the menu is saved.
+ * The buttons for a flavor's photo, which the staff upload from the phone
+ * or the computer: it goes up as soon as it's picked (`uploadMenuPhoto`) and
+ * shows on /menu once the menu is saved. Uploading another replaces it, and
+ * it can be removed.
  */
 function PhotoField({
   value,
   what,
   uploading,
-  onChange,
+  onRemove,
   onUpload,
 }: {
+  /** The photo's URL or path, or empty for none. */
   value: string;
-  /** Names the flavor in the upload button's label. */
+  /** Names the flavor in the buttons' labels. */
   what: string;
   uploading: boolean;
-  onChange: (image: string) => void;
+  onRemove: () => void;
   onUpload: (file: File) => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
-  const listed = DRINK_PHOTOS.find((p) => p.path === value);
-  const uploaded = !listed && isUploadedPhoto(value) ? value : undefined;
+  const hasPhoto = value !== "";
+  const uploadLabel = hasPhoto ? "Cambiar foto" : "Subir foto";
   return (
-    <div className="flex items-center gap-2">
-      <Select
-        value={value || NO_PHOTO}
-        disabled={uploading}
-        onValueChange={(next) => {
-          if (next) onChange(next === NO_PHOTO ? "" : next);
-        }}
-      >
-        <SelectTrigger aria-label="Foto" className="w-full sm:w-56">
-          <SelectValue>
-            {listed?.label ?? (uploaded ? "Foto subida" : "Sin foto")}
-          </SelectValue>
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={NO_PHOTO}>Sin foto</SelectItem>
-          {uploaded ? <SelectItem value={uploaded}>Foto subida</SelectItem> : null}
-          {DRINK_PHOTOS.map((p) => (
-            <SelectItem key={p.path} value={p.path}>
-              {p.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+    <div className="flex flex-wrap items-center gap-2">
       <Button
         type="button"
         variant="outline"
         size="sm"
-        aria-label={`Subir una foto de ${what}`}
+        aria-label={`${uploadLabel} de ${what}`}
         disabled={uploading}
         onClick={() => fileInput.current?.click()}
       >
         <Upload aria-hidden="true" />
-        {uploading ? "Subiendo…" : "Subir"}
+        {uploading ? "Subiendo…" : uploadLabel}
       </Button>
+      {hasPhoto ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={`Quitar foto de ${what}`}
+          disabled={uploading}
+          onClick={onRemove}
+        >
+          Quitar foto
+        </Button>
+      ) : null}
       <input
         ref={fileInput}
         type="file"

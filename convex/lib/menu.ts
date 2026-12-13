@@ -68,8 +68,8 @@ const flavorValidator = v.object({
   /** Chinese name: brand and product, as printed on the label when it has one. */
   zh: v.optional(v.string()),
   /**
-   * A photo from `DRINK_PHOTOS` (a path), or one the staff uploaded in
-   * /admin/menu (a URL, see `isUploadedPhoto`).
+   * A photo the staff uploaded in /admin/menu (a URL, see `isUploadedPhoto`)
+   * or, from before they could, one of `DRINK_PHOTOS` (a path).
    */
   image: v.optional(v.string()),
   outOfStock,
@@ -139,55 +139,53 @@ export function sharedPrice(beverages: readonly Beverage[]): number | undefined 
  * ------------------------------------------------------------------------ */
 
 /**
- * The photos in /public/drinks, which /admin/menu offers for a flavor. Square
- * 320x320 WebP thumbnails, kept small. A new one goes in that folder and in
- * this list, which is also what `menu.save` accepts, along with the photos
- * the staff upload (`isUploadedPhoto`).
+ * The photos in /public/drinks: what a flavor's photo was picked from before
+ * the staff could upload one. /admin/menu no longer offers them, but
+ * `DEFAULT_MENU` and the menus saved back then still show them, so
+ * `menu.save` keeps accepting them, along with the photos the staff upload
+ * (`isUploadedPhoto`). The list only shrinks: a new photo is uploaded.
  */
-export const DRINK_PHOTOS: ReadonlyArray<{ path: string; label: string }> = [
-  { path: "/drinks/coca-cola-original.webp", label: "Coca-Cola Sabor Original" },
-  { path: "/drinks/coca-cola-zero.webp", label: "Coca-Cola Zero" },
-  { path: "/drinks/sprite-lima-limon.webp", label: "Sprite Lima-Limón" },
-  { path: "/drinks/sprite-zero.webp", label: "Sprite Zero" },
-  { path: "/drinks/aquarius-manzana.webp", label: "Aquarius Manzana" },
-  { path: "/drinks/aquarius-pera.webp", label: "Aquarius Pera" },
-  { path: "/drinks/aquarius-pomelo-cero.webp", label: "Aquarius Pomelo Cero" },
-  { path: "/drinks/agua-villavicencio-sin-gas.webp", label: "Agua Villavicencio sin gas" },
-  { path: "/drinks/agua-villavicencio-con-gas.webp", label: "Agua Villavicencio con gas" },
-  { path: "/drinks/te-verde-kang-shifu.webp", label: "Té verde (康師傅)" },
-  { path: "/drinks/te-verde-ciruela-kudao.webp", label: "Té verde con ciruela (古道)" },
-  {
-    path: "/drinks/te-verde-ciruela-kang-shifu.webp",
-    label: "Té verde con ciruela verde (康師傅)",
-  },
-  { path: "/drinks/te-negro-limon-rico.webp", label: "Té negro con limón (紅牌)" },
-  { path: "/drinks/te-negro-tropical-kang-shifu.webp", label: "Té negro tropical (康師傅)" },
-  { path: "/drinks/tong-kua-chiao-kuo.webp", label: "Tong Kua (巧口)" },
-  { path: "/drinks/tong-kua-rico.webp", label: "Tong Kua (紅牌)" },
-  { path: "/drinks/mango-chiao-kuo.webp", label: "Jugo de mango (巧口)" },
-  { path: "/drinks/guayaba-hey-song.webp", label: "Jugo de guayaba roja (黑松)" },
-  { path: "/drinks/durazno-famous-house.webp", label: "Jugo de durazno (名屋)" },
-  { path: "/drinks/uva-famous-house.webp", label: "Jugo de uva (名屋)" },
-  { path: "/drinks/lichi-chiao-kuo.webp", label: "Jugo de lichi (巧口)" },
-  { path: "/drinks/lichi-famous-house.webp", label: "Jugo de lichi (名屋)" },
-  { path: "/drinks/pera-kang-shifu.webp", label: "Pera con azúcar cande (康師傅)" },
-  { path: "/drinks/aloe-original-tropical.webp", label: "Aloe vera original" },
-  { path: "/drinks/aloe-frutilla-nawon.webp", label: "Aloe vera frutilla" },
-  { path: "/drinks/aloe-mango-nawon.webp", label: "Aloe vera mango" },
-  { path: "/drinks/aloe-maracuya-nawon.webp", label: "Aloe vera maracuyá" },
-  { path: "/drinks/okf-frutilla.webp", label: "OKF frutilla" },
-  { path: "/drinks/okf-manzana.webp", label: "OKF manzana" },
-  { path: "/drinks/okf-melon.webp", label: "OKF melón" },
-  { path: "/drinks/okf-coco.webp", label: "OKF coco" },
-  { path: "/drinks/okf-durazno.webp", label: "OKF durazno" },
-  { path: "/drinks/okf-arandano.webp", label: "OKF arándano" },
-  { path: "/drinks/okf-uva.webp", label: "OKF uva" },
-  { path: "/drinks/paolisu-maracuya.webp", label: "Paolisu maracuyá" },
-  { path: "/drinks/paolisu-uva.webp", label: "Paolisu uva" },
-  { path: "/drinks/paolisu-lichi.webp", label: "Paolisu lichi" },
+export const DRINK_PHOTOS: readonly string[] = [
+  "/drinks/coca-cola-original.webp",
+  "/drinks/coca-cola-zero.webp",
+  "/drinks/sprite-lima-limon.webp",
+  "/drinks/sprite-zero.webp",
+  "/drinks/aquarius-manzana.webp",
+  "/drinks/aquarius-pera.webp",
+  "/drinks/aquarius-pomelo-cero.webp",
+  "/drinks/agua-villavicencio-sin-gas.webp",
+  "/drinks/agua-villavicencio-con-gas.webp",
+  "/drinks/te-verde-kang-shifu.webp",
+  "/drinks/te-verde-ciruela-kudao.webp",
+  "/drinks/te-verde-ciruela-kang-shifu.webp",
+  "/drinks/te-negro-limon-rico.webp",
+  "/drinks/te-negro-tropical-kang-shifu.webp",
+  "/drinks/tong-kua-chiao-kuo.webp",
+  "/drinks/tong-kua-rico.webp",
+  "/drinks/mango-chiao-kuo.webp",
+  "/drinks/guayaba-hey-song.webp",
+  "/drinks/durazno-famous-house.webp",
+  "/drinks/uva-famous-house.webp",
+  "/drinks/lichi-chiao-kuo.webp",
+  "/drinks/lichi-famous-house.webp",
+  "/drinks/pera-kang-shifu.webp",
+  "/drinks/aloe-original-tropical.webp",
+  "/drinks/aloe-frutilla-nawon.webp",
+  "/drinks/aloe-mango-nawon.webp",
+  "/drinks/aloe-maracuya-nawon.webp",
+  "/drinks/okf-frutilla.webp",
+  "/drinks/okf-manzana.webp",
+  "/drinks/okf-melon.webp",
+  "/drinks/okf-coco.webp",
+  "/drinks/okf-durazno.webp",
+  "/drinks/okf-arandano.webp",
+  "/drinks/okf-uva.webp",
+  "/drinks/paolisu-maracuya.webp",
+  "/drinks/paolisu-uva.webp",
+  "/drinks/paolisu-lichi.webp",
 ];
 
-const DRINK_PHOTO_PATHS = new Set(DRINK_PHOTOS.map((photo) => photo.path));
+const DRINK_PHOTO_PATHS = new Set(DRINK_PHOTOS);
 
 /**
  * Where the photos the staff upload in /admin/menu live in Vercel Blob
@@ -328,7 +326,7 @@ function checkBeverages(section: string, beverages: readonly Beverage[]): string
         !DRINK_PHOTO_PATHS.has(flavor.image) &&
         !isUploadedPhoto(flavor.image)
       ) {
-        return `la foto de "${flavor.name}" no sirve: elegila de la lista o subila de nuevo`;
+        return `la foto de "${flavor.name}" no sirve: subila de nuevo`;
       }
     }
     return undefined;
