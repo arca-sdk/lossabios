@@ -311,9 +311,10 @@ paid message per order:
 ```
 
 Customers pay on the page with Mercado Pago only. One who didn't finish
-paying is listed under "Sin pagar en Mercado Pago", with **Enviar link de
-pago**, which opens their WhatsApp chat with a reminder and the link typed,
-and **Copiar link**. The link is the order's page: its "Pagar con Mercado
+paying is listed in their pickup day's card, in a block above the pickup
+times ("N pedidos sin pagar en Mercado Pago") and out of what the kitchen
+prepares, with **Enviar link de pago**, which opens their WhatsApp chat
+with a reminder and the link typed, and **Copiar link**. The link is the order's page: its "Pagar con Mercado
 Pago" opens a checkout that can still be paid (the open one, or a new one
 once that ended), so the link keeps working after a rejected card, where
 Mercado Pago's own link wouldn't. /admin only gets the link (and the
@@ -330,7 +331,7 @@ typed, as for the orders the staff add. Its open checkout is ended at
 Mercado Pago, so it can't be paid there as well from a link or tab left
 open, and the order's page no longer offers to pay. A payment already under
 way there still reaches the order, which /admin then shows as paid twice.
-"Marcar como no pagado" puts it back under "Sin pagar en Mercado Pago".
+"Marcar como no pagado" puts it back among its day's unpaid orders.
 
 Customers who can't order on the page (older ones, say) order on WhatsApp,
 and the staff add the order with **Agregar pedido** (`christmasOrders.add`).

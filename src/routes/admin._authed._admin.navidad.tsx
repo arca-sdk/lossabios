@@ -26,13 +26,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -48,9 +42,9 @@ import { formatMoment } from "@/lib/admin-moment";
 import { formatClosureDay } from "@/lib/booking-closures";
 import {
   addedOrderMessage,
+  adminPickupDays,
   cancelConsequence,
   formatSlot,
-  groupByPickup,
   kitchenTotals,
   orderStage,
   paymentLabel,
@@ -97,8 +91,7 @@ const toneClass = {
  * The orders whose payment was marked received on this page: their rows
  * offer the chat with the confirmation typed, the order's only one. Kept
  * above the rows because one placed on /navidad moves, once paid, from
- * «Sin pagar en Mercado Pago» to its pickup day, and its row starts anew
- * there.
+ * its day's unpaid orders to its pickup time, and its row starts anew there.
  */
 const PaymentMarked = createContext<{
   ids: ReadonlySet<Id<"christmasOrders">>;
@@ -120,16 +113,12 @@ function ChristmasOrdersPage() {
     for (const order of orders ?? []) byStage[orderStage(order)].push(order);
     return byStage;
   }, [orders]);
-  // How many orders each pickup day has «Sin pagar en Mercado Pago», for
-  // its card to point them out: they aren't prepared until they're paid.
-  const unpaidByDate = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const { pickup } of stages.checkout) {
-      counts.set(pickup.date, (counts.get(pickup.date) ?? 0) + 1);
-    }
-    return counts;
-  }, [stages.checkout]);
-  const days = useMemo(() => groupByPickup(stages.active), [stages.active]);
+  // Each pickup day with its orders to prepare and, apart, those not paid
+  // with Mercado Pago yet: they aren't prepared until they're paid.
+  const days = useMemo(
+    () => adminPickupDays(stages.active, stages.checkout),
+    [stages.active, stages.checkout],
+  );
   const [paymentMarked, setPaymentMarked] = useState<
     ReadonlySet<Id<"christmasOrders">>
   >(new Set());
@@ -229,28 +218,20 @@ function ChristmasOrdersPage() {
         </Card>
       ) : (
         <PaymentMarked.Provider value={paymentMarkedValue}>
+          {stages.active.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No hay pedidos para preparar.
+            </p>
+          ) : null}
           {days.map((day) => (
             <OrderGroup
               key={day.date}
               title={`Retiro el ${formatClosureDay(day.date)}`}
               orders={day.orders}
               slots={day.slots}
-              unpaid={unpaidByDate.get(day.date) ?? 0}
+              unpaid={day.unpaid}
             />
           ))}
-          {stages.active.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No hay pedidos para preparar.
-            </p>
-          ) : null}
-          {stages.checkout.length > 0 ? (
-            <OrderGroup
-              id={UNPAID_SECTION}
-              title="Sin pagar en Mercado Pago"
-              description="Empezaron a pagar con Mercado Pago y no terminaron (o se les rechazó el pago). No hay que prepararlos. Con «Enviar link de pago» les escribís por WhatsApp con el link para pagarlo; si ya pasó su horario de retiro, cambialo primero. Si te pagan por transferencia o en efectivo, tocá «Marcar como pagado»: pasa a los pedidos para preparar y ya no se puede pagar con Mercado Pago."
-              orders={stages.checkout}
-            />
-          ) : null}
           {stages.cancelled.length > 0 ? (
             <OrderGroup title="Cancelados" orders={stages.cancelled} />
           ) : null}
@@ -291,37 +272,30 @@ function AddedAlert({ order }: { order: AddedOrder }) {
   );
 }
 
-/** The card «Sin pagar en Mercado Pago», which the pickup days link to. */
-const UNPAID_SECTION = "sin-pagar";
-
 /**
  * A card of orders. A pickup day's (with `slots`) adds up what is left to
- * prepare, points out the day's `unpaid` orders, listed apart, and lists its
- * orders under each slot; the others list them with their pickup.
+ * prepare, lists its `unpaid` orders apart and above the rest, where they
+ * are seen without scrolling, and then its orders under each slot; the
+ * others list them with their pickup.
  */
 function OrderGroup({
-  id,
   title,
-  description,
   orders,
   slots,
-  unpaid = 0,
+  unpaid = [],
 }: {
-  id?: string;
   title: string;
-  description?: string;
   orders: Order[];
   slots?: PickupDay<Order>["slots"];
-  unpaid?: number;
+  unpaid?: Order[];
 }) {
   const totals = slots
     ? kitchenTotals(orders.filter((order) => order.pickedUpAt === undefined))
     : [];
   return (
-    <Card id={id} className="scroll-mt-4">
+    <Card>
       <CardHeader>
         <CardTitle>{title}</CardTitle>
-        {description ? <CardDescription>{description}</CardDescription> : null}
         {totals.length > 0 ? (
           <div className="mt-2 rounded-md bg-muted/60 p-3 text-sm">
             <p className="font-medium">Para preparar</p>
@@ -334,31 +308,11 @@ function OrderGroup({
             </ul>
           </div>
         ) : null}
-        {unpaid > 0 ? (
-          <div className="mt-2 rounded-md border border-dashed p-3 text-sm">
-            <p className="font-medium">
-              {unpaid} {unpaid === 1 ? "pedido" : "pedidos"} sin pagar en
-              Mercado Pago
-            </p>
-            <p className="mt-1 text-muted-foreground">
-              {unpaid === 1
-                ? "Retira este día, pero no está en «Para preparar» hasta que pague. Mandale el link de pago desde"
-                : "Retiran este día, pero no están en «Para preparar» hasta que paguen. Mandales el link de pago desde"}{" "}
-              «
-              <a
-                href={`#${UNPAID_SECTION}`}
-                className="text-foreground underline underline-offset-4"
-              >
-                Sin pagar en Mercado Pago
-              </a>
-              ».
-            </p>
-          </div>
-        ) : null}
       </CardHeader>
       <CardContent>
         {slots ? (
           <div className="flex flex-col gap-6">
+            {unpaid.length > 0 ? <UnpaidOrders orders={unpaid} /> : null}
             {slots.map((slot) => (
               <PickupSlot key={slot.time} time={slot.time} orders={slot.orders} />
             ))}
@@ -366,12 +320,62 @@ function OrderGroup({
         ) : (
           <ul className="divide-y">
             {orders.map((order) => (
-              <OrderRow key={order._id} order={order} showPickup />
+              <OrderRow key={order._id} order={order} pickup="day" />
             ))}
           </ul>
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/** How many of a day's unpaid orders are listed until the rest are asked for. */
+const UNPAID_SHOWN = 4;
+
+/**
+ * A pickup day's orders that started paying with Mercado Pago and didn't
+ * finish (or had the payment rejected), with what the staff do about them.
+ * Apart from the slots, so the kitchen doesn't take them as orders to
+ * prepare. Past a few, the rest are folded, to keep the slots within reach.
+ */
+function UnpaidOrders({ orders }: { orders: Order[] }) {
+  const [all, setAll] = useState(false);
+  const listId = useId();
+  const one = orders.length === 1;
+  const shown = all ? orders : orders.slice(0, UNPAID_SHOWN);
+  return (
+    <section className="overflow-hidden rounded-md border border-[#e3c26b]">
+      <div className="bg-[#fdf5dc] px-3 py-2.5 text-sm text-[#6b4a00]">
+        <h2 className="font-medium">
+          {orders.length} {one ? "pedido" : "pedidos"} sin pagar en Mercado
+          Pago
+        </h2>
+        <p className="mt-0.5">
+          {one
+            ? "No lo prepares hasta que pague: no cuenta en «Para preparar». Mandale el link de pago por WhatsApp (si ya pasó su horario de retiro, cambialo primero) o, si te paga por transferencia o en efectivo, tocá «Marcar como pagado»."
+            : "No los prepares hasta que paguen: no cuentan en «Para preparar». Mandales el link de pago por WhatsApp (si ya pasó su horario de retiro, cambialo primero) o, si te pagan por transferencia o en efectivo, tocá «Marcar como pagado»."}
+        </p>
+      </div>
+      <ul id={listId} className="divide-y px-3">
+        {shown.map((order) => (
+          // The card says the day.
+          <OrderRow key={order._id} order={order} pickup="time" />
+        ))}
+      </ul>
+      {orders.length > UNPAID_SHOWN ? (
+        <div className="border-t px-3 py-2">
+          <Button
+            size="sm"
+            variant="outline"
+            aria-expanded={all}
+            aria-controls={listId}
+            onClick={() => setAll((open) => !open)}
+          >
+            {all ? "Ver menos" : `Ver los ${orders.length} pedidos sin pagar`}
+          </Button>
+        </div>
+      ) : null}
+    </section>
   );
 }
 
@@ -398,7 +402,7 @@ function PickupSlot({ time, orders }: { time: string; orders: Order[] }) {
       <ul className="divide-y">
         {orders.map((order) => (
           // The slot's heading says when they're picked up.
-          <OrderRow key={order._id} order={order} showPickup={false} />
+          <OrderRow key={order._id} order={order} pickup="none" />
         ))}
       </ul>
     </section>
@@ -407,10 +411,11 @@ function PickupSlot({ time, orders }: { time: string; orders: Order[] }) {
 
 function OrderRow({
   order,
-  showPickup,
+  pickup,
 }: {
   order: Order;
-  showPickup: boolean;
+  /** How much of the pickup the row says: what its heading doesn't. */
+  pickup: "none" | "time" | "day";
 }) {
   const [editingPickup, setEditingPickup] = useState(false);
   const paymentMarked = useContext(PaymentMarked);
@@ -447,8 +452,8 @@ function OrderRow({
     paymentMarked.ids.has(order._id) &&
     paid &&
     order.paymentMethod === "transfer";
-  // Marked from «Sin pagar en Mercado Pago», the row is now under its
-  // pickup day: brought into view, so the confirmation isn't missed.
+  // Marked among its day's unpaid orders, the row is now under its pickup
+  // time: brought into view, so the confirmation isn't missed.
   useEffect(() => {
     if (confirmPayment) {
       rowRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -469,11 +474,13 @@ function OrderRow({
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="font-medium">
           #{order.number} · {order.name}
-          {showPickup ? (
+          {pickup === "none" ? null : (
             <span className="font-normal text-muted-foreground">
-              {` · ${formatClosureDay(order.pickup.date)} ${order.pickup.time} hs`}
+              {pickup === "day"
+                ? ` · ${formatClosureDay(order.pickup.date)} ${order.pickup.time} hs`
+                : ` · ${order.pickup.time} hs`}
             </span>
-          ) : null}
+          )}
         </p>
         <div className="flex flex-wrap gap-1.5">
           {pickedUp ? <Badge className={toneClass.ok}>Entregado</Badge> : null}
