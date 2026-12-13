@@ -41,8 +41,8 @@ export type DraftFlavor = {
   name: string;
   zh: string;
   /**
-   * A path from `DRINK_PHOTOS`, the URL of a photo the staff uploaded, or
-   * empty for none.
+   * The URL of a photo the staff uploaded, a path from `DRINK_PHOTOS` (a
+   * photo from before they could), or empty for none.
    */
   image: string;
   outOfStock: boolean;

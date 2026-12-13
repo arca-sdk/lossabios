@@ -155,19 +155,29 @@ version it was edited from, and one made from an older version is refused,
 so two people editing at once never undo each other's changes: the second
 one is asked to discard theirs and redo them.
 
-**Flavor photos.** A flavor's photo is one of the files in `public/drinks`,
-listed in `DRINK_PHOTOS` (`convex/lib/menu.ts`; adding one means adding the
-file and its line there), or one the staff upload with **Subir** next to
-the flavor, from a phone or a computer. The browser shrinks the photo to 640
-pixels on its longest side, as WebP (JPEG where the browser can't encode
-WebP; some 50 KB), then uploads it straight to Vercel Blob with a token from
-the app server (`src/server/functions.ts`, rules in
-`src/server/menu-photos.ts`), which only issues tokens to the restaurant's
-staff, for a random name under `menu/`. The photo goes into the menu as its
-Blob URL, like any other change: `/menu` shows it once the menu is saved,
-and `menu.save` only takes URLs of public Blob stores under `menu/`
-(`isUploadedPhoto`), so the menu never shows another site's image. The menu
-can't be saved while a photo is still on its way.
+**Flavor photos.** The staff upload a flavor's photo with **Subir foto**
+next to the flavor, from a phone or a computer; **Cambiar foto** uploads
+another in its place and **Quitar foto** leaves the flavor without one. The
+page shows the photo itself and never a name for it.
+
+The browser shrinks the photo to 640 pixels on its longest side, as WebP
+(JPEG where the browser can't encode WebP; some 50 KB), then uploads it
+straight to Vercel Blob with a token from the app server
+(`src/server/functions.ts`, rules in `src/server/menu-photos.ts`), which
+only issues tokens to the restaurant's staff, for a random name under
+`menu/`. The photo goes into the menu as its Blob URL, like any other
+change: `/menu` shows it once the menu is saved, and `menu.save` only takes
+URLs of public Blob stores under `menu/` (`isUploadedPhoto`), so the menu
+never shows another site's image. The menu can't be saved while a photo is
+still on its way.
+
+Before the staff could upload, a flavor's photo was picked from the files in
+`public/drinks`, and the menu as it was in code (`DEFAULT_MENU`) and the
+menus saved back then still point at them (`/drinks/okf-uva.webp`). Those
+files stay, and `menu.save` still accepts their paths, listed in
+`DRINK_PHOTOS` (`convex/lib/menu.ts`): such a flavor shows its photo as
+before, until the staff upload another or remove it. No photo is added to
+that folder or that list any more.
 
 Each flavor's row shows its photo at its left, large enough to tell which
 one it is, and clicking the photo opens it larger with the flavor's name:
@@ -176,16 +186,17 @@ that is how the staff notice a flavor with the wrong photo.
 After a save, the browser asks the app server to delete the uploaded photos
 it left out (the ones it replaced or removed); after a discard, the ones
 uploaded for the discarded changes. The server reads the saved menu first
-and never deletes a photo it shows. A photo uploaded and then left behind
-(the tab closed before saving) stays in the store; each takes some 50 KB.
+and never deletes a photo it shows, nor a file of `public/drinks`. A photo
+uploaded and then left behind (the tab closed before saving) stays in the
+store; each takes some 50 KB.
 
 Uploads need `BLOB_READ_WRITE_TOKEN` (see *Deploy (Vercel)*); without it,
-**Subir** answers that uploading isn't set up, and the listed photos still
-work. Every deployment with the token uses the same store, each in its own
-folder: `menu/production/`, `menu/preview/` and `menu/dev/` (local dev
-servers). A server only deletes photos from its own folder, so a dev server
-whose menu came from production's data never deletes a photo production
-shows, and the files in `menu/dev/` can be deleted at any time.
+**Subir foto** answers that uploading isn't set up, and the photos the menu
+already has still show. Every deployment with the token uses the same store,
+each in its own folder: `menu/production/`, `menu/preview/` and `menu/dev/`
+(local dev servers). A server only deletes photos from its own folder, so a
+dev server whose menu came from production's data never deletes a photo
+production shows, and the files in `menu/dev/` can be deleted at any time.
 
 Until someone saves the menu, a deployment shows `DEFAULT_MENU`, the menu
 as it was in code (December 2026). Production keeps showing the same menu

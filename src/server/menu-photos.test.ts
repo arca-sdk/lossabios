@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_MENU, isUploadedPhoto } from "../../convex/lib/menu";
+import { DEFAULT_MENU, isUploadedPhoto, uploadedPhotos } from "../../convex/lib/menu";
 import {
   deletablePhotos,
   isPhotoType,
@@ -73,5 +73,20 @@ describe("deleting photos", () => {
     expect(
       unusedPhotos([photo("production", "kept"), photo("production", "replaced")], saved),
     ).toEqual([photo("production", "replaced")]);
+  });
+
+  it("deletes a photo once the saved menu has it removed, and leaves /public/drinks alone", () => {
+    const removed = photo("production", "removed");
+    const before = structuredClone(DEFAULT_MENU);
+    before.beverages[0].flavors[1].image = removed;
+    // What /admin/menu sends after a save: the photos the menu showed before it.
+    const sent = [...uploadedPhotos(before), "/drinks/okf-uva.webp"];
+    expect(sent).toEqual([removed, "/drinks/okf-uva.webp"]);
+
+    const saved = structuredClone(before);
+    delete saved.beverages[0].flavors[1].image;
+    expect(unusedPhotos(deletablePhotos(sent, "production"), saved)).toEqual([removed]);
+    // Not saved yet (or the save was refused): the menu still shows it.
+    expect(unusedPhotos(deletablePhotos(sent, "production"), before)).toEqual([]);
   });
 });

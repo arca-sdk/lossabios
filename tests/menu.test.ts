@@ -68,20 +68,26 @@ describe("the menu as it was in code", () => {
   });
 });
 
-describe("drink photos", () => {
+describe("the photos from before the staff could upload one", () => {
   it("are the files in /public/drinks, each once", () => {
     const files = readdirSync(new URL("../public/drinks", import.meta.url)).map((f) => `/drinks/${f}`);
-    const paths = DRINK_PHOTOS.map((p) => p.path);
-    expect(new Set(paths).size).toBe(paths.length);
-    expect([...paths].sort()).toEqual([...files].sort());
+    expect(new Set(DRINK_PHOTOS).size).toBe(DRINK_PHOTOS.length);
+    expect([...DRINK_PHOTOS].sort()).toEqual([...files].sort());
   });
 
   it("cover every photo of the menu as it was", () => {
-    const paths = new Set(DRINK_PHOTOS.map((p) => p.path));
+    const paths = new Set(DRINK_PHOTOS);
     for (const beverage of [...DEFAULT_MENU.beverages, ...DEFAULT_MENU.asianBeverages]) {
       for (const flavor of beverage.flavors) {
         if (flavor.image) expect(paths.has(flavor.image), flavor.image).toBe(true);
       }
+    }
+  });
+
+  it("can still be saved, each of them", () => {
+    for (const path of DRINK_PHOTOS) {
+      const menu = menuWith((m) => void (m.beverages[0].flavors[0].image = path));
+      expect(validateMenu(normalizeMenu(menu)), path).toBeUndefined();
     }
   });
 });
@@ -176,14 +182,14 @@ describe("saving the menu", () => {
     );
   });
 
-  it("refuses a flavor without a name, or with a photo neither listed nor uploaded", () => {
+  it("refuses a flavor without a name, or with a photo that is neither uploaded nor from /public/drinks", () => {
     expect(validateMenu(menuWith((m) => void (m.beverages[1].flavors[0].name = "")))).toBe(
       'Bebidas, "Limonada Jarra de 900mL": a un sabor le falta el nombre, o es muy largo.',
     );
     expect(
       validateMenu(menuWith((m) => void (m.beverages[0].flavors[0].image = "https://example.com/x.png"))),
     ).toBe(
-      'Bebidas, "Gaseosas y agua": la foto de "Coca-Cola Sabor Original" no sirve: elegila de la lista o subila de nuevo.',
+      'Bebidas, "Gaseosas y agua": la foto de "Coca-Cola Sabor Original" no sirve: subila de nuevo.',
     );
   });
 
