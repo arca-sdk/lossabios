@@ -6,6 +6,7 @@ import { defineConfig } from "vitest/config";
  * vitest process from exiting cleanly.
  */
 export default defineConfig({
+  resolve: { tsconfigPaths: true },
   test: {
     include: ["src/**/*.test.ts", "tests/**/*.test.ts"],
   },

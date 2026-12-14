@@ -167,8 +167,10 @@ function NoticesPage() {
         <CardHeader>
           <CardTitle>{editing ? "Cambiar el aviso" : "Nuevo aviso"}</CardTitle>
           <CardDescription>
-            Se muestra uno por vez; quien lo cierra no lo vuelve a ver. Para
-            avisar otra cosa, mejor un aviso nuevo que cambiar este.
+            Se ven hasta dos mensajes de entrada, primero las promociones y
+            después los avisos que terminan antes. Si hay más, se pueden
+            desplegar. Quien cierra un aviso no vuelve a verlo. Para avisar
+            otra cosa, publicá uno nuevo.
           </CardDescription>
         </CardHeader>
         <CardContent>
