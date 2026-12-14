@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   ALL_SLOTS,
+  BOOKING_NOTES_MAX_LENGTH,
+  STAFF_BOOKING_NOTES_MAX_LENGTH,
   MAX_PARTY_SIZE,
   MIN_PARTY_SIZE,
   STAFF_BOOKING_WINDOW_DAYS,
@@ -12,6 +14,7 @@ import {
   restaurantNow,
   validateDate,
   validateName,
+  validateNotes,
   validatePeople,
   validateStaffDate,
   validateStaffPeople,
@@ -22,6 +25,16 @@ import {
 // Thursday 2026-10-22, 14:00 in Buenos Aires (17:00 UTC).
 const THURSDAY_2PM = Date.UTC(2026, 9, 22, 17, 0);
 const clock = restaurantNow(THURSDAY_2PM);
+
+describe("booking notes", () => {
+  it.each([BOOKING_NOTES_MAX_LENGTH, STAFF_BOOKING_NOTES_MAX_LENGTH])(
+    "accepts up to %i characters",
+    (limit) => {
+      expect(validateNotes("a".repeat(limit), limit)).toBeUndefined();
+      expect(validateNotes("a".repeat(limit + 1), limit)).toContain(String(limit));
+    },
+  );
+});
 
 describe("restaurantNow", () => {
   it("uses Argentina time, not UTC", () => {

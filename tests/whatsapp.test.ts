@@ -11,7 +11,7 @@ import {
   CONFIRMATION_WITH_NOTES_TEMPLATE_EXAMPLE,
   confirmationMessage,
 } from "../convex/lib/confirmationTemplate";
-import { MAX_PARTY_SIZE, NAME_MAX_LENGTH, NOTES_MAX_LENGTH } from "../convex/lib/reservationRules";
+import { MAX_PARTY_SIZE, NAME_MAX_LENGTH, BOOKING_NOTES_MAX_LENGTH } from "../convex/lib/reservationRules";
 import { mergeWhatsappStatus } from "../convex/lib/whatsappStatus";
 import { signYCloudPayload, verifyYCloudSignature } from "../convex/lib/ycloudSignature";
 import {
@@ -184,6 +184,11 @@ describe("confirmationMessage", () => {
     });
   });
 
+  it("keeps staff edits out of queued customer confirmations", () => {
+    expect(confirmationMessage({ ...booking, notes: "Solo equipo", notesEditedByStaff: true }))
+      .toEqual(confirmationMessage(booking));
+  });
+
   it("fills the parameters without newlines", () => {
     expect(confirmationMessage({ ...booking, name: "  María \n González " }).parameters).toEqual([
       "María González",
@@ -212,8 +217,8 @@ describe("confirmationMessage", () => {
   });
 
   it("keeps notes of many short lines within the notes limit", () => {
-    const notes = Array.from({ length: NOTES_MAX_LENGTH / 2 }, () => "x").join("\n");
-    expect(notes.length).toBeLessThanOrEqual(NOTES_MAX_LENGTH);
+    const notes = Array.from({ length: BOOKING_NOTES_MAX_LENGTH / 2 }, () => "x").join("\n");
+    expect(notes.length).toBeLessThanOrEqual(BOOKING_NOTES_MAX_LENGTH);
     const sent = confirmationMessage({ ...booking, notes }).parameters[4];
     expect(sent).toBe(notes.replace(/\n/g, " "));
   });
@@ -224,7 +229,7 @@ describe("confirmationMessage", () => {
       date: "2026-10-21", // miércoles
       time: "21:00",
       people: MAX_PARTY_SIZE,
-      notes: "Ñ".repeat(NOTES_MAX_LENGTH),
+      notes: "Ñ".repeat(BOOKING_NOTES_MAX_LENGTH),
     });
     expect(parameters[1]).toBe("miércoles 21/10/2026");
     const text = fill(CONFIRMATION_WITH_NOTES_TEMPLATE_BODY, parameters);
