@@ -9,15 +9,7 @@ import { endOfDay, endOfToday, startOfDay } from "../../lib/restaurant-day";
 import { NavidadPromo } from "./navidad-promo";
 import { NoticePromo } from "./notice-promo";
 
-/**
- * A promo entry shown in the top promo banner queue.
- *
- * The orchestrator (`PromoBanner`) picks the first promo of its queue (the
- * staff's notices, then `PROMOS`) that:
- *   - hasn't been closed (cookie absent),
- *   - is within its optional [startsAt, endsAt] window,
- *   - isn't hidden on the page being shown.
- */
+/** A scheduled banner row with its own dismissal cookie. */
 export type Promo = {
   /** Stable identifier. Used to derive the dismissal cookie name. */
   id: string;
@@ -45,15 +37,8 @@ function onChristmasPages(pathname: string): boolean {
 }
 
 /**
- * Ordered queue of the promos written in code, after the staff's notices
- * (`noticePromo`).
- *
- * The first eligible promo (not dismissed, within its active window) is the
- * one shown. To add a new promo, append an entry — no orchestrator changes
- * needed. To retire a promo, remove its entry or set `endsAt`. A plain line
- * of text for some days needs no code: the staff add it in /admin/avisos.
- *
- * Priority order: most important / time-bound promo first.
+ * Shown in order, followed by the notices from /admin/avisos. Keep the
+ * most important or time-sensitive promo first.
  */
 export const PROMOS: Promo[] = [
   // The Christmas take-away menu, in two stretches with a cookie each: while
@@ -91,8 +76,8 @@ export type Notice = Pick<
 >;
 
 /**
- * A notice the staff saved in /admin/avisos, as an entry of the queue: shown
- * through its last day, everywhere. Closing it holds until then.
+ * A staff notice appears on every public page through its last day.
+ * Dismissing it hides it for that entire period.
  */
 export function noticePromo(notice: Notice): Promo {
   const endsAt = endOfDay(notice.endDate);

@@ -240,11 +240,12 @@ expiration and the live query still bring the new menu. Other hosts and
 
 A notice is a line of text shown at the top of every public page from one
 day to another, both included: a late opening, a lunch closed for an event…
-It goes in the same banner as the promos written in code
-(`src/components/promos/`), one at a time, before them. A visitor who closes
-it doesn't see it again. `/admin/avisos` previews it as customers see it,
-with the optional shorter version that phones show. To stop taking
-bookings for a day, the staff use **Cierres** instead.
+The banner shows two rows by default, with a button to reveal any others.
+Scheduled promos (`src/components/promos/`) come first, followed by staff
+notices in order of expiry. Closing one leaves the others visible. A
+dismissed notice stays hidden through its last day. `/admin/avisos` previews
+it as customers see it, with the optional shorter version that phones show.
+To stop taking bookings for a day, the staff use **Cierres** instead.
 
 The banner is drawn in the browser only (it depends on each visitor's
 cookies), so the prerendered pages don't hold notices: each page asks
@@ -255,7 +256,7 @@ cookies), so the prerendered pages don't hold notices: each page asks
 | `convex/lib/notices.ts` | What a notice may say and when. |
 | `convex/notices.ts` | `current` (public), and the admin's `list` / `save` / `remove`. |
 | `src/routes/admin._authed._admin.avisos.tsx` | /admin/avisos. |
-| `src/components/promo-banner.tsx` | The banner: the notices, then the promos in code. |
+| `src/components/promo-banner.tsx` | Shows promos and live staff notices together. |
 
 # Christmas take-away orders
 

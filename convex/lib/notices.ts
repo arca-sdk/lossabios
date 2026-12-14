@@ -2,9 +2,8 @@
  * Notices ("Avisos"): a line of text the staff put at the top of the public
  * pages for some days, such as a late opening or a service closed for an
  * event. Saved in /admin/avisos (`convex/notices.ts`) and shown by the promo
- * banner (`src/components/promos/`), one at a time, before the promos of the
- * code. Shared by the admin and the backend; free of React and of Convex
- * server imports.
+ * banner (`src/components/promos/`) below seasonal offers. Shared by the
+ * admin and the backend, free of React and Convex server imports.
  */
 import { addDays, parseISODate, type RestaurantClock } from "./reservationRules";
 

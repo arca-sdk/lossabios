@@ -1,118 +1,108 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { convexQuery } from "@convex-dev/react-query";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
+import { ChevronDown } from "lucide-react";
 
 import { api } from "../../convex/_generated/api";
 import { restaurantNow } from "../../convex/lib/reservationRules";
+import { useLang } from "@/lib/lang";
+import { Button } from "./ui/button";
 import { isDismissed, markDismissed } from "./promos/cookies";
 import { PROMOS, noticePromo, type Promo } from "./promos/promos";
 
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+const VISIBLE_ROWS = 2;
 
 /**
- * How long the banner waits for the notices before showing a promo without
- * them (a slow or offline connection). Picked before they arrive, a promo
- * would be replaced by a notice right after it showed.
- */
-const NOTICES_WAIT_MS = 3_000;
-
-/**
- * Picks the first eligible promo of `promos` (in queue order).
- *
- * A promo is eligible when:
- *   1. Its dismissal cookie is not set, AND
- *   2. The current time is within its optional `startsAt` / `endsAt` window, AND
- *   3. It isn't hidden on the page at `pathname` (`hiddenOn`).
- *
- * Returns `null` if no promo is eligible right now.
- */
-function pickNextPromoId(
-  promos: readonly Promo[],
-  pathname: string,
-): string | null {
-  const now = Date.now();
-  const next = promos.find((p) => {
-    if (p.hiddenOn?.(pathname)) return false;
-    if (isDismissed(p.id)) return false;
-    if (p.startsAt && p.startsAt.getTime() > now) return false;
-    if (p.endsAt && p.endsAt.getTime() < now) return false;
-    return true;
-  });
-  return next?.id ?? null;
-}
-
-/**
- * Top-of-page promo orchestrator.
- *
- * Renders at most ONE promo at a time: the staff's notices from
- * /admin/avisos (`convex/notices.ts`), in the order they end, then `PROMOS`.
- * Notices are read once the page is in the browser, like the rest of the
- * banner, and followed live: one saved while a page is open shows up there.
- *
- * On dismiss we set the cookie, until the promo's `dismissUntil`, and
- * immediately re-run the picker, so the next eligible promo (if any) appears
- * in the same session without requiring a page reload. The just-dismissed
- * promo is filtered out naturally because its cookie is now set.
- *
- * To add/remove/schedule promos, edit `promos/promos.tsx` only. This file is
- * promo-agnostic.
+ * Show scheduled promos immediately, then staff notices as they arrive,
+ * soonest ending first. Dismissing a row frees its place for the next one.
  */
 export function PromoBanner() {
-  const [activeId, setActiveId] = useState<string | null>(null);
   const pathname = useLocation({ select: (location) => location.pathname });
-
-  // The visitor's today when the page loaded: notices that ended before it
-  // aren't asked for. One that ends while the page is open goes by its
-  // `endsAt`, like any promo.
   const [from] = useState(() => restaurantNow().date);
-  const { data: notices, isError } = useQuery(
-    convexQuery(api.notices.current, { from }),
-  );
-  const [gaveUpOnNotices, setGaveUpOnNotices] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setGaveUpOnNotices(true), NOTICES_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, []);
-  const ready = notices !== undefined || isError || gaveUpOnNotices;
-  const promos = useMemo(
-    () => [...(notices ?? []).map(noticePromo), ...PROMOS],
-    [notices],
-  );
+  const { data: notices } = useQuery(convexQuery(api.notices.current, { from }));
+  const [active, setActive] = useState<Promo[]>([]);
 
-  // Picked again on each page (a promo can be hidden on some of them), and
-  // when the notices change.
+  // Check cookies only in the browser. A live update or a change of page
+  // can change which rows belong here, even while the list is expanded.
   useEffect(() => {
-    if (ready) setActiveId(pickNextPromoId(promos, pathname));
-  }, [ready, promos, pathname]);
-
-  // Re-pick once the active promo expires, so tabs left open don't keep
-  // showing it past its `endsAt`.
-  useEffect(() => {
-    const endsAt = promos.find((p) => p.id === activeId)?.endsAt;
-    if (!endsAt) return;
+    const promos = [...PROMOS, ...(notices ?? []).map(noticePromo)];
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const scheduleExpiry = () => {
-      // +1ms because `endsAt` is inclusive.
-      const remaining = endsAt.getTime() - Date.now() + 1;
-      if (remaining <= 0) {
-        setActiveId(pickNextPromoId(promos, pathname));
-        return;
+    function refresh() {
+      const now = Date.now();
+      let nextChange = Infinity;
+      const eligible = promos.filter((promo) => {
+        if (promo.hiddenOn?.(pathname) || isDismissed(promo.id)) return false;
+        const start = promo.startsAt?.getTime() ?? -Infinity;
+        // endsAt is inclusive.
+        const end = (promo.endsAt?.getTime() ?? Infinity) + 1;
+        if (end <= now) return false;
+        nextChange = Math.min(nextChange, start > now ? start : end);
+        return start <= now;
+      });
+      setActive(eligible);
+      // Any row can expire, including one under "Ver más".
+      if (Number.isFinite(nextChange)) {
+        timer = setTimeout(refresh, Math.min(nextChange - now, MAX_TIMEOUT_MS));
       }
-      // `setTimeout` can't wait longer than ~24.8 days, so chain timers for
-      // promos that end further out.
-      timer = setTimeout(scheduleExpiry, Math.min(remaining, MAX_TIMEOUT_MS));
-    };
-    scheduleExpiry();
+    }
+    refresh();
     return () => clearTimeout(timer);
-  }, [activeId, promos, pathname]);
+  }, [notices, pathname]);
 
-  if (activeId === null) return null;
-  const promo = promos.find((p) => p.id === activeId);
-  if (!promo) return null;
+  function renderRow(promo: Promo) {
+    return (
+      <Fragment key={promo.id}>
+        {promo.render(() => {
+          markDismissed(promo.id, promo.dismissUntil(Date.now()));
+          setActive((rows) => rows.filter((row) => row.id !== promo.id));
+        })}
+      </Fragment>
+    );
+  }
 
-  return promo.render(() => {
-    markDismissed(promo.id, promo.dismissUntil(Date.now()));
-    setActiveId(pickNextPromoId(promos, pathname));
-  });
+  if (!active.length) return null;
+  return (
+    <div className="relative z-60 divide-y divide-white/20 shadow-md">
+      {active.slice(0, VISIBLE_ROWS).map(renderRow)}
+      {active.length > VISIBLE_ROWS && (
+        <MoreAnnouncements
+          promos={active.slice(VISIBLE_ROWS)}
+          renderRow={renderRow}
+        />
+      )}
+    </div>
+  );
+}
+
+function MoreAnnouncements({
+  promos,
+  renderRow,
+}: {
+  promos: Promo[];
+  renderRow: (promo: Promo) => ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const zh = useLang() === "zh";
+  const more = zh
+    ? `另有 ${promos.length} 則公告`
+    : `Ver ${promos.length} ${promos.length === 1 ? "aviso" : "avisos"} más`;
+
+  return (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+        className="group w-full rounded-none bg-[#6b5338] text-[#fff7e6] hover:bg-[#5a4830] hover:text-white aria-expanded:bg-[#6b5338] aria-expanded:text-[#fff7e6]"
+      >
+        {expanded ? (zh ? "收合公告" : "Ver menos") : more}
+        <ChevronDown aria-hidden="true" className="group-aria-expanded:rotate-180" />
+      </Button>
+      {expanded && promos.map(renderRow)}
+    </>
+  );
 }
