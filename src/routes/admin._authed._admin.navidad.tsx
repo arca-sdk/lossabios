@@ -36,6 +36,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { DateInput } from "@/components/date-input";
 import { Input } from "@/components/ui/input";
 import { customerChatUrl } from "@/lib/admin-bookings";
 import { formatMoment } from "@/lib/admin-moment";
@@ -965,13 +966,12 @@ function PickupEditor({
       <div className="grid gap-4 sm:grid-cols-2">
         <Field data-invalid={fieldError?.field === "date"}>
           <FieldLabel htmlFor={`${idPrefix}-date`}>Día</FieldLabel>
-          <Input
+          <DateInput
             id={`${idPrefix}-date`}
-            type="date"
             required
             min={today}
             value={date}
-            onChange={(event) => setDate(event.target.value)}
+            onValueChange={setDate}
           />
           {fieldError?.field === "date" ? (
             <FieldError>{fieldError.message}</FieldError>

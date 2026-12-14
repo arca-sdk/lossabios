@@ -22,7 +22,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { DateInput } from "@/components/date-input";
 import {
   Table,
   TableBody,
@@ -574,14 +574,13 @@ function DayView({
         >
           <ChevronLeft />
         </Button>
-        <Input
-          type="date"
+        <DateInput
           aria-label="Fecha"
           value={date}
-          onChange={(event) => {
-            if (parseISODate(event.target.value)) goTo(event.target.value);
+          onValueChange={(next) => {
+            if (next) goTo(next);
           }}
-          className="w-auto"
+          className="w-36"
         />
         <Button
           type="button"

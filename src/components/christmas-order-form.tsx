@@ -21,6 +21,7 @@ import {
   FieldError,
   FieldLabel,
 } from "@/components/ui/field";
+import { DateInput } from "@/components/date-input";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { lineKey, linesOf, type LineKey } from "@/lib/christmas-orders";
@@ -375,16 +376,15 @@ function OrderForm({
               return (
                 <Field data-invalid={Boolean(error)}>
                   <FieldLabel htmlFor="add-order-date">Día de retiro</FieldLabel>
-                  <Input
+                  <DateInput
                     id="add-order-date"
-                    type="date"
                     required
                     min={clock.date}
                     value={field.state.value}
                     aria-invalid={Boolean(error)}
                     aria-describedby={error ? errorId("date") : undefined}
                     onBlur={field.handleBlur}
-                    onChange={(event) => field.handleChange(event.target.value)}
+                    onValueChange={field.handleChange}
                   />
                   <FieldError id={errorId("date")} errors={toFieldErrors(error)} />
                 </Field>

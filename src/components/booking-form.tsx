@@ -21,6 +21,7 @@ import {
   FieldError,
   FieldLabel,
 } from "@/components/ui/field";
+import { DateInput } from "@/components/date-input";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -456,16 +457,15 @@ function BookingForm({
               return (
                 <Field data-invalid={Boolean(error)}>
                   <FieldLabel htmlFor={`${idPrefix}-date`}>Fecha</FieldLabel>
-                  <Input
+                  <DateInput
                     id={`${idPrefix}-date`}
-                    type="date"
                     required
                     min={minDate}
                     value={field.state.value}
                     aria-invalid={Boolean(error)}
                     aria-describedby={error ? errorId("date") : undefined}
                     onBlur={field.handleBlur}
-                    onChange={(event) => field.handleChange(event.target.value)}
+                    onValueChange={field.handleChange}
                   />
                   <FieldError id={errorId("date")} errors={toFieldErrors(error)} />
                 </Field>

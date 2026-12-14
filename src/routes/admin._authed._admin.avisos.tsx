@@ -32,6 +32,7 @@ import {
   FieldError,
   FieldLabel,
 } from "@/components/ui/field";
+import { DateInput } from "@/components/date-input";
 import { Input } from "@/components/ui/input";
 import { formatClosureDay } from "@/lib/booking-closures";
 
@@ -213,12 +214,11 @@ function NoticesPage() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field data-invalid={Boolean(fieldError("startDate"))}>
                   <FieldLabel htmlFor={`${idPrefix}-start`}>Desde el</FieldLabel>
-                  <Input
+                  <DateInput
                     id={`${idPrefix}-start`}
-                    type="date"
                     required
                     value={form.startDate}
-                    onChange={(event) => set({ startDate: event.target.value })}
+                    onValueChange={(startDate) => set({ startDate })}
                   />
                   {fieldError("startDate") ? (
                     <FieldError>{fieldError("startDate")}</FieldError>
@@ -228,13 +228,12 @@ function NoticesPage() {
                   <FieldLabel htmlFor={`${idPrefix}-end`}>
                     Hasta el (incluido)
                   </FieldLabel>
-                  <Input
+                  <DateInput
                     id={`${idPrefix}-end`}
-                    type="date"
                     required
                     min={form.startDate > today ? form.startDate : today}
                     value={form.endDate}
-                    onChange={(event) => set({ endDate: event.target.value })}
+                    onValueChange={(endDate) => set({ endDate })}
                   />
                   {fieldError("endDate") ? (
                     <FieldError>{fieldError("endDate")}</FieldError>
