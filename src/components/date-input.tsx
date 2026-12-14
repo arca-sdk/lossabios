@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 import { CalendarDays } from "lucide-react";
 import { es } from "react-day-picker/locale";
 import { Calendar } from "@/components/ui/calendar";
@@ -35,6 +35,11 @@ export function DateInput({
 }: DateInputProps) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
+  // Loading another record must replace any invalid text left on blur.
+  useEffect(() => {
+    if (value) setDraft((text) => (text && !parseDateInput(text) ? null : text));
+  }, [value]);
+
   const selected = parseLocalDate(value) ?? undefined;
   const earliest = min ? parseLocalDate(min) ?? undefined : undefined;
 
@@ -52,7 +57,8 @@ export function DateInput({
           onValueChange(parseDateInput(text));
         }}
         onBlur={(event) => {
-          setDraft(null);
+          // The day filter keeps its current value when it rejects an edit.
+          if (value || !draft) setDraft(null);
           onBlur?.(event);
         }}
         ref={(input) => {
