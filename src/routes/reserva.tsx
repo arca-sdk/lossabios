@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { convexQuery } from "@convex-dev/react-query";
 import { useQuery } from "@tanstack/react-query";
 import { useForm, useStore } from "@tanstack/react-form";
@@ -52,11 +52,9 @@ import {
   brandAccent,
   brandText,
 } from "@/components/booking-page";
-import { ClosureNotice } from "@/components/closure-notice";
+import { ReservationTimes } from "@/components/reservation-times";
 import {
   CLOSED_WEEKDAYS,
-  DINNER_SLOTS,
-  LUNCH_SLOTS,
   buildWhatsappUrl,
   parseLocalDate,
   toLocalISODate,
@@ -93,9 +91,7 @@ import {
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -313,8 +309,8 @@ function ReservationForm({
   // client sends the mutation.
   const { convexClient } = Route.useRouteContext();
 
-  // The restaurant's "now" decides which dates and slots can be booked.
-  const clock = useMemo(() => restaurantNow(), []);
+  // Refresh availability when guests interact, even after a long idle tab.
+  const [clock, setClock] = useState(() => restaurantNow());
   const minDate = clock.date;
   const maxDate = useMemo(
     () => addDays(clock.date, BOOKING_WINDOW_DAYS),
@@ -374,8 +370,18 @@ function ReservationForm({
   const isClosedDay =
     selectedWeekday !== null && CLOSED_WEEKDAYS.has(selectedWeekday);
   const slotClosure = findClosure(closures, values.date);
-  const isUnavailableSlot = (slot: string) =>
-    isClosedSlot(slotClosure, slot) || isPastSlot(values.date, slot, clock);
+  const fullyClosed = slotClosure?.services.length === 2;
+
+  // A date change or live closure can disable or remove the selected time.
+  useEffect(() => {
+    if (!values.time) return;
+    if (
+      isClosedSlot(slotClosure, values.time) ||
+      isPastSlot(values.date, values.time, clock)
+    ) {
+      form.setFieldValue("time", "");
+    }
+  }, [clock, form, slotClosure, values.date, values.time]);
 
   return (
     <Card className="border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
@@ -393,6 +399,7 @@ function ReservationForm({
           onSubmit={(e) => {
             e.preventDefault();
             e.stopPropagation();
+            setClock(restaurantNow());
             void form.handleSubmit();
           }}
           noValidate
@@ -504,13 +511,13 @@ function ReservationForm({
               }}
             </form.Field>
 
-            {/* Date + Time */}
-            <div className="grid gap-4 sm:grid-cols-2">
+            {/* Date + party size */}
+            <div className="grid gap-3 @min-[19rem]/field-group:grid-cols-2">
               <form.Field
                 name="date"
                 validators={{
-                  onChange: ({ value }) => validateDate(value, clock),
-                  onSubmit: ({ value }) => validateDate(value, clock),
+                  onChange: ({ value }) => validateDate(value, restaurantNow()),
+                  onSubmit: ({ value }) => validateDate(value, restaurantNow()),
                 }}
               >
                 {(field) => {
@@ -538,7 +545,7 @@ function ReservationForm({
                           aria-describedby={error ? "date-error" : undefined}
                           className={cn(
                             fieldClass,
-                            "flex h-10 items-center justify-between text-left font-normal",
+                            "flex h-11 items-center justify-between text-left font-normal",
                             !field.state.value && "text-[#7c6344]/50",
                             error && fieldErrorClass,
                           )}
@@ -566,6 +573,7 @@ function ReservationForm({
                             }
                             onSelect={(next) => {
                               if (!next) return;
+                              setClock(restaurantNow());
                               field.handleChange(toLocalISODate(next));
                               setIsDatePickerOpen(false);
                             }}
@@ -597,238 +605,197 @@ function ReservationForm({
                           Los martes el restaurante está cerrado.
                         </FieldError>
                       )}
-                      {!error && slotClosure && (
-                        <FieldDescription className="mt-1 rounded-md border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-2 text-xs leading-relaxed text-[#7c6344]">
-                          <ClosureNotice closure={slotClosure} />
-                        </FieldDescription>
-                      )}
                     </Field>
                   );
                 }}
               </form.Field>
 
               <form.Field
-                name="time"
+                name="people"
                 validators={{
-                  // Also re-run when the date changes, so a slot picked
-                  // before choosing a date with closed slots gets flagged.
-                  // The empty check is left to submit so picking a date
-                  // first doesn't flag the untouched time field.
-                  onChangeListenTo: ["date"],
-                  onChange: ({ value, fieldApi }) => {
-                    const date = fieldApi.form.getFieldValue("date");
-                    return value
-                      ? validateTime(value, date, clock, findClosure(closures, date))
-                      : undefined;
-                  },
-                  onSubmit: ({ value, fieldApi }) => {
-                    const date = fieldApi.form.getFieldValue("date");
-                    return validateTime(
-                      value,
-                      date,
-                      clock,
-                      findClosure(closures, date),
-                    );
-                  },
+                  onChange: ({ value }) => validatePeopleInput(value),
+                  onSubmit: ({ value }) => validatePeopleInput(value),
                 }}
               >
                 {(field) => {
                   const error = getErrorMessage(field.state.meta.errors);
+                  const fieldPeopleNum = Number(field.state.value);
+                  const isPresetPeopleValue =
+                    Number.isInteger(fieldPeopleNum) &&
+                    fieldPeopleNum >= MIN_PARTY_SIZE &&
+                    fieldPeopleNum <= PARTY_SIZE_PRESET_COUNT;
+                  const isCustomPeople =
+                    isCustomPeopleSelected || !isPresetPeopleValue;
+                  const peopleSelectValue = isCustomPeople
+                    ? CUSTOM_PARTY_SIZE_VALUE
+                    : String(fieldPeopleNum);
+                  const peopleSelectLabel = isCustomPeople
+                    ? "Otra cantidad"
+                    : formatPeople(fieldPeopleNum);
 
                   return (
                     <Field data-invalid={Boolean(error)}>
                       <FieldLabel htmlFor={field.name} className={labelClass}>
-                        <Clock className="size-4" aria-hidden="true" />
-                        Hora
+                        <Users className="size-4" aria-hidden="true" />
+                        Personas
                       </FieldLabel>
                       <Select
-                        value={field.state.value}
+                        value={peopleSelectValue}
                         onValueChange={(value) => {
                           if (value === null) return;
-                          field.handleChange(value);
+
+                          const isCustomValue = value === CUSTOM_PARTY_SIZE_VALUE;
+                          setIsCustomPeopleSelected(isCustomValue);
+                          field.handleChange(isCustomValue ? "" : value);
                         }}
-                        disabled={isClosedDay}
                       >
                         <SelectTrigger
                           id={field.name}
                           onBlur={field.handleBlur}
                           aria-invalid={Boolean(error)}
-                          aria-describedby={error ? "time-error" : undefined}
-                          className={cn(fieldClass, error && fieldErrorClass)}
+                          aria-describedby={error ? "people-error" : undefined}
+                          className={cn(
+                            fieldClass,
+                            "data-[size=default]:h-11",
+                            error && fieldErrorClass,
+                          )}
                         >
-                          <SelectValue>
-                            {field.state.value || "Elegí un horario"}
-                          </SelectValue>
+                          <SelectValue>{peopleSelectLabel}</SelectValue>
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectGroup>
-                            <SelectLabel>Almuerzo</SelectLabel>
-                            {LUNCH_SLOTS.map((slot) => (
+                          {Array.from(
+                            { length: PARTY_SIZE_PRESET_COUNT },
+                            (_, i) => i + 1,
+                          ).map((n) => {
+                            const isBelowMinimum = n < MIN_PARTY_SIZE;
+
+                            return (
                               <SelectItem
-                                key={slot}
-                                value={slot}
-                                disabled={isUnavailableSlot(slot)}
+                                key={n}
+                                value={String(n)}
+                                disabled={isBelowMinimum}
+                                title={
+                                  isBelowMinimum ? MIN_PARTY_SIZE_MESSAGE : undefined
+                                }
+                                aria-label={
+                                  isBelowMinimum
+                                    ? `${formatPeople(n)}. ${MIN_PARTY_SIZE_MESSAGE}`
+                                    : undefined
+                                }
+                                className={cn(
+                                  isBelowMinimum &&
+                                    "group data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
+                                )}
                               >
-                                {slot}
+                                <span>{formatPeople(n)}</span>
+                                {isBelowMinimum && (
+                                  <span className="hidden text-xs text-[#a13d2a] group-hover:inline group-focus-visible:inline">
+                                    {MIN_PARTY_SIZE_MESSAGE}
+                                  </span>
+                                )}
                               </SelectItem>
-                            ))}
-                          </SelectGroup>
-                          <SelectGroup>
-                            <SelectLabel>Cena</SelectLabel>
-                            {DINNER_SLOTS.map((slot) => (
-                              <SelectItem
-                                key={slot}
-                                value={slot}
-                                disabled={isUnavailableSlot(slot)}
-                              >
-                                {slot}
-                              </SelectItem>
-                            ))}
-                          </SelectGroup>
+                            );
+                          })}
+                          <SelectItem value={CUSTOM_PARTY_SIZE_VALUE}>
+                            Otra cantidad
+                          </SelectItem>
                         </SelectContent>
                       </Select>
+
+                      {isCustomPeople && (
+                        <Input
+                          id="custom-people"
+                          name={field.name}
+                          type="number"
+                          inputMode="numeric"
+                          required
+                          min={MIN_PARTY_SIZE}
+                          max={MAX_PARTY_SIZE}
+                          step={1}
+                          value={field.state.value}
+                          onBlur={field.handleBlur}
+                          onChange={(e) => field.handleChange(e.target.value)}
+                          placeholder="Ej: 12"
+                          aria-label="Cantidad de personas"
+                          aria-invalid={Boolean(error)}
+                          aria-describedby={error ? "people-error" : undefined}
+                          className={cn(
+                            fieldClass,
+                            "mt-3",
+                            error && fieldErrorClass,
+                          )}
+                        />
+                      )}
+
                       <FieldError
-                        id="time-error"
+                        id="people-error"
                         className="mt-1 text-xs font-medium text-[#a13d2a]"
                         errors={toFieldErrors(error)}
                       />
-                      {!error && !values.date && (
-                        <FieldDescription className="mt-1 text-xs text-[#7c6344]/70">
-                          Podés elegir el horario antes o después de la fecha.
-                        </FieldDescription>
-                      )}
+
+                      <FieldDescription className="mt-1 text-xs text-[#7c6344]/70">
+                        Reservas a partir de {MIN_PARTY_SIZE} personas.
+                      </FieldDescription>
                     </Field>
                   );
                 }}
               </form.Field>
             </div>
 
-            {/* People */}
             <form.Field
-              name="people"
+              name="time"
               validators={{
-                onChange: ({ value }) => validatePeopleInput(value),
-                onSubmit: ({ value }) => validatePeopleInput(value),
+                // Check a time picked before the date against the new date.
+                // The empty check is left to submit so picking a date
+                // first doesn't flag the untouched time field.
+                onChangeListenTo: ["date"],
+                onChange: ({ value, fieldApi }) => {
+                  const date = fieldApi.form.getFieldValue("date");
+                  return value
+                    ? validateTime(value, date, restaurantNow(), findClosure(closures, date))
+                    : undefined;
+                },
+                onSubmit: ({ value, fieldApi }) => {
+                  const date = fieldApi.form.getFieldValue("date");
+                  return validateTime(
+                    value,
+                    date,
+                    restaurantNow(),
+                    findClosure(closures, date),
+                  );
+                },
               }}
             >
               {(field) => {
                 const error = getErrorMessage(field.state.meta.errors);
-                const fieldPeopleNum = Number(field.state.value);
-                const isPresetPeopleValue =
-                  Number.isInteger(fieldPeopleNum) &&
-                  fieldPeopleNum >= MIN_PARTY_SIZE &&
-                  fieldPeopleNum <= PARTY_SIZE_PRESET_COUNT;
-                const isCustomPeople =
-                  isCustomPeopleSelected || !isPresetPeopleValue;
-                const peopleSelectValue = isCustomPeople
-                  ? CUSTOM_PARTY_SIZE_VALUE
-                  : String(fieldPeopleNum);
-                const peopleSelectLabel = isCustomPeople
-                  ? "Otra cantidad"
-                  : formatPeople(fieldPeopleNum);
 
                 return (
-                  <Field data-invalid={Boolean(error)}>
-                    <FieldLabel htmlFor={field.name} className={labelClass}>
-                      <Users className="size-4" aria-hidden="true" />
-                      Personas
-                    </FieldLabel>
-                    <Select
-                      value={peopleSelectValue}
-                      onValueChange={(value) => {
-                        if (value === null) return;
-
-                        const isCustomValue = value === CUSTOM_PARTY_SIZE_VALUE;
-                        setIsCustomPeopleSelected(isCustomValue);
-                        field.handleChange(isCustomValue ? "" : value);
+                  <div>
+                    <ReservationTimes
+                      value={field.state.value}
+                      onChange={(slot) => {
+                        setClock(restaurantNow());
+                        field.handleChange(slot);
                       }}
-                    >
-                      <SelectTrigger
-                        id={field.name}
-                        onBlur={field.handleBlur}
-                        aria-invalid={Boolean(error)}
-                        aria-describedby={error ? "people-error" : undefined}
-                        className={cn(fieldClass, error && fieldErrorClass)}
-                      >
-                        <SelectValue>{peopleSelectLabel}</SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Array.from(
-                          { length: PARTY_SIZE_PRESET_COUNT },
-                          (_, i) => i + 1,
-                        ).map((n) => {
-                          const isBelowMinimum = n < MIN_PARTY_SIZE;
-
-                          return (
-                            <SelectItem
-                              key={n}
-                              value={String(n)}
-                              disabled={isBelowMinimum}
-                              title={
-                                isBelowMinimum ? MIN_PARTY_SIZE_MESSAGE : undefined
-                              }
-                              aria-label={
-                                isBelowMinimum
-                                  ? `${formatPeople(n)}. ${MIN_PARTY_SIZE_MESSAGE}`
-                                  : undefined
-                              }
-                              className={cn(
-                                isBelowMinimum &&
-                                  "group data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
-                              )}
-                            >
-                              <span>{formatPeople(n)}</span>
-                              {isBelowMinimum && (
-                                <span className="hidden text-xs text-[#a13d2a] group-hover:inline group-focus-visible:inline">
-                                  {MIN_PARTY_SIZE_MESSAGE}
-                                </span>
-                              )}
-                            </SelectItem>
-                          );
-                        })}
-                        <SelectItem value={CUSTOM_PARTY_SIZE_VALUE}>
-                          Otra cantidad
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-
-                    {isCustomPeople && (
-                      <Input
-                        id="custom-people"
-                        name={field.name}
-                        type="number"
-                        inputMode="numeric"
-                        required
-                        min={MIN_PARTY_SIZE}
-                        max={MAX_PARTY_SIZE}
-                        step={1}
-                        value={field.state.value}
-                        onBlur={field.handleBlur}
-                        onChange={(e) => field.handleChange(e.target.value)}
-                        placeholder="Ej: 12"
-                        aria-label="Cantidad de personas"
-                        aria-invalid={Boolean(error)}
-                        aria-describedby={error ? "people-error" : undefined}
-                        className={cn(
-                          fieldClass,
-                          "mt-3",
-                          error && fieldErrorClass,
-                        )}
-                      />
-                    )}
-
+                      onBlur={field.handleBlur}
+                      closure={slotClosure}
+                      onChangeDate={() => setIsDatePickerOpen(true)}
+                      isDisabled={(slot) =>
+                        isClosedDay || isPastSlot(values.date, slot, clock)
+                      }
+                      invalid={Boolean(error)}
+                    />
                     <FieldError
-                      id="people-error"
+                      id="time-error"
                       className="mt-1 text-xs font-medium text-[#a13d2a]"
                       errors={toFieldErrors(error)}
                     />
-
-                    <FieldDescription className="mt-1 text-xs text-[#7c6344]/70">
-                      Tomamos reservas para {MIN_PARTY_SIZE} o más personas.
-                      Elegí hasta {PARTY_SIZE_PRESET_COUNT} personas o ingresá
-                      una cantidad personalizada.
-                    </FieldDescription>
-                  </Field>
+                    {!error && !values.date && (
+                      <FieldDescription className="mt-1 text-xs text-[#7c6344]/70">
+                        Podés elegir el horario antes o después de la fecha.
+                      </FieldDescription>
+                    )}
+                  </div>
                 );
               }}
             </form.Field>
@@ -888,7 +855,7 @@ function ReservationForm({
 
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || fullyClosed}
             className={cn(
               buttonVariants(),
               "h-11 w-full gap-2 bg-[#5a4830] px-4 text-base font-semibold text-white shadow-md transition-colors hover:bg-[#4a3b27] focus-visible:ring-[#7c6344]/40",
