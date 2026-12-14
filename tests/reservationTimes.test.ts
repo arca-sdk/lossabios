@@ -113,10 +113,12 @@ it("shows one notice for a full-day event and keeps past times disabled on other
 it("clears a future selection when it has already started on the new date", async () => {
   render(createElement(Reserva));
   await pickDay("21");
-  fireEvent.click(time("12:00"));
-  expect(time("12:00").checked).toBe(true);
+  fireEvent.click(time("12:30"));
+  expect(time("12:30").checked).toBe(true);
 
+  vi.setSystemTime(new Date("2026-12-14T12:31:00-03:00"));
   await pickDay("14");
-  expect(time("12:00").disabled).toBe(true);
-  expect(time("12:00").checked).toBe(false);
+  expect(time("12:30").disabled).toBe(true);
+  expect(time("12:30").checked).toBe(false);
+  expect(time("13:00").disabled).toBe(false);
 });

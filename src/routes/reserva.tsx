@@ -309,8 +309,8 @@ function ReservationForm({
   // client sends the mutation.
   const { convexClient } = Route.useRouteContext();
 
-  // The restaurant's "now" decides which dates and slots can be booked.
-  const clock = useMemo(() => restaurantNow(), []);
+  // Refresh availability when guests interact, even after a long idle tab.
+  const [clock, setClock] = useState(() => restaurantNow());
   const minDate = clock.date;
   const maxDate = useMemo(
     () => addDays(clock.date, BOOKING_WINDOW_DAYS),
@@ -399,6 +399,7 @@ function ReservationForm({
           onSubmit={(e) => {
             e.preventDefault();
             e.stopPropagation();
+            setClock(restaurantNow());
             void form.handleSubmit();
           }}
           noValidate
@@ -515,8 +516,8 @@ function ReservationForm({
               <form.Field
                 name="date"
                 validators={{
-                  onChange: ({ value }) => validateDate(value, clock),
-                  onSubmit: ({ value }) => validateDate(value, clock),
+                  onChange: ({ value }) => validateDate(value, restaurantNow()),
+                  onSubmit: ({ value }) => validateDate(value, restaurantNow()),
                 }}
               >
                 {(field) => {
@@ -572,6 +573,7 @@ function ReservationForm({
                             }
                             onSelect={(next) => {
                               if (!next) return;
+                              setClock(restaurantNow());
                               field.handleChange(toLocalISODate(next));
                               setIsDatePickerOpen(false);
                             }}
@@ -750,7 +752,7 @@ function ReservationForm({
                 onChange: ({ value, fieldApi }) => {
                   const date = fieldApi.form.getFieldValue("date");
                   return value
-                    ? validateTime(value, date, clock, findClosure(closures, date))
+                    ? validateTime(value, date, restaurantNow(), findClosure(closures, date))
                     : undefined;
                 },
                 onSubmit: ({ value, fieldApi }) => {
@@ -758,7 +760,7 @@ function ReservationForm({
                   return validateTime(
                     value,
                     date,
-                    clock,
+                    restaurantNow(),
                     findClosure(closures, date),
                   );
                 },
@@ -771,7 +773,10 @@ function ReservationForm({
                   <div>
                     <ReservationTimes
                       value={field.state.value}
-                      onChange={field.handleChange}
+                      onChange={(slot) => {
+                        setClock(restaurantNow());
+                        field.handleChange(slot);
+                      }}
                       onBlur={field.handleBlur}
                       closure={slotClosure}
                       onChangeDate={() => setIsDatePickerOpen(true)}
