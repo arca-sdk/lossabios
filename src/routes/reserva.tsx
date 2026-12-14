@@ -372,12 +372,16 @@ function ReservationForm({
   const slotClosure = findClosure(closures, values.date);
   const fullyClosed = slotClosure?.services.length === 2;
 
-  // A date change or a live update can remove the selected radio entirely.
+  // A date change or live closure can disable or remove the selected time.
   useEffect(() => {
-    if (isClosedSlot(slotClosure, values.time)) {
+    if (!values.time) return;
+    if (
+      isClosedSlot(slotClosure, values.time) ||
+      isPastSlot(values.date, values.time, clock)
+    ) {
       form.setFieldValue("time", "");
     }
-  }, [form, slotClosure, values.time]);
+  }, [clock, form, slotClosure, values.date, values.time]);
 
   return (
     <Card className="border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">

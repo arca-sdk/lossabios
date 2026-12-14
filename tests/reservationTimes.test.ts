@@ -109,3 +109,14 @@ it("shows one notice for a full-day event and keeps past times disabled on other
   expect(time("12:00").disabled).toBe(true);
   expect(time("12:30").disabled).toBe(false);
 });
+
+it("clears a future selection when it has already started on the new date", async () => {
+  render(createElement(Reserva));
+  await pickDay("21");
+  fireEvent.click(time("12:00"));
+  expect(time("12:00").checked).toBe(true);
+
+  await pickDay("14");
+  expect(time("12:00").disabled).toBe(true);
+  expect(time("12:00").checked).toBe(false);
+});
