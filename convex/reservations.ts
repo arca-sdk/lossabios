@@ -5,6 +5,8 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
 import { reservationStatusValidator } from "./schema";
 import {
+  BOOKING_NOTES_MAX_LENGTH,
+  STAFF_BOOKING_NOTES_MAX_LENGTH,
   restaurantNow,
   validateDate,
   validateName,
@@ -95,7 +97,7 @@ export const create = mutation({
       ["date", validateDate(args.date, clock)],
       ["time", validateTime(args.time, args.date, clock, closure ?? undefined)],
       ["people", validatePeople(args.people)],
-      ["notes", validateNotes(notes)],
+      ["notes", validateNotes(notes, BOOKING_NOTES_MAX_LENGTH)],
     ];
     for (const [field, message] of checks) {
       if (message) reject({ kind: "invalid", field, message });
@@ -190,7 +192,7 @@ export const add = mutation({
       // No closure: the staff can book a service closed online.
       ["time", validateTime(args.time, args.date, clock, undefined)],
       ["people", validateStaffPeople(args.people)],
-      ["notes", validateNotes(notes)],
+      ["notes", validateNotes(notes, STAFF_BOOKING_NOTES_MAX_LENGTH)],
     ];
     for (const [field, message] of checks) {
       if (message) reject({ kind: "invalid", field, message });
@@ -415,7 +417,7 @@ export const update = mutation({
       // No closure, like `add`.
       ["time", slotChanged ? validateTime(args.time, args.date, clock, undefined) : undefined],
       ["people", validateStaffPeople(args.people)],
-      ["notes", validateNotes(notes)],
+      ["notes", validateNotes(notes, STAFF_BOOKING_NOTES_MAX_LENGTH)],
     ];
     for (const [field, message] of checks) {
       if (message) reject({ kind: "invalid", field, message });
@@ -452,7 +454,12 @@ export const update = mutation({
         date: args.date,
         time: args.time,
         ...(row._id === latest._id
-          ? { name, people: args.people, notes: notes || undefined }
+          ? {
+              name,
+              people: args.people,
+              notes: notes || undefined,
+              ...(notes !== (row.notes ?? "") ? { notesEditedByStaff: true } : {}),
+            }
           : {}),
         ...(row._id === reservation._id ? { editedBy: userId, editedAt: Date.now() } : {}),
       });

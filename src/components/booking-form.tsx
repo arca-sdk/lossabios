@@ -48,8 +48,8 @@ import {
 } from "../../convex/lib/phone";
 import {
   NAME_MAX_LENGTH,
-  NOTES_MAX_LENGTH,
   RESTAURANT_NAME,
+  STAFF_BOOKING_NOTES_MAX_LENGTH,
   STAFF_MAX_PARTY_SIZE,
   formatLongDate,
   formatPeople,
@@ -564,8 +564,8 @@ function BookingForm({
         <form.Field
           name="notes"
           validators={{
-            onChange: ({ value }) => validateNotes(value),
-            onSubmit: ({ value }) => validateNotes(value),
+            onChange: ({ value }) => validateNotes(value, STAFF_BOOKING_NOTES_MAX_LENGTH),
+            onSubmit: ({ value }) => validateNotes(value, STAFF_BOOKING_NOTES_MAX_LENGTH),
           }}
         >
           {(field) => {
@@ -577,7 +577,7 @@ function BookingForm({
                 </FieldLabel>
                 <Textarea
                   id={`${idPrefix}-notes`}
-                  maxLength={NOTES_MAX_LENGTH}
+                  maxLength={STAFF_BOOKING_NOTES_MAX_LENGTH}
                   placeholder="Ej.: cumpleaños, llegan con un cochecito"
                   value={field.state.value}
                   aria-invalid={Boolean(error)}

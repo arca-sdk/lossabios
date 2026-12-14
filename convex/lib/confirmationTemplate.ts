@@ -19,6 +19,7 @@
  */
 import { CANCEL_LINK_BASE } from "./cancelLink";
 import {
+  BOOKING_NOTES_MAX_LENGTH,
   NOTES_MAX_LENGTH,
   RESTAURANT_NAME,
   formatLongDate,
@@ -109,6 +110,7 @@ export function confirmationMessage(reservation: {
   people: number;
   notes?: string;
   addedBy?: string;
+  notesEditedByStaff?: boolean;
 }): { withNotes: boolean; parameters: string[] } {
   const parameters = [
     reservation.name.replace(/\s+/g, " ").trim(),
@@ -116,7 +118,9 @@ export function confirmationMessage(reservation: {
     reservation.time,
     formatPeople(reservation.people),
   ];
-  const notes = reservation.addedBy ? "" : flattenNotes(reservation.notes ?? "");
+  const notes = reservation.addedBy || reservation.notesEditedByStaff
+    ? ""
+    : flattenNotes(reservation.notes ?? "", BOOKING_NOTES_MAX_LENGTH);
   return notes
     ? { withNotes: true, parameters: [...parameters, notes] }
     : { withNotes: false, parameters };
@@ -124,15 +128,15 @@ export function confirmationMessage(reservation: {
 
 /**
  * Joins the note's lines with " · ". If the separators would push it past
- * NOTES_MAX_LENGTH (many short lines), they become plain spaces, which never
+ * the limit (many short lines), they become plain spaces, which never
  * make it longer than what the customer typed. That keeps the whole message
  * within WhatsApp's 1024-character body.
  */
-export function flattenNotes(notes: string): string {
+export function flattenNotes(notes: string, maxLength = NOTES_MAX_LENGTH): string {
   const lines = notes
     .split(/[\r\n]+/)
     .map((line) => line.replace(/\s+/g, " ").trim())
     .filter(Boolean);
   const joined = lines.join(" · ");
-  return joined.length <= NOTES_MAX_LENGTH ? joined : lines.join(" ");
+  return joined.length <= maxLength ? joined : lines.join(" ");
 }

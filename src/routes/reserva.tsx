@@ -33,7 +33,7 @@ import {
   MIN_PARTY_SIZE,
   MIN_PARTY_SIZE_MESSAGE,
   NAME_MAX_LENGTH,
-  NOTES_MAX_LENGTH,
+  BOOKING_NOTES_MAX_LENGTH,
   addDays,
   formatLongDate,
   formatPeople,
@@ -815,7 +815,7 @@ function ReservationForm({
                     id={field.name}
                     name={field.name}
                     rows={3}
-                    maxLength={NOTES_MAX_LENGTH}
+                    maxLength={BOOKING_NOTES_MAX_LENGTH}
                     value={field.state.value}
                     onBlur={field.handleBlur}
                     onChange={(e) => field.handleChange(e.target.value)}

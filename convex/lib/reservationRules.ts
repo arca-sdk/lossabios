@@ -36,6 +36,9 @@ export const MIN_PARTY_SIZE = 4;
 export const MAX_PARTY_SIZE = 40;
 export const NAME_MAX_LENGTH = 60;
 export const NOTES_MAX_LENGTH = 500;
+/** Customer notes must fit alongside the booking details in a WhatsApp confirmation. */
+export const BOOKING_NOTES_MAX_LENGTH = 600;
+export const STAFF_BOOKING_NOTES_MAX_LENGTH = 10_000;
 
 export const MIN_PARTY_SIZE_MESSAGE = `Solo tomamos reservas de ${MIN_PARTY_SIZE} o más personas.`;
 export const MAX_PARTY_SIZE_MESSAGE = `Para grupos de más de ${MAX_PARTY_SIZE} personas, escribinos por WhatsApp.`;
@@ -182,9 +185,9 @@ export function validatePeople(value: number): string | undefined {
   return undefined;
 }
 
-export function validateNotes(value: string): string | undefined {
-  return value.trim().length > NOTES_MAX_LENGTH
-    ? `Las notas pueden tener hasta ${NOTES_MAX_LENGTH} caracteres.`
+export function validateNotes(value: string, maxLength = NOTES_MAX_LENGTH): string | undefined {
+  return value.trim().length > maxLength
+    ? `Las notas pueden tener hasta ${maxLength} caracteres.`
     : undefined;
 }
 

@@ -197,6 +197,8 @@ export default defineSchema({
     time: v.string(),
     people: v.number(),
     notes: v.optional(v.string()),
+    /** Keep staff edits out of pending WhatsApp confirmations, including on repeats. */
+    notesEditedByStaff: v.optional(v.boolean()),
     status: reservationStatusValidator,
     /**
      * Clerk user id of the staff member who added it in /admin. Unset for
