@@ -227,7 +227,7 @@ const CLOSED_BECAUSE: Record<Exclude<ClosureReason, "nearly_full">, string> = {
   closed: "",
 };
 
-/** The note shown under the date picker when `closure`'s date is picked. */
+/** The notice shown in place of the closed service's time slots. */
 export function closureNotice(closure: BookingClosure): NoticeSegment[] {
   const day = formatClosureDay(closure.date);
   const open = openService(closure.services);
@@ -251,6 +251,10 @@ export function closureNotice(closure: BookingClosure): NoticeSegment[] {
           inquiry,
           " y te confirmamos si todavía hay lugar.",
         ];
+  }
+
+  if (closure.reason === "private_event" && open) {
+    return [`${SERVICE_LABELS[closed]} no disponible por un evento privado`];
   }
 
   const why = CLOSED_BECAUSE[closure.reason];

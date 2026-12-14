@@ -90,7 +90,7 @@ describe("closureNotice", () => {
       reason: "private_event",
     };
     expect(text(wedding)).toBe(
-      "El sábado 10/10 al mediodía el restaurante está cerrado por un evento privado. Podés reservar para la cena.",
+      "Almuerzo no disponible por un evento privado",
     );
     expect(text({ ...wedding, services: ["lunch", "dinner"] })).toBe(
       "El sábado 10/10 el restaurante está cerrado por un evento privado.",

@@ -631,7 +631,7 @@ function ClosuresPage() {
                   </p>
                   {days.length > 1 ? (
                     <p className="text-xs text-muted-foreground">
-                      Cada día muestra su propia fecha.
+                      El aviso se muestra en cada fecha seleccionada.
                     </p>
                   ) : null}
                 </div>
