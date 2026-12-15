@@ -626,7 +626,44 @@ in a worktree that has no `node_modules` or `.env.local` yet.
 
 - `dev` is the default branch and holds the nightly builds. Every pull
   request targets `dev`.
-- `main` is production: it only moves when `dev` is merged into it.
+- `main` is production. The **Release to production** workflow fast-forwards
+  it to the selected `dev` commit. The `production-source` check fails any PR
+  targeting `main` unless it comes from this repository's `dev` branch.
+  A passing check verifies the source only. Use the workflow to release.
+
+### Release to production
+
+1. Check the latest commit on `dev` and wait for its push CI run to pass.
+2. Open **Actions → Release to production → Run workflow**, select `dev`,
+   and run it. Other branches are skipped.
+3. Check the production deployment in Vercel. The workflow moves the Git
+   branch only. The release app pushes the commit to trigger deployment.
+
+The workflow pins the commit at dispatch. If `dev` moves before the final
+check, review the new tip and start a fresh run. If `main` already points to
+the selected commit, nothing changes. If the branches diverge, GitHub rejects
+the update. Reconcile the production changes through a PR to `dev` before
+retrying. Never force-push a release.
+
+#### Protecting main
+
+Without enforced branch rules, a writer can still push or merge directly
+despite a failed check. When private repository rulesets are available:
+
+1. Create a dedicated GitHub App with repository **Contents → Read and write**
+   and install it only on this repository.
+2. Restrict the `release-main` Actions environment to the `dev` branch.
+   Set its variable `RELEASE_APP_CLIENT_ID` and secret
+   `RELEASE_APP_PRIVATE_KEY` from the app. The workflow requires both credentials.
+3. In an active ruleset targeting only `main`, enable **Restrict updates**.
+   Grant **Always allow** bypass only to the release app so it can update
+   the branch without a PR. In a separate ruleset, block force pushes and
+   deletions on `main` with no bypass, including for the app.
+4. If using **Require a pull request before merging** on `main`, require
+   `production-source` from GitHub Actions in the ruleset with the release
+   app bypass. Without that bypass the PR rule blocks the fast-forward.
+5. Protect `dev` with required PRs and the `check` status check. Review
+   changes to release automation before merging them.
 
 ### Deploy (Vercel)
 
