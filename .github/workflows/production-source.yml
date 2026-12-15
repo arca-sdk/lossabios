@@ -1,0 +1,22 @@
+name: Production branch protection
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+jobs:
+  production-source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify the source branch and repository
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [[ "$HEAD_REPO" != "$GITHUB_REPOSITORY" || "$GITHUB_HEAD_REF" != dev ]]; then
+            echo "::error::Only this repository's dev branch can target main. Retarget your PR to dev."
+            exit 1
+          fi
+          echo "Source verified. Use Release to production from dev to fast-forward main."
