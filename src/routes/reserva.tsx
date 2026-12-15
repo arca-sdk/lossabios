@@ -790,11 +790,6 @@ function ReservationForm({
                       className="mt-1 text-xs font-medium text-[#a13d2a]"
                       errors={toFieldErrors(error)}
                     />
-                    {!error && !values.date && (
-                      <FieldDescription className="mt-1 text-xs text-[#7c6344]/70">
-                        Podés elegir el horario antes o después de la fecha.
-                      </FieldDescription>
-                    )}
                   </div>
                 );
               }}

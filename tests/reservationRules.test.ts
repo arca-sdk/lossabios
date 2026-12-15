@@ -88,6 +88,8 @@ describe("validateDate", () => {
 describe("validateTime", () => {
   it("only accepts listed slots", () => {
     expect(validateTime("20:00", "2026-10-24", clock, undefined)).toBeUndefined();
+    expect(validateTime("14:00", "2026-10-24", clock, undefined)).toBeUndefined();
+    expect(validateTime("22:00", "2026-10-24", clock, undefined)).toBeUndefined();
     expect(validateTime("20:15", "2026-10-24", clock, undefined)).toBeTruthy();
     expect(validateTime("", "2026-10-24", clock, undefined)).toBe("Elegí un horario.");
   });
