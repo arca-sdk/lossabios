@@ -79,7 +79,7 @@ export function ReservationTimes({
               <Icon className="size-5" aria-hidden="true" />
               {SERVICE_LABELS[service]}
             </h3>
-            <div className="grid grid-cols-3 gap-1.5 @min-[16rem]/field-group:grid-cols-5 sm:gap-2">
+            <div className="grid grid-cols-3 gap-1.5 @min-[21rem]/field-group:grid-cols-6 sm:gap-2">
               {SERVICE_SLOTS[service].map((slot) => (
                 <label key={slot} className="relative">
                   <input

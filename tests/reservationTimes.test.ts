@@ -47,17 +47,17 @@ async function pickDay(day: string) {
 
 it("replaces a closed lunch with the reason and reopens the calendar", async () => {
   render(createElement(Reserva));
-  expect(screen.getAllByRole("radio")).toHaveLength(10);
-  fireEvent.click(time("12:30"));
+  expect(screen.getAllByRole("radio")).toHaveLength(12);
+  fireEvent.click(time("14:00"));
   await pickDay("20");
   expect(screen.getByText("Almuerzo no disponible por un evento privado")).toBeTruthy();
-  expect(screen.queryByRole("radio", { name: "12:30" })).toBeNull();
-  expect(screen.getAllByRole("radio")).toHaveLength(5);
+  expect(screen.queryByRole("radio", { name: "14:00" })).toBeNull();
+  expect(screen.getAllByRole("radio")).toHaveLength(6);
 
   fireEvent.click(screen.getByRole("button", { name: "Elegir otra fecha para almorzar" }));
   fireEvent.click(await screen.findByText("21"));
-  expect(time("12:30").checked).toBe(false);
-  expect(screen.getAllByRole("radio")).toHaveLength(10);
+  expect(time("14:00").checked).toBe(false);
+  expect(screen.getAllByRole("radio")).toHaveLength(12);
 });
 
 it("keeps a dinner selection across a lunch closure and submits it", async () => {
@@ -66,14 +66,14 @@ it("keeps a dinner selection across a lunch closure and submits it", async () =>
   render(createElement(Reserva));
   fireEvent.change(screen.getByLabelText("Nombre"), { target: { value: "Ana" } });
   fireEvent.change(screen.getByLabelText("WhatsApp"), { target: { value: "1128845383" } });
-  fireEvent.click(time("20:30"));
+  fireEvent.click(time("22:00"));
   await pickDay("20");
-  expect(time("20:30").checked).toBe(true);
+  expect(time("22:00").checked).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Confirmar reserva" }));
   await screen.findByText("¡Reserva confirmada!");
   expect(mutation).toHaveBeenCalledWith(
     expect.anything(),
-    expect.objectContaining({ time: "20:30", date: sunday.date }),
+    expect.objectContaining({ time: "22:00", date: sunday.date }),
   );
 });
 
