@@ -889,6 +889,21 @@ async function staffOrder(ctx: MutationCtx, id: Id<"christmasOrders">, orgId: st
   return order;
 }
 
+export const setNotes = mutation({
+  args: { id: v.id("christmasOrders"), notes: v.string() },
+  handler: async (ctx, { id, notes }) => {
+    const { orgId, userId } = await requireOrg(ctx);
+    await staffOrder(ctx, id, orgId);
+    const message = validateNotes(notes);
+    if (message) throw new ConvexError({ field: "notes", message });
+    await ctx.db.patch(id, {
+      notes: notes.trim() || undefined,
+      editedBy: userId,
+      editedAt: Date.now(),
+    });
+  },
+});
+
 /**
  * A payment outside Mercado Pago arrived (or, `paid: false`, was marked by
  * mistake). The orders the staff add are paid that way. So can be one
