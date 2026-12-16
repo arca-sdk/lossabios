@@ -196,8 +196,8 @@ export function validateNotes(value: string, maxLength = NOTES_MAX_LENGTH): stri
  *
  * Taken over the phone or WhatsApp, after talking to the customer, so the
  * limits of the online form don't apply: the staff can book a service closed
- * online, a smaller or bigger party, and further ahead. Past slots and the
- * days the restaurant is closed are still refused.
+ * online, a smaller or bigger party, and further ahead. Any time of day
+ * is allowed, but past dates and closed weekdays are still refused.
  * ------------------------------------------------------------------------ */
 
 /** How far ahead the staff can book, in days. */
@@ -215,6 +215,12 @@ export function validateStaffDate(value: string, clock: RestaurantClock): string
   if (CLOSED_WEEKDAYS.has(weekday)) {
     return "Los martes el restaurante está cerrado. Elegí otra fecha.";
   }
+  return undefined;
+}
+
+export function validateStaffTime(value: string): string | undefined {
+  if (!value) return "Elegí un horario.";
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return "Ingresá una hora válida.";
   return undefined;
 }
 

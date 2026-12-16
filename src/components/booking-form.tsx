@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useConvexMutation } from "@convex-dev/react-query";
-import { useForm, useStore } from "@tanstack/react-form";
+import { useForm } from "@tanstack/react-form";
 import { useMutation } from "@tanstack/react-query";
 import { ConvexError } from "convex/values";
 
@@ -23,22 +23,8 @@ import {
 } from "@/components/ui/field";
 import { DateInput } from "@/components/date-input";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { customerChatUrl } from "@/lib/admin-bookings";
-import {
-  SERVICE_LABELS,
-  SERVICE_SLOTS,
-  type Service,
-} from "@/lib/booking-closures";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import type { CreateReservationError } from "../../convex/reservations";
@@ -53,13 +39,12 @@ import {
   STAFF_MAX_PARTY_SIZE,
   formatLongDate,
   formatPeople,
-  isPastSlot,
   restaurantNow,
   validateName,
   validateNotes,
   validateStaffDate,
   validateStaffPeople,
-  validateTime,
+  validateStaffTime,
 } from "../../convex/lib/reservationRules";
 
 type FieldName = NonNullable<CreateReservationError["field"]>;
@@ -106,8 +91,6 @@ type BookingValues = {
   people: number;
   notes: string | undefined;
 };
-
-const SERVICES: Service[] = ["lunch", "dinner"];
 
 /**
  * A dialog that adds a booking taken over the phone or WhatsApp
@@ -320,7 +303,6 @@ function BookingForm({
     return () => onSavingChange(false);
   }, [save.isPending, onSavingChange]);
 
-  const date = useStore(form.store, (state) => state.values.date);
   const clock = restaurantNow();
   // A booking keeps its date and time even once they've passed: the backend
   // checks them against the clock only when one of them changes.
@@ -329,16 +311,10 @@ function BookingForm({
   const minDate =
     booking && booking.date < clock.date ? booking.date : clock.date;
 
-  /**
-   * Re-checks the date or the time when the other one changes, once it has
-   * a value. Not `onChangeListenTo`: it would leave the field's error from
-   * the last submit (TanStack clears that only when the field itself is
-   * validated), and flag an empty time as soon as the date changes.
-   */
-  const recheck = (name: "date" | "time") => {
-    const meta = form.getFieldMeta(name);
-    if (meta?.isTouched || form.getFieldValue(name)) {
-      void form.validateField(name, "change");
+  // Changing the time can invalidate an existing booking's past date.
+  const recheckDate = () => {
+    if (form.getFieldMeta("date")?.isTouched || form.getFieldValue("date")) {
+      void form.validateField("date", "change");
     }
   };
 
@@ -358,7 +334,7 @@ function BookingForm({
         <DialogDescription>
           {booking
             ? `${booking.name}, ${formatLongDate(booking.date)} a las ${booking.time} hs. No le mandamos nada al cliente: si cambiás el día, el horario o las personas, al guardar te dejamos el chat para avisarle.`
-            : "Para las reservas que tomás por teléfono o por WhatsApp. Podés reservar aunque el servicio esté cerrado online, y para menos de 4 personas."}
+            : "Para las reservas que tomás por teléfono o por WhatsApp. Podés reservar a cualquier hora, incluso si el servicio está cerrado online o si son menos de 4 personas."}
         </DialogDescription>
       </DialogHeader>
       <form
@@ -444,7 +420,6 @@ function BookingForm({
         <div className="grid gap-5 sm:grid-cols-3">
           <form.Field
             name="date"
-            listeners={{ onChange: () => recheck("time") }}
             validators={{
               onChange: ({ value, fieldApi }) =>
                 validateDateOf(value, fieldApi.form.getFieldValue("time")),
@@ -474,12 +449,10 @@ function BookingForm({
           </form.Field>
           <form.Field
             name="time"
-            listeners={{ onChange: () => recheck("date") }}
+            listeners={{ onChange: recheckDate }}
             validators={{
-              onChange: ({ value, fieldApi }) =>
-                validateTimeOf(value, fieldApi.form.getFieldValue("date")),
-              onSubmit: ({ value, fieldApi }) =>
-                validateTimeOf(value, fieldApi.form.getFieldValue("date")),
+              onChange: ({ value }) => validateStaffTime(value),
+              onSubmit: ({ value }) => validateStaffTime(value),
             }}
           >
             {(field) => {
@@ -487,43 +460,16 @@ function BookingForm({
               return (
                 <Field data-invalid={Boolean(error)}>
                   <FieldLabel htmlFor={`${idPrefix}-time`}>Hora</FieldLabel>
-                  <Select
+                  <Input
+                    id={`${idPrefix}-time`}
+                    type="time"
+                    required
                     value={field.state.value}
-                    onValueChange={(value) => {
-                      if (value !== null) field.handleChange(value);
-                    }}
-                  >
-                    <SelectTrigger
-                      id={`${idPrefix}-time`}
-                      aria-invalid={Boolean(error)}
-                      aria-describedby={error ? errorId("time") : undefined}
-                      className="w-full"
-                      onBlur={field.handleBlur}
-                    >
-                      <SelectValue>
-                        {field.state.value || "Elegí un horario"}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {SERVICES.map((service) => (
-                        <SelectGroup key={service}>
-                          <SelectLabel>{SERVICE_LABELS[service]}</SelectLabel>
-                          {SERVICE_SLOTS[service].map((slot) => (
-                            <SelectItem
-                              key={slot}
-                              value={slot}
-                              disabled={
-                                isPastSlot(date, slot, clock) &&
-                                !isOwnSlot(date, slot)
-                              }
-                            >
-                              {slot}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={error ? errorId("time") : undefined}
+                    onBlur={field.handleBlur}
+                    onChange={(event) => field.handleChange(event.target.value)}
+                  />
                   <FieldError id={errorId("time")} errors={toFieldErrors(error)} />
                 </Field>
               );
@@ -667,12 +613,6 @@ function BookingForm({
   function validateDateOf(value: string, time: string): string | undefined {
     if (isOwnSlot(value, time)) return undefined;
     return validateStaffDate(value, restaurantNow());
-  }
-
-  function validateTimeOf(value: string, date: string): string | undefined {
-    if (isOwnSlot(date, value)) return undefined;
-    // No closure: the staff can book a service closed online.
-    return validateTime(value, date, restaurantNow(), undefined);
   }
 }
 

@@ -4,7 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { ChevronDown, ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Plus, TriangleAlert } from "lucide-react";
 
 import {
   BookingDialog,
@@ -34,6 +34,7 @@ import {
 import {
   customerChatUrl,
   isPrivateEvent,
+  serviceHoursWarning,
   serviceOf,
   serviceTotals,
   upcomingDays,
@@ -835,6 +836,7 @@ function BookingRow({
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const cancelled = booking.status === "cancelled";
+  const warning = cancelled ? undefined : serviceHoursWarning(booking.time);
   const delivery = deliveryOf(booking);
   const undelivered = !cancelled && isUndelivered(booking);
   const expanded = open ?? undelivered;
@@ -856,6 +858,8 @@ function BookingRow({
         className={cn(
           ROW_COLUMNS,
           "w-full rounded-md py-2 text-left transition-colors outline-none hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50",
+          warning &&
+            "bg-amber-50 ring-1 ring-amber-300 ring-inset hover:bg-amber-100 dark:bg-amber-950/50 dark:ring-amber-700 dark:hover:bg-amber-950",
         )}
       >
         <span className="font-medium tabular-nums">{booking.time}</span>
@@ -877,6 +881,12 @@ function BookingRow({
             expanded && "rotate-180",
           )}
         />
+        {warning ? (
+          <span className="col-span-full flex items-center gap-1.5 text-sm font-semibold text-amber-900 dark:text-amber-200">
+            <TriangleAlert aria-hidden className="size-4 shrink-0" />
+            {warning}
+          </span>
+        ) : null}
         {latest.notes ? (
           <span
             className={cn(
