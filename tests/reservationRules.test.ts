@@ -18,6 +18,7 @@ import {
   validatePeople,
   validateStaffDate,
   validateStaffPeople,
+  validateStaffTime,
   validateTime,
   weekdayOf,
 } from "../convex/lib/reservationRules";
@@ -156,6 +157,16 @@ describe("validateStaffDate", () => {
 
   it("rejects Tuesdays, when the restaurant is closed", () => {
     expect(validateStaffDate("2026-10-27", clock)).toMatch(/martes/);
+  });
+});
+
+describe("validateStaffTime", () => {
+  it.each(["00:00", "09:05", "12:15", "16:47", "23:59"])("accepts %s", (time) => {
+    expect(validateStaffTime(time)).toBeUndefined();
+  });
+
+  it.each(["", "9:00", "24:00", "12:60", "12:00:00", "noon"])("rejects %s", (time) => {
+    expect(validateStaffTime(time)).toBeTruthy();
   });
 });
 

@@ -1,9 +1,5 @@
 import { latestSubmission } from "../../convex/lib/repeats";
-import {
-  SERVICE_SLOTS,
-  type ClosureReason,
-  type Service,
-} from "./booking-closures";
+import type { ClosureReason, Service } from "./booking-closures";
 
 /* --------------------------------------------------------------------------
  * How /admin groups and counts bookings. Kept out of the route so it can be
@@ -25,8 +21,16 @@ export type ServiceTotals = {
   cancelled: number;
 };
 
+export function serviceHoursWarning(time: string): string | undefined {
+  if (time < "11:30" || (time > "15:00" && time < "19:30")) {
+    return "Llegan antes de abrir";
+  }
+  return undefined;
+}
+
 export function serviceOf(time: string): Service {
-  return SERVICE_SLOTS.lunch.includes(time) ? "lunch" : "dinner";
+  // Split custom times in the gap between lunch and dinner.
+  return time < "17:00" ? "lunch" : "dinner";
 }
 
 /**

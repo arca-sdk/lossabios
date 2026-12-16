@@ -14,6 +14,7 @@ import {
   validatePeople,
   validateStaffDate,
   validateStaffPeople,
+  validateStaffTime,
   validateTime,
 } from "./lib/reservationRules";
 import { formatWhatsappNumber, normalizeWhatsappNumber } from "./lib/phone";
@@ -189,8 +190,7 @@ export const add = mutation({
     const checks: Array<[CreateReservationError["field"], string | undefined]> = [
       ["name", validateName(name)],
       ["date", validateStaffDate(args.date, clock)],
-      // No closure: the staff can book a service closed online.
-      ["time", validateTime(args.time, args.date, clock, undefined)],
+      ["time", validateStaffTime(args.time)],
       ["people", validateStaffPeople(args.people)],
       ["notes", validateNotes(notes, STAFF_BOOKING_NOTES_MAX_LENGTH)],
     ];
@@ -414,8 +414,7 @@ export const update = mutation({
     const checks: Array<[CreateReservationError["field"], string | undefined]> = [
       ["name", validateName(name)],
       ["date", slotChanged ? validateStaffDate(args.date, clock) : undefined],
-      // No closure, like `add`.
-      ["time", slotChanged ? validateTime(args.time, args.date, clock, undefined) : undefined],
+      ["time", slotChanged ? validateStaffTime(args.time) : undefined],
       ["people", validateStaffPeople(args.people)],
       ["notes", validateNotes(notes, STAFF_BOOKING_NOTES_MAX_LENGTH)],
     ];

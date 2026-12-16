@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   groupByDate,
+  serviceHoursWarning,
   serviceOf,
   serviceTotals,
   upcomingDays,
@@ -24,7 +25,26 @@ function booking(
   };
 }
 
+describe("serviceHoursWarning", () => {
+  it.each(["11:30", "14:55", "15:00", "19:30", "22:45", "23:00", "23:01", "23:59"])(
+    "leaves %s unmarked during service or after dinner",
+    (time) => expect(serviceHoursWarning(time)).toBeUndefined(),
+  );
+
+  it.each(["00:00", "11:29", "15:01", "19:29"])(
+    "flags %s as an early arrival",
+    (time) => expect(serviceHoursWarning(time)).toBe("Llegan antes de abrir"),
+  );
+});
+
 describe("serviceOf", () => {
+  it("groups custom times on either side of 17:00", () => {
+    expect(serviceOf("12:15")).toBe("lunch");
+    expect(serviceOf("16:59")).toBe("lunch");
+    expect(serviceOf("17:00")).toBe("dinner");
+    expect(serviceOf("23:59")).toBe("dinner");
+  });
+
   it("puts lunch slots in lunch and the rest in dinner", () => {
     expect(serviceOf("11:30")).toBe("lunch");
     expect(serviceOf("13:30")).toBe("lunch");
