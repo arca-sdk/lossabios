@@ -23,6 +23,7 @@ import {
   ConfirmationMark,
   type ConfirmationMarkStyle,
 } from "@/components/confirmation-mark";
+import { ChristmasOrderNotes } from "@/components/christmas-order-notes";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -516,7 +517,7 @@ function OrderRow({
           ? ` · cancelado ${formatMoment(order.cancelledAt)}`
           : ""}
       </p>
-      {order.notes ? <p className="text-sm">Notas: {order.notes}</p> : null}
+      <ChristmasOrderNotes id={order._id} notes={order.notes} />
       <WhatsappLine order={order} />
 
       <OrderWarnings order={order} />
