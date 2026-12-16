@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ConvexError } from "convex/values";
 import { createElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -50,4 +51,18 @@ it("keeps a failed draft for retry and discards it on cancel", async () => {
   expect(screen.getByDisplayValue("Original")).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(setNotes).toHaveBeenCalledTimes(1);
+});
+
+it("links validation feedback to the notes until the draft changes", async () => {
+  setNotes.mockRejectedValueOnce(new ConvexError({ field: "notes", message: "Revisá las notas" }));
+  const input = renderNotes("Original");
+  fireEvent.click(screen.getByText("Guardar notas"));
+  const alert = await screen.findByRole("alert");
+  expect(input.getAttribute("aria-describedby")).toBe(alert.id);
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  fireEvent.change(input, { target: { value: "Corrección" } });
+  expect(input.value).toBe("Corrección");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(input.hasAttribute("aria-describedby")).toBe(false);
+  expect(input.getAttribute("aria-invalid")).toBe("false");
 });

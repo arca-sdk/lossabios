@@ -44,6 +44,8 @@ export function ChristmasOrderNotes({
     );
   }
 
+  const invalid = save.error instanceof ConvexError && save.error.data?.field === "notes";
+  const errorId = `${inputId}-error`;
   return (
     <form
       className="flex flex-col gap-2"
@@ -52,7 +54,7 @@ export function ChristmasOrderNotes({
         if (!save.isPending) save.mutate({ id, notes: draft });
       }}
     >
-      <Field>
+      <Field data-invalid={invalid}>
         <FieldLabel htmlFor={inputId}>Notas (visibles para el cliente)</FieldLabel>
         <Textarea
           autoFocus
@@ -60,10 +62,15 @@ export function ChristmasOrderNotes({
           maxLength={NOTES_MAX_LENGTH}
           value={draft}
           disabled={save.isPending}
-          onChange={(event) => setDraft(event.target.value)}
+          aria-invalid={invalid}
+          aria-describedby={save.isError ? errorId : undefined}
+          onChange={(event) => {
+            if (save.isError) save.reset();
+            setDraft(event.target.value);
+          }}
         />
         {save.isError && (
-          <FieldError role="alert">
+          <FieldError id={errorId} role="alert">
             {save.error instanceof ConvexError && save.error.data?.message
               ? save.error.data.message
               : "No se pudieron guardar las notas. Probá de nuevo."}
