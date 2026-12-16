@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { useConvexMutation } from "@convex-dev/react-query";
 import { useMutation } from "@tanstack/react-query";
 import { ConvexError } from "convex/values";
+import { Pencil, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
@@ -26,18 +27,19 @@ export function ChristmasOrderNotes({
   });
 
   if (draft === undefined) {
+    const Icon = notes ? Pencil : Plus;
     return (
-      <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
+      <div className="flex flex-wrap items-baseline gap-2 text-sm">
         {notes && <p className="whitespace-pre-wrap wrap-anywhere">Notas: {notes}</p>}
         <Button
-          variant="link"
+          variant="outline"
           size="sm"
-          className="px-0"
           onClick={() => {
             save.reset();
             setDraft(notes ?? "");
           }}
         >
+          <Icon data-icon="inline-start" aria-hidden />
           {notes ? "Editar notas" : "Agregar notas"}
         </Button>
       </div>
