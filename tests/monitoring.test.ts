@@ -69,6 +69,21 @@ describe("reportingErrors", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("preserves the action error when Sentry times out and aborts the report", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementationOnce(() => new Promise<Response>(() => {}));
+      const boom = new Error("boom");
+      const handler = reportingErrors("test:fail", async () => { throw boom; });
+      const check = expect(handler()).rejects.toBe(boom);
+      await vi.advanceTimersByTimeAsync(5000);
+      await check;
+      expect(fetchMock.mock.calls[0][1].signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("only logs without SENTRY_DSN", async () => {
     vi.stubEnv("SENTRY_DSN", "");
     const handler = reportingErrors("test:fail", async () => {

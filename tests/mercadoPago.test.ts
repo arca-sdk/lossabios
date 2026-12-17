@@ -193,6 +193,13 @@ describe("createCheckout", () => {
     expect(request.body).toEqual(body);
   });
 
+  it("requires a checkout id and a link before sending a customer to pay", async () => {
+    answer(201, { id: "not-a-checkout", checkout_url: "https://example.test/pay" });
+    expect(await createCheckout(config, body, "key-1")).toMatchObject({ kind: "error" });
+    answer(201, { id: CHECKOUT_ID, checkout_url: "" });
+    expect(await createCheckout(config, body, "key-1")).toMatchObject({ kind: "error" });
+  });
+
   it("reports Mercado Pago's error", async () => {
     answer(400, { errors: [{ code: "property_value", message: "invalid total_amount" }] });
     expect(await createCheckout(config, body, "key-1")).toEqual({
@@ -242,6 +249,18 @@ describe("fetchCheckout", () => {
     expect(await fetchCheckout(config, CHECKOUT_ID)).toMatchObject({
       value: { status: "created", lastUpdated: Date.UTC(2024, 7, 26, 13, 6, 51, 45) },
     });
+  });
+
+  it("keeps malformed amounts and mismatched checkouts out of order updates", async () => {
+    const checkout = { id: CHECKOUT_ID, status: "processed", currency: "ARS", total_amount: "75000" };
+    for (const response of [
+      { ...checkout, total_amount: "NaN" },
+      { ...checkout, total_amount: null },
+      { ...checkout, id: "ORD1234567890" },
+    ]) {
+      answer(200, response);
+      expect(await fetchCheckout(config, CHECKOUT_ID)).toMatchObject({ kind: "error" });
+    }
   });
 
   it("never asks for something that isn't a checkout id", async () => {

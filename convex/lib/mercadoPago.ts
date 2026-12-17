@@ -14,6 +14,10 @@
  *
  * Docs: https://www.mercadopago.com.ar/developers/es/docs/checkout-pro-orders/overview
  */
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as HttpClient from "./httpClient";
 import { findCombo, lineName, type OrderLine } from "./christmasMenu";
 import { isCheckoutId, type MercadoPagoCheckout } from "./christmasPayments";
 import { bytesToHex, encoder, hexToBytes, hmacKey } from "./hmac";
@@ -22,7 +26,6 @@ import { bytesToHex, encoder, hexToBytes, hmacKey } from "./hmac";
 declare const process: { env: Record<string, string | undefined> };
 
 const API_URL = "https://api.mercadopago.com";
-const REQUEST_TIMEOUT_MS = 15_000;
 /** Where the customer comes back to; `SITE_URL` overrides it. */
 export const DEFAULT_SITE_URL = "https://lossabios.com.ar";
 /** On the customer's card statement; issuers show about 10 characters. */
@@ -111,77 +114,129 @@ export type ApiResult<T> =
   | { kind: "not_found" }
   | { kind: "error"; message: string };
 
-async function request(
-  config: MercadoPagoConfig,
-  method: "GET" | "POST",
-  path: string,
-  write?: { idempotencyKey: string; body?: unknown },
-): Promise<{ status: number; json: any } | { error: string }> {
-  // The timeout covers the body too: the connection can stall after the headers.
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  try {
-    const response = await fetch(`${API_URL}${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${config.accessToken}`,
-        // Required on every write: sent again with the same key, Mercado
-        // Pago answers with what the first call did instead of repeating it.
-        ...(write ? { "X-Idempotency-Key": write.idempotencyKey } : {}),
-        ...(write?.body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      body: write?.body === undefined ? undefined : JSON.stringify(write.body),
-      signal: controller.signal,
-    });
-    const text = await response.text();
-    let json: any = null;
-    try {
-      json = text ? JSON.parse(text) : null;
-    } catch {
-      json = null;
-    }
-    return { status: response.status, json };
-  } catch (error) {
-    return {
-      error: `Mercado Pago ${method} ${path} did not answer: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  } finally {
-    clearTimeout(timer);
+const optionalText = Schema.optional(Schema.NullOr(Schema.String));
+
+/** The Orders API answers errors as `{ errors: [{ code, message }] }`. */
+const decodeFailure = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      errors: Schema.optional(
+        Schema.Array(Schema.Struct({ code: optionalText, message: optionalText })),
+      ),
+      message: optionalText,
+      error: optionalText,
+    }),
+  ),
+);
+
+class MercadoPagoError extends Schema.TaggedError<MercadoPagoError>()("MercadoPagoError", {
+  message: Schema.String,
+  status: Schema.optional(Schema.Number),
+  code: Schema.optional(Schema.String),
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  get retryable() {
+    return this.status === undefined || this.status === 429 || this.status >= 500;
   }
 }
 
-/** The Orders API answers errors as `{ errors: [{ code, message }] }`. */
-function errorCode(json: any): string | undefined {
-  const code = json?.errors?.[0]?.code;
-  return typeof code === "string" ? code : undefined;
-}
-
-function describeFailure(status: number, json: any): string {
-  const first = json?.errors?.[0];
+function rejected(status: number, text: string) {
+  const body = Option.getOrUndefined(decodeFailure(text));
+  const first = body?.errors?.[0];
   const detail =
-    [first?.code, first?.message].filter((part) => typeof part === "string").join(": ") ||
-    (typeof json?.message === "string" ? json.message : json?.error);
-  return `Mercado Pago answered ${status}${detail ? `: ${detail}` : ""}`;
+    [first?.code, first?.message].filter(Boolean).join(": ") || body?.message || body?.error;
+  return new MercadoPagoError({
+    status,
+    code: first?.code ?? undefined,
+    message: `Mercado Pago answered ${status}${detail ? `: ${detail}` : ""}`,
+  });
 }
 
-export async function createCheckout(
+const request = Effect.fn("MercadoPago.request")(function* (
+  config: MercadoPagoConfig,
+  path: string,
+  write?: { idempotencyKey: string; body?: unknown },
+) {
+  const method = write ? "POST" : "GET";
+  const response = yield* HttpClient.request(`${API_URL}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${config.accessToken}`,
+      // Reusing the key on a retry returns the original result.
+      ...(write ? { "X-Idempotency-Key": write.idempotencyKey } : {}),
+      ...(write?.body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    body: write?.body === undefined ? undefined : JSON.stringify(write.body),
+  }).pipe(
+    Effect.mapError(
+      (cause) =>
+        new MercadoPagoError({
+          cause,
+          message: `Mercado Pago ${method} ${path} did not answer: ${HttpClient.errorMessage(cause.cause)}`,
+        }),
+    ),
+  );
+  if (!response.ok) return yield* Effect.fail(rejected(response.status, response.text));
+  return response;
+});
+
+const Created = Schema.Struct({
+  id: Schema.String.check(Schema.makeFilter(isCheckoutId)),
+  checkout_url: Schema.NonEmptyString,
+});
+const Checkout = Schema.Struct({
+  id: Schema.String,
+  status: Schema.String,
+  status_detail: optionalText,
+  total_amount: Schema.Union([Schema.NumberFromString, Schema.Number]).check(Schema.isFinite()),
+  currency: Schema.String,
+  last_updated_date: optionalText,
+  created_date: optionalText,
+  external_reference: optionalText,
+});
+
+/** Never pass malformed checkout data on to the payment mutations. */
+function decodeCheckout<S extends typeof Created | typeof Checkout>(schema: S) {
+  const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(schema));
+  return ({ text, status }: { text: string; status: number }) =>
+    decode(text).pipe(
+      Effect.mapError(
+        (cause) =>
+          new MercadoPagoError({
+            status,
+            message: `Mercado Pago answered ${status} with an invalid checkout`,
+            cause,
+          }),
+      ),
+    );
+}
+
+export function createCheckout(
   config: MercadoPagoConfig,
   body: ReturnType<typeof checkoutRequest>,
   idempotencyKey: string,
 ): Promise<ApiResult<{ id: string; checkoutUrl: string }>> {
-  const result = await request(config, "POST", "/v1/orders", { idempotencyKey, body });
-  if ("error" in result) return { kind: "error", message: result.error };
-  const { status, json } = result;
-  if (
-    status >= 200 &&
-    status < 300 &&
-    typeof json?.id === "string" &&
-    isCheckoutId(json.id) &&
-    typeof json.checkout_url === "string"
-  ) {
-    return { kind: "ok", value: { id: json.id, checkoutUrl: json.checkout_url } };
-  }
-  return { kind: "error", message: describeFailure(status, json) };
+  return request(config, "/v1/orders", { idempotencyKey, body }).pipe(
+    Effect.flatMap(decodeCheckout(Created)),
+    Effect.match({
+      onFailure: ({ message }) => ({ kind: "error", message }) as const,
+      onSuccess: ({ id, checkout_url }) => ({
+        kind: "ok" as const,
+        value: { id, checkoutUrl: checkout_url },
+      }),
+    }),
+    Effect.runPromise,
+  );
+}
+
+type WriteError = { kind: "error"; message: string; retryable: boolean };
+
+function writeError({ message, retryable }: MercadoPagoError): WriteError {
+  return { kind: "error", message, retryable };
+}
+
+function invalidId(checkoutId: string): WriteError {
+  return { kind: "error", message: `Not a checkout id: ${checkoutId}`, retryable: false };
 }
 
 /**
@@ -198,26 +253,20 @@ export async function cancelCheckout(
   config: MercadoPagoConfig,
   checkoutId: string,
   idempotencyKey: string,
-): Promise<
-  { kind: "ok" } | { kind: "in_use" } | { kind: "error"; message: string; retryable: boolean }
-> {
-  if (!isCheckoutId(checkoutId)) {
-    return { kind: "error", message: `Not a checkout id: ${checkoutId}`, retryable: false };
-  }
-  const result = await request(config, "POST", `/v1/orders/${checkoutId}/cancel`, {
-    idempotencyKey,
-  });
-  if ("error" in result) return { kind: "error", message: result.error, retryable: true };
-  const { status, json } = result;
-  if (status >= 200 && status < 300) return { kind: "ok" };
-  if (status === 409) {
-    return errorCode(json) === "order_already_canceled" ? { kind: "ok" } : { kind: "in_use" };
-  }
-  return {
-    kind: "error",
-    message: describeFailure(status, json),
-    retryable: status === 429 || status >= 500,
-  };
+): Promise<{ kind: "ok" } | { kind: "in_use" } | WriteError> {
+  if (!isCheckoutId(checkoutId)) return invalidId(checkoutId);
+  return request(config, `/v1/orders/${checkoutId}/cancel`, { idempotencyKey }).pipe(
+    Effect.match({
+      onSuccess: () => ({ kind: "ok" }) as const,
+      onFailure: (error) => {
+        if (error.status !== 409) return writeError(error);
+        return error.code === "order_already_canceled"
+          ? ({ kind: "ok" } as const)
+          : ({ kind: "in_use" } as const);
+      },
+    }),
+    Effect.runPromise,
+  );
 }
 
 /** Mercado Pago's answers for a payment that is returned, or on its way back. */
@@ -240,22 +289,18 @@ export async function refundCheckout(
   config: MercadoPagoConfig,
   checkoutId: string,
   idempotencyKey: string,
-): Promise<{ kind: "ok" } | { kind: "error"; message: string; retryable: boolean }> {
-  if (!isCheckoutId(checkoutId)) {
-    return { kind: "error", message: `Not a checkout id: ${checkoutId}`, retryable: false };
-  }
-  const result = await request(config, "POST", `/v1/orders/${checkoutId}/refund`, {
-    idempotencyKey,
-  });
-  if ("error" in result) return { kind: "error", message: result.error, retryable: true };
-  const { status, json } = result;
-  if (status >= 200 && status < 300) return { kind: "ok" };
-  if (REFUND_DONE_CODES.includes(errorCode(json) ?? "")) return { kind: "ok" };
-  return {
-    kind: "error",
-    message: describeFailure(status, json),
-    retryable: status === 429 || status >= 500,
-  };
+): Promise<{ kind: "ok" } | WriteError> {
+  if (!isCheckoutId(checkoutId)) return invalidId(checkoutId);
+  return request(config, `/v1/orders/${checkoutId}/refund`, { idempotencyKey }).pipe(
+    Effect.match({
+      onSuccess: () => ({ kind: "ok" }) as const,
+      onFailure: (error) =>
+        REFUND_DONE_CODES.includes(error.code ?? "")
+          ? ({ kind: "ok" } as const)
+          : writeError(error),
+    }),
+    Effect.runPromise,
+  );
 }
 
 export type FetchedCheckout = MercadoPagoCheckout & { externalReference?: string };
@@ -273,26 +318,31 @@ export async function fetchCheckout(
   checkoutId: string,
 ): Promise<ApiResult<FetchedCheckout>> {
   if (!isCheckoutId(checkoutId)) return { kind: "not_found" };
-  const result = await request(config, "GET", `/v1/orders/${checkoutId}`);
-  if ("error" in result) return { kind: "error", message: result.error };
-  const { status, json } = result;
-  if (status === 404) return { kind: "not_found" };
-  if (status < 200 || status >= 300 || typeof json?.id !== "string") {
-    return { kind: "error", message: describeFailure(status, json) };
-  }
-  return {
-    kind: "ok",
-    value: {
-      id: json.id,
-      status: String(json.status),
-      statusDetail: typeof json.status_detail === "string" ? json.status_detail : undefined,
-      amount: Number(json.total_amount),
-      currency: String(json.currency),
-      lastUpdated: parseDate(json.last_updated_date ?? json.created_date),
-      externalReference:
-        typeof json.external_reference === "string" ? json.external_reference : undefined,
-    },
-  };
+  return request(config, `/v1/orders/${checkoutId}`).pipe(
+    Effect.flatMap(decodeCheckout(Checkout)),
+    Effect.match({
+      onFailure: ({ status, message }): ApiResult<FetchedCheckout> =>
+        status === 404 ? { kind: "not_found" } : { kind: "error", message },
+      onSuccess: (checkout): ApiResult<FetchedCheckout> => {
+        if (checkout.id !== checkoutId) {
+          return { kind: "error", message: "Mercado Pago returned a different checkout id" };
+        }
+        return {
+          kind: "ok",
+          value: {
+            id: checkout.id,
+            status: checkout.status,
+            statusDetail: checkout.status_detail ?? undefined,
+            amount: checkout.total_amount,
+            currency: checkout.currency,
+            lastUpdated: parseDate(checkout.last_updated_date ?? checkout.created_date),
+            externalReference: checkout.external_reference ?? undefined,
+          },
+        };
+      },
+    }),
+    Effect.runPromise,
+  );
 }
 
 /* --------------------------------------------------------------------------

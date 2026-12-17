@@ -1,3 +1,6 @@
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -5,13 +8,20 @@ import { syncMercadoPagoCheckout } from "./christmasOrders";
 import { report, reportingErrors } from "./monitoring";
 import { isCheckoutId } from "./lib/christmasPayments";
 import { verifyMercadoPagoSignature } from "./lib/mercadoPago";
-import { describeMessageError } from "./lib/ycloud";
+import { decodeMessageUpdate, describeMessageError } from "./lib/ycloud";
 import { verifyYCloudSignature } from "./lib/ycloudSignature";
 
 /** Convex exposes deployment env vars on `process.env`, without Node's types. */
 declare const process: { env: Record<string, string | undefined> };
 
 const http = httpRouter();
+const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const decodeNotification = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    type: Schema.optional(Schema.String),
+    data: Schema.optional(Schema.Struct({ id: Schema.optional(Schema.String) })),
+  }),
+);
 
 /**
  * YCloud delivery updates for the confirmation messages.
@@ -48,22 +58,15 @@ http.route({
         return new Response("Invalid signature", { status: 401 });
       }
 
-      let event: any;
-      try {
-        event = JSON.parse(new TextDecoder().decode(rawBody));
-      } catch {
-        return new Response("Invalid JSON", { status: 400 });
-      }
+      const event = decodeJson(new TextDecoder().decode(rawBody));
+      if (Option.isNone(event)) return new Response("Invalid JSON", { status: 400 });
 
-      const message = event?.whatsappMessage;
-      if (
-        event?.type === "whatsapp.message.updated" &&
-        typeof message?.id === "string" &&
-        typeof message?.status === "string"
-      ) {
+      const update = decodeMessageUpdate(event.value);
+      if (Option.isSome(update)) {
+        const message = update.value.whatsappMessage;
         await ctx.runMutation(internal.whatsapp.applyStatusUpdate, {
           messageId: message.id,
-          externalId: typeof message.externalId === "string" ? message.externalId : undefined,
+          externalId: message.externalId,
           status: message.status,
           error: describeMessageError(message),
         });
@@ -91,17 +94,17 @@ http.route({
   handler: httpAction(
     reportingErrors("webhooks/mercadopago", async (ctx, request) => {
       const url = new URL(request.url);
-      let body: any = null;
-      try {
-        body = await request.json();
-      } catch {
-        body = null;
-      }
+      // The query can carry the entire notification even with an empty body.
+      const body = await Effect.tryPromise(() => request.json()).pipe(
+        Effect.flatMap(decodeNotification),
+        Effect.orElseSucceed(() => null),
+        Effect.runPromise,
+      );
       const type = url.searchParams.get("type") ?? body?.type;
       // The signature covers the id in the query, which is where Mercado Pago
       // puts it; the body carries it too.
       const queryId = url.searchParams.get("data.id");
-      const checkoutId = String(queryId ?? body?.data?.id ?? "");
+      const checkoutId = queryId ?? body?.data?.id ?? "";
 
       // Other topics (payments, merchant orders…) are acknowledged and
       // ignored, so they aren't retried; the checkout is all the orders need.

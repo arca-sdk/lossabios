@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import { v } from "convex/values";
 import { internalMutation, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -11,8 +12,9 @@ import {
 } from "./monitoring";
 import { whatsappStatus } from "./schema";
 import { orderMessage } from "./lib/orderTemplates";
-import { describeMessageError, readSending, sendTemplateMessage } from "./lib/ycloud";
-import { mergeWhatsappStatus, parseYCloudStatus, type WhatsappStatus } from "./lib/whatsappStatus";
+import { deliver } from "./lib/whatsappDelivery";
+import { readSending, sendTemplateMessage } from "./lib/ycloud";
+import { mergeWhatsappStatus, type WhatsappStatus } from "./lib/whatsappStatus";
 
 /**
  * The WhatsApp confirmation of a Christmas order (`lib/orderTemplates.ts`),
@@ -20,10 +22,6 @@ import { mergeWhatsappStatus, parseYCloudStatus, type WhatsappStatus } from "./l
  * action, with the same retries, and with its delivery status kept up to
  * date by YCloud's webhook (`whatsapp.applyStatusUpdate`).
  */
-
-/** Delays before the 2nd and 3rd attempt when YCloud is down or throttling. */
-const RETRY_DELAYS_MS = [30_000, 5 * 60_000];
-const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
 
 /**
  * Queues the order's confirmation unless it already has one, so it is sent
@@ -81,7 +79,7 @@ export const send = reportedInternalAction("christmasWhatsapp:send", {
 
     const attempts = message.attempts + 1;
     const { template, parameters } = orderMessage(order);
-    const result = await sendTemplateMessage(sending.config, {
+    const confirmation = sendTemplateMessage(sending.config, {
       to: order.phone,
       // Lets YCloud's webhooks find the message (`applyOrderMessageStatus`).
       externalId: orderId,
@@ -90,32 +88,16 @@ export const send = reportedInternalAction("christmasWhatsapp:send", {
       buttonParameter: order.token,
     });
 
-    if (result.kind === "ok") {
-      const status = parseYCloudStatus(result.body?.status) ?? "accepted";
-      await ctx.runMutation(internal.christmasWhatsapp.recordSendResult, {
-        orderId,
-        status,
+    await Effect.runPromise(
+      deliver(confirmation, {
         attempts,
-        messageId: typeof result.body?.id === "string" ? result.body.id : undefined,
-        error: status === "failed" ? describeMessageError(result.body) : undefined,
-      });
-      return;
-    }
-
-    console.error(`Order ${order.number} WhatsApp attempt ${attempts} failed: ${result.message}`);
-    const retry = result.retryable && attempts < MAX_ATTEMPTS;
-    const stored = await ctx.runMutation(internal.christmasWhatsapp.recordSendResult, {
-      orderId,
-      status: retry ? "queued" : "failed",
-      attempts,
-      error: result.message,
-    });
-    // Not queued: a webhook showed YCloud got the message after all.
-    if (retry && stored === "queued") {
-      await ctx.scheduler.runAfter(RETRY_DELAYS_MS[attempts - 1], internal.christmasWhatsapp.send, {
-        orderId,
-      });
-    }
+        label: `Order ${order.number} WhatsApp`,
+        record: (result) =>
+          ctx.runMutation(internal.christmasWhatsapp.recordSendResult, { orderId, ...result }),
+        schedule: (delay) =>
+          ctx.scheduler.runAfter(delay, internal.christmasWhatsapp.send, { orderId }),
+      }),
+    );
   },
 });
 

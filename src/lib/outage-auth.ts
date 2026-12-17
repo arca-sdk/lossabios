@@ -1,4 +1,7 @@
-// Copied from new-arca-sdk's `@arca-sdk/ui/lib/outage-auth`.
+// Adapted from new-arca-sdk's `@arca-sdk/ui/lib/outage-auth`.
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 
 /** The first wait between two attempts; doubles up to {@link MAX_RETRY_MS}. */
@@ -33,18 +36,27 @@ export function isOutageError(error: unknown): boolean {
   );
 }
 
-/** Resolves after `ms`, or as soon as the browser reports the link is back. */
-function waitForRetry(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      window.removeEventListener("online", done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    window.addEventListener("online", done);
+/** Interruption removes the listener when the delay wins. */
+const backOnline = Effect.callback<void>((resume, signal) => {
+  window.addEventListener("online", () => resume(Effect.void), {
+    once: true,
+    signal,
   });
-}
+});
+
+const outageRetry = Schedule.exponential(FIRST_RETRY_MS).pipe(
+  Schedule.while(({ input }) => isOutageError(input)),
+  // Do the waiting here so the browser can wake us early. The schedule
+  // then has no additional delay to sleep before the next attempt.
+  Schedule.modifyDelay(({ duration }) =>
+    backOnline.pipe(
+      Effect.timeoutOption(
+        Duration.min(duration, Duration.millis(MAX_RETRY_MS)),
+      ),
+      Effect.as(0),
+    ),
+  ),
+);
 
 /**
  * Asks for a token until the server answers. A request that fails because
@@ -53,27 +65,19 @@ function waitForRetry(ms: number): Promise<void> {
  * because those are the server's word (signed out, no such JWT template)
  * and repeating them changes nothing.
  */
-export async function fetchTokenThroughOutage(
+export function fetchTokenThroughOutage(
   fetchToken: () => Promise<string | null>,
-  {
-    isSignedIn,
-    wait = waitForRetry,
-  }: {
-    isSignedIn: () => boolean;
-    wait?: (ms: number) => Promise<void>;
-  },
+  { isSignedIn }: { isSignedIn: () => boolean },
 ): Promise<string | null> {
-  let delay = FIRST_RETRY_MS;
-  for (;;) {
-    try {
-      return await fetchToken();
-    } catch (error) {
-      if (!isOutageError(error)) throw error;
-    }
-    await wait(delay);
-    if (!isSignedIn()) return null;
-    delay = Math.min(delay * 2, MAX_RETRY_MS);
-  }
+  return Effect.gen(function* () {
+    // Clerk owns the first request. Before a retry the session may have ended.
+    const { attempt } = yield* Schedule.CurrentMetadata;
+    if (attempt > 0 && !isSignedIn()) return null;
+    return yield* Effect.tryPromise({
+      try: fetchToken,
+      catch: (cause) => cause,
+    });
+  }).pipe(Effect.retry(outageRetry), Effect.runPromise);
 }
 
 /** The part of Clerk's `useAuth` that {@link withTokenRetry} touches. */

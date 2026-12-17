@@ -2,6 +2,10 @@
  * Minimal YCloud REST client (https://docs.ycloud.com). Runs in Convex's
  * default runtime: only `fetch` and timers.
  */
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as HttpClient from "./httpClient";
 import { RESTAURANT_WHATSAPP } from "../../src/lib/booking";
 import {
   CONFIRMATION_TEMPLATE_LANGUAGE,
@@ -72,87 +76,113 @@ function isLocalDeployment(cloudUrl: string | undefined): boolean {
   }
 }
 
-export type YCloudResponse =
-  | { kind: "ok"; status: number; body: any }
-  /** A 2xx whose body broke off or stalled: YCloud acted, but its answer is lost. */
+// A malformed optional detail must not hide a valid message id and status.
+function optionalField<S extends Schema.ConstraintDecoder<unknown>>(schema: S) {
+  return Schema.optional(Schema.catchDecoding<S>(() => Effect.succeed(Option.none()))(schema));
+}
+
+const optionalText = optionalField(Schema.String);
+const whatsappApiError = optionalField(Schema.Struct({ message: optionalText }));
+const errorFields = {
+  errorCode: optionalField(Schema.Union([Schema.String, Schema.Number])),
+  errorMessage: optionalText,
+  whatsappApiError,
+};
+const Message = Schema.Struct({ id: optionalText, status: optionalText, ...errorFields });
+export const decodeMessageUpdate = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.Literal("whatsapp.message.updated"),
+    whatsappMessage: Schema.Struct({
+      id: Schema.String,
+      status: Schema.String,
+      externalId: optionalText,
+      ...errorFields,
+    }),
+  }),
+);
+
+const decodeFailure = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      error: Schema.Struct({
+        code: errorFields.errorCode,
+        message: optionalText,
+        whatsappApiError,
+      }),
+    }),
+  ),
+);
+
+type YCloudFailure =
   | { kind: "unreadable"; status: number; message: string }
   | { kind: "error"; status: number; message: string; retryable: boolean }
   | { kind: "network"; message: string; retryable: true };
 
-const TIMEOUT_MS = 15_000;
-
-export async function ycloudRequest(
-  config: YCloudConfig,
-  method: "GET" | "POST" | "PATCH",
-  path: string,
-  body?: unknown,
-): Promise<YCloudResponse> {
-  // The timeout covers the body too: the connection can stall or break after
-  // the headers.
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  let response: Response;
-  let text: string;
-  try {
-    try {
-      response = await fetch(`${config.baseUrl}${path}`, {
-        method,
-        headers: {
-          "X-API-Key": config.apiKey,
-          Accept: "application/json",
-          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-        },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: controller.signal,
-      });
-    } catch (error) {
-      return {
-        kind: "network",
-        message: `YCloud ${method} ${path} did not answer: ${errorMessage(error)}`,
-        retryable: true,
-      };
-    }
-    try {
-      text = await response.text();
-    } catch (error) {
-      if (response.ok) {
-        return {
-          kind: "unreadable",
-          status: response.status,
-          message: `YCloud ${method} ${path} → HTTP ${response.status}, but the response body broke off: ${errorMessage(error)}`,
-        };
-      }
-      // An error status is known without its body; it alone decides the retry.
-      text = `(the response body broke off: ${errorMessage(error)})`;
-    }
-  } finally {
-    clearTimeout(timer);
-  }
-
-  let json: any = null;
-  try {
-    json = text ? JSON.parse(text) : null;
-  } catch {
-    // Non-JSON body (e.g. a proxy error page); keep the text for the message.
-  }
-  if (response.ok) return { kind: "ok", status: response.status, body: json };
-
-  const apiError = json?.error;
+function rejected(operation: string, status: number, text: string) {
+  const error = Option.getOrUndefined(decodeFailure(text))?.error;
   // YCloud often repeats Meta's message in both fields; show it once.
   const detail =
-    [...new Set([apiError?.code, apiError?.message, apiError?.whatsappApiError?.message])]
+    [...new Set([error?.code, error?.message, error?.whatsappApiError?.message])]
       .filter(Boolean)
       .join(" · ") || text.slice(0, 300);
   return {
-    kind: "error",
-    status: response.status,
-    message: `YCloud ${method} ${path} → HTTP ${response.status}: ${detail}`,
-    retryable: response.status === 429 || response.status >= 500,
+    kind: "error" as const,
+    status,
+    message: `${operation} → HTTP ${status}: ${detail}`,
+    retryable: status === 429 || status >= 500,
   };
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+export function ycloudRequest<S extends Schema.ConstraintDecoder<unknown>>(
+  config: YCloudConfig,
+  method: "GET" | "POST" | "PATCH",
+  path: string,
+  schema: S,
+  body?: unknown,
+): Effect.Effect<{ status: number; body: S["Type"] }, YCloudFailure> {
+  const operation = `YCloud ${method} ${path}`;
+  const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(schema));
+  return Effect.gen(function* () {
+    const { status, ok, text } = yield* HttpClient.request(`${config.baseUrl}${path}`, {
+      method,
+      headers: {
+        "X-API-Key": config.apiKey,
+        Accept: "application/json",
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }).pipe(
+      Effect.mapError((error): YCloudFailure => {
+        const reason = HttpClient.errorMessage(error.cause);
+        if (error._tag === "RequestError") {
+          return {
+            kind: "network",
+            message: `${operation} did not answer: ${reason}`,
+            retryable: true,
+          };
+        }
+        const { status } = error;
+        // Without an error body the status alone still decides the retry.
+        if (status < 200 || status >= 300) {
+          return rejected(operation, status, `(the response body broke off: ${reason})`);
+        }
+        return {
+          kind: "unreadable",
+          status,
+          message: `${operation} → HTTP ${status}, but the response body broke off: ${reason}`,
+        };
+      }),
+    );
+    if (!ok) return yield* Effect.fail(rejected(operation, status, text));
+    const value = yield* decode(text).pipe(
+      Effect.mapError(() => ({
+        kind: "unreadable" as const,
+        status,
+        message: `${operation} → HTTP ${status}, but the response body was invalid`,
+      })),
+    );
+    return { status, body: value };
+  });
 }
 
 /**
@@ -166,7 +196,7 @@ function errorMessage(error: unknown): string {
  * confirms delivery; that arrives through the `whatsapp.message.updated`
  * webhook. `externalId` lets those webhooks find the booking or order.
  */
-export async function sendTemplateMessage(
+export function sendTemplateMessage(
   config: YCloudConfig,
   message: {
     to: string;
@@ -179,8 +209,8 @@ export async function sendTemplateMessage(
      */
     buttonParameter: string;
   },
-): Promise<Exclude<YCloudResponse, { kind: "unreadable" }>> {
-  const result = await ycloudRequest(config, "POST", "/whatsapp/messages/sendDirectly", {
+) {
+  return ycloudRequest(config, "POST", "/whatsapp/messages/sendDirectly", Message, {
     from: config.from,
     to: message.to,
     type: "template",
@@ -201,15 +231,22 @@ export async function sendTemplateMessage(
         },
       ],
     },
-  });
-  // The 2xx means YCloud took the message; retrying would send it twice. Its
-  // webhooks still find the booking by externalId.
-  return result.kind === "unreadable" ? { kind: "ok", status: result.status, body: null } : result;
+  }).pipe(
+    Effect.match({
+      onSuccess: ({ status, body }) => ({ kind: "ok" as const, status, body }),
+      // The 2xx means YCloud took the message; retrying would send it twice.
+      // Webhooks still find the booking or order by externalId.
+      onFailure: (error) =>
+        error.kind === "unreadable"
+          ? { kind: "ok" as const, status: error.status, body: null }
+          : error,
+    }),
+  );
 }
 
 /** Error summary from a YCloud message object (status `failed`). */
-export function describeMessageError(message: any): string | undefined {
-  if (!message || typeof message !== "object") return undefined;
+export function describeMessageError(message: typeof Message.Type | null): string | undefined {
+  if (!message) return undefined;
   const parts = [message.errorCode, message.errorMessage, message.whatsappApiError?.message].filter(
     Boolean,
   );

@@ -1,3 +1,5 @@
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import { put } from "@vercel/blob/client";
 
 import { deleteUnusedMenuPhotos, menuPhotoUploadToken } from "#/server/functions";
@@ -16,18 +18,31 @@ class RefusedError extends Error {}
  * Shrinks `file` and uploads it straight to Vercel Blob. Returns the photo's
  * URL, for the flavor: it is on /menu once the menu is saved.
  */
-export async function uploadMenuPhoto(file: File, signal: AbortSignal): Promise<string> {
-  const image = await shrinkImage(file);
+const upload = Effect.fn("MenuPhotos.upload")(function* (file: File, signal: AbortSignal) {
+  const image = yield* shrinkImage(file);
   signal.throwIfAborted();
-  const upload = await menuPhotoUploadToken({ data: { contentType: image.contentType } });
-  if (!upload.ok) throw new RefusedError(upload.message);
-  const blob = await put(upload.pathname, image.blob, {
-    access: "public",
-    token: upload.token,
-    contentType: image.contentType,
-    abortSignal: signal,
-  });
+  const token = yield* Effect.tryPromise(() =>
+    menuPhotoUploadToken({ data: { contentType: image.contentType } }),
+  );
+  if (!token.ok) return yield* Effect.fail(new RefusedError(token.message));
+  signal.throwIfAborted();
+  const blob = yield* Effect.tryPromise(() =>
+    put(token.pathname, image.blob, {
+      access: "public",
+      token: token.token,
+      contentType: image.contentType,
+      abortSignal: signal,
+    }),
+  );
   return blob.url;
+});
+
+export function uploadMenuPhoto(file: File, signal: AbortSignal): Promise<string> {
+  // A completed upload must still return its URL for cleanup if discard raced it.
+  return upload(file, signal).pipe(
+    Effect.mapError((error) => (Cause.isUnknownError(error) ? error.cause : error)),
+    Effect.runPromise,
+  );
 }
 
 /** What to tell the staff when `uploadMenuPhoto` fails. */
@@ -43,7 +58,11 @@ export function photoUploadMessage(error: unknown): string {
  */
 export function deleteUnusedPhotos(urls: readonly string[]): void {
   if (urls.length === 0) return;
-  deleteUnusedMenuPhotos({ data: { urls: [...urls] } }).catch((error: unknown) => {
-    console.error("Could not delete the menu's unused photos:", error);
-  });
+  Effect.runFork(
+    Effect.tryPromise(() => deleteUnusedMenuPhotos({ data: { urls: [...urls] } })).pipe(
+      Effect.catch((error) =>
+        Effect.sync(() => console.error("Could not delete the menu's unused photos:", error.cause)),
+      ),
+    ),
+  );
 }

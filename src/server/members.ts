@@ -16,6 +16,12 @@
  * the part that talks to Clerk, kept apart so it can be tested without it.
  */
 
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
 interface ClerkUser {
   id: string;
   firstName: string | null;
@@ -29,10 +35,7 @@ interface ClerkUser {
 /** The slice of Clerk's backend client this needs (`clerkClient()` fits it). */
 export interface MembersApi {
   users: {
-    getUserList(params: {
-      emailAddress: string[];
-      limit: number;
-    }): Promise<{ data: ClerkUser[] }>;
+    getUserList(params: { emailAddress: string[]; limit: number }): Promise<{ data: ClerkUser[] }>;
     getUser(userId: string): Promise<ClerkUser>;
   };
   organizations: {
@@ -54,6 +57,48 @@ export interface MembersApi {
       limit: number;
     }): Promise<{ data: unknown[] }>;
   };
+}
+
+class ClerkMembers extends Context.Service<ClerkMembers, MembersApi>()("lossabios/ClerkMembers") {}
+
+const decodeErrors = Schema.decodeUnknownOption(
+  Schema.Struct({
+    errors: Schema.Array(Schema.Struct({ code: Schema.String })),
+  }),
+);
+
+class ClerkError extends Schema.TaggedError<ClerkError>()("ClerkError", {
+  operation: Schema.Literals([
+    "findUsers",
+    "getUser",
+    "readPending",
+    "writePending",
+    "join",
+    "listMemberships",
+  ]),
+  code: Schema.optional(Schema.String),
+  cause: Schema.Defect(),
+}) {}
+
+function call<A>(operation: ClerkError["operation"], request: (clerk: MembersApi) => Promise<A>) {
+  return ClerkMembers.use((clerk) =>
+    Effect.tryPromise({
+      try: () => request(clerk),
+      catch: (cause) =>
+        new ClerkError({
+          operation,
+          code: Option.getOrUndefined(decodeErrors(cause))?.errors[0]?.code,
+          cause,
+        }),
+    }),
+  );
+}
+
+/** Bind the calling request's client and pass unexpected SDK errors through unchanged. */
+export function run<A>(clerk: MembersApi, program: Effect.Effect<A, ClerkError, ClerkMembers>) {
+  return Effect.runPromiseWith(ClerkMembers.context(clerk))(
+    program.pipe(Effect.mapError((error) => error.cause)),
+  );
 }
 
 export type AddMemberResult =
@@ -78,6 +123,9 @@ export interface PendingMember {
  */
 const PENDING_KEY = "pendingMembers";
 
+type MemberEmail = { organizationId: string; email: string };
+type MemberAccount = { organizationId: string; userId: string };
+
 /** Lowercased and trimmed, or null when it can't be an email address. */
 export function normalizeEmail(input: string): string | null {
   const email = input.trim().toLowerCase();
@@ -89,100 +137,96 @@ export function normalizeEmail(input: string): string | null {
  * nobody has signed in with that address yet, leaves it pending. Whoever
  * should be an owner too is promoted afterwards in Clerk's member list.
  */
-export async function addMemberByEmail(
-  clerk: MembersApi,
-  { organizationId, email: input }: { organizationId: string; email: string },
-): Promise<AddMemberResult> {
+export const addMemberByEmail = Effect.fn("Members.addMemberByEmail")(function* ({
+  organizationId,
+  email: input,
+}: MemberEmail): Effect.fn.Return<AddMemberResult, ClerkError, ClerkMembers> {
   const email = normalizeEmail(input);
   if (!email) return { status: "invalid_email" };
 
-  const { data: users } = await clerk.users.getUserList({
-    emailAddress: [email],
-    limit: 10,
-  });
+  const { data: users } = yield* call("findUsers", (clerk) =>
+    clerk.users.getUserList({ emailAddress: [email], limit: 10 }),
+  );
   // Only an account that verified the address, as when claiming: Clerk's
   // filter also matches an address someone added without verifying it.
   const user = users.find((u) => verifiedEmails(u).includes(email));
   if (!user) {
-    const pending = await readPending(clerk, organizationId);
+    const pending = yield* listPendingMembers(organizationId);
     if (!pending.some((p) => p.email === email)) {
-      await writePending(clerk, organizationId, {
-        [email]: { addedAt: Date.now() },
+      yield* writePending(organizationId, {
+        [email]: { addedAt: yield* Clock.currentTimeMillis },
       });
     }
     return { status: "pending", email };
   }
 
-  const name =
-    [user.firstName, user.lastName].filter(Boolean).join(" ") || email;
+  const name = [user.firstName, user.lastName].filter(Boolean).join(" ") || email;
   // They may have been left pending before their account existed, under
   // this address or another one of theirs; any left behind would let them
   // back in after the owner removed them.
   const verified = verifiedEmails(user);
-  const pending = (await readPending(clerk, organizationId)).filter((p) =>
+  const pending = (yield* listPendingMembers(organizationId)).filter((p) =>
     verified.includes(p.email),
   );
-  const result = await joinTakingPending(clerk, organizationId, user.id, pending);
+  const result = yield* joinTakingPending(organizationId, user.id, pending);
   if (result === "limit_reached") return { status: "limit_reached" };
   return { status: result, name };
-}
-
-/** The addresses waiting for their first sign-in, oldest first. */
-export async function listPendingMembers(
-  clerk: MembersApi,
-  organizationId: string,
-): Promise<PendingMember[]> {
-  return readPending(clerk, organizationId);
-}
+});
 
 /** Takes `email` off the pending list (it never joins by signing in). */
-export async function removePendingMember(
-  clerk: MembersApi,
-  { organizationId, email: input }: { organizationId: string; email: string },
-): Promise<void> {
+export const removePendingMember = Effect.fn("Members.removePendingMember")(function* ({
+  organizationId,
+  email: input,
+}: MemberEmail) {
   const email = normalizeEmail(input);
-  if (email) await forgetPending(clerk, organizationId, [email]);
-}
+  if (!email) return;
+  const pending = yield* listPendingMembers(organizationId);
+  if (pending.some((p) => p.email === email)) {
+    yield* writePending(organizationId, { [email]: null });
+  }
+});
 
 /**
  * Makes `userId` a member of `organizationId` if one of their verified
  * addresses is pending there, and takes it off the list. Only verified
  * addresses count (Google's are), so nobody joins by typing someone else's.
  */
-export async function claimPendingMembership(
-  clerk: MembersApi,
-  { organizationId, userId }: { organizationId: string; userId: string },
-): Promise<{ joined: boolean }> {
-  const pending = await readPending(clerk, organizationId);
+export const claimPendingMembership = Effect.fn("Members.claimPendingMembership")(function* ({
+  organizationId,
+  userId,
+}: MemberAccount) {
+  const pending = yield* listPendingMembers(organizationId);
   if (pending.length === 0) return { joined: false };
 
-  const verified = verifiedEmails(await clerk.users.getUser(userId));
+  const verified = verifiedEmails(yield* call("getUser", (clerk) => clerk.users.getUser(userId)));
   const matched = pending.filter((p) => verified.includes(p.email));
   if (matched.length === 0) return { joined: false };
 
-  const result = await joinTakingPending(clerk, organizationId, userId, matched);
+  const result = yield* joinTakingPending(organizationId, userId, matched);
   return { joined: result !== "limit_reached" };
-}
+});
 
 /**
  * Whether `userId` is in `organizationId`, after joining it if their address
  * was pending: what "Ya me agregaron" asks, answered by Clerk itself rather
  * than by the browser's cached list of memberships.
  */
-export async function checkMembership(
-  clerk: MembersApi,
-  { organizationId, userId }: { organizationId: string; userId: string },
-): Promise<boolean> {
-  if ((await claimPendingMembership(clerk, { organizationId, userId })).joined) {
+export const checkMembership = Effect.fn("Members.checkMembership")(function* ({
+  organizationId,
+  userId,
+}: MemberAccount) {
+  if ((yield* claimPendingMembership({ organizationId, userId })).joined) {
     return true;
   }
-  const { data } = await clerk.organizations.getOrganizationMembershipList({
-    organizationId,
-    userId: [userId],
-    limit: 1,
-  });
+  const { data } = yield* call("listMemberships", (clerk) =>
+    clerk.organizations.getOrganizationMembershipList({
+      organizationId,
+      userId: [userId],
+      limit: 1,
+    }),
+  );
   return data.length > 0;
-}
+});
 
 /** A user's verified addresses, lowercased. Google's are verified. */
 function verifiedEmails(user: ClerkUser): string[] {
@@ -200,61 +244,51 @@ function verifiedEmails(user: ClerkUser): string[] {
  * the owner still sees them and the next sign-in tries again once there is
  * room.
  */
-async function joinTakingPending(
-  clerk: MembersApi,
+const joinTakingPending = Effect.fn("Members.joinTakingPending")(function* (
   organizationId: string,
   userId: string,
   pending: PendingMember[],
 ) {
   if (pending.length > 0) {
-    await writePending(
-      clerk,
-      organizationId,
-      Object.fromEntries(pending.map((p) => [p.email, null])),
-    );
+    yield* writePending(organizationId, Object.fromEntries(pending.map((p) => [p.email, null])));
   }
-  const result = await join(clerk, organizationId, userId);
+  const result = yield* call("join", (clerk) =>
+    clerk.organizations.createOrganizationMembership({
+      organizationId,
+      userId,
+      role: "org:member",
+    }),
+  ).pipe(
+    Effect.as("added" as const),
+    Effect.catchTags({
+      ClerkError: (error) => {
+        switch (error.code) {
+          case "already_a_member_in_organization":
+            return Effect.succeed("already_member" as const);
+          case "organization_membership_quota_exceeded":
+            return Effect.succeed("limit_reached" as const);
+          default:
+            return Effect.fail(error);
+        }
+      },
+    }),
+  );
   if (result === "limit_reached" && pending.length > 0) {
-    await writePending(
-      clerk,
+    yield* writePending(
       organizationId,
       Object.fromEntries(pending.map((p) => [p.email, { addedAt: p.addedAt }])),
     );
   }
   return result;
-}
+});
 
-async function join(
-  clerk: MembersApi,
+/** The addresses waiting for their first sign-in, oldest first. */
+export const listPendingMembers = Effect.fn("Members.listPendingMembers")(function* (
   organizationId: string,
-  userId: string,
-): Promise<"added" | "already_member" | "limit_reached"> {
-  try {
-    await clerk.organizations.createOrganizationMembership({
-      organizationId,
-      userId,
-      role: "org:member",
-    });
-    return "added";
-  } catch (error) {
-    switch (clerkErrorCode(error)) {
-      case "already_a_member_in_organization":
-        return "already_member";
-      case "organization_membership_quota_exceeded":
-        return "limit_reached";
-      default:
-        throw error;
-    }
-  }
-}
-
-async function readPending(
-  clerk: MembersApi,
-  organizationId: string,
-): Promise<PendingMember[]> {
-  const { privateMetadata } = await clerk.organizations.getOrganization({
-    organizationId,
-  });
+) {
+  const { privateMetadata } = yield* call("readPending", (clerk) =>
+    clerk.organizations.getOrganization({ organizationId }),
+  );
   const stored = privateMetadata?.[PENDING_KEY];
   if (typeof stored !== "object" || stored === null) return [];
   return Object.entries(stored)
@@ -265,39 +299,13 @@ async function readPending(
       return [{ email, addedAt: typeof addedAt === "number" ? addedAt : 0 }];
     })
     .sort((a, b) => a.addedAt - b.addedAt);
-}
+});
 
 /** Only touches what changes; Clerk deep-merges it into what is stored. */
-function writePending(
-  clerk: MembersApi,
-  organizationId: string,
-  changes: Record<string, { addedAt: number } | null>,
-) {
-  return clerk.organizations.updateOrganizationMetadata(organizationId, {
-    privateMetadata: { [PENDING_KEY]: changes },
-  });
-}
-
-async function forgetPending(
-  clerk: MembersApi,
-  organizationId: string,
-  emails: string[],
-) {
-  const pending = await readPending(clerk, organizationId);
-  const stale = emails.filter((email) => pending.some((p) => p.email === email));
-  if (stale.length === 0) return;
-  await writePending(
-    clerk,
-    organizationId,
-    Object.fromEntries(stale.map((email) => [email, null])),
+function writePending(organizationId: string, changes: Record<string, { addedAt: number } | null>) {
+  return call("writePending", (clerk) =>
+    clerk.organizations.updateOrganizationMetadata(organizationId, {
+      privateMetadata: { [PENDING_KEY]: changes },
+    }),
   );
-}
-
-/** The code of a Clerk API error (`ClerkAPIResponseError.errors[0].code`). */
-function clerkErrorCode(error: unknown): string | undefined {
-  if (typeof error !== "object" || error === null) return undefined;
-  const errors = (error as { errors?: unknown }).errors;
-  if (!Array.isArray(errors)) return undefined;
-  const code = (errors[0] as { code?: unknown } | undefined)?.code;
-  return typeof code === "string" ? code : undefined;
 }

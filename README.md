@@ -526,6 +526,28 @@ This project uses [Vitest](https://vitest.dev/) for testing. You can run the tes
 pnpm test
 ```
 
+## Where we use Effect
+
+Effect 4 coordinates work that can fail or needs cleanup. Import the modules
+you use directly, for example `import * as Effect from "effect/Effect"`.
+Compose operations with `Effect.fn` or `Effect.gen` and run them where a
+Convex action, server function or browser callback needs a Promise.
+
+- `convex/lib/httpClient.ts` gives each request one deadline, including the
+  response body. YCloud and Mercado Pago decode replies with Effect Schema.
+  A lost body after a successful WhatsApp send still counts as acceptance.
+- Convex schedules retries for messages and payments. Each WhatsApp attempt
+  checks the booking or payment again before sending. The browser uses an
+  Effect schedule for Clerk token retries and wakes up on reconnect.
+- `src/server/members.ts` supplies the Clerk client per request. Tests supply
+  a fake client to the same membership operations.
+- `src/lib/image.ts` releases the original bitmap as soon as drawing finishes.
+- `src/lib/with-timeout.ts` lets the order form stop waiting while Convex
+  can still return a saved order later.
+
+Keep pure booking and pricing rules as ordinary functions. Convex owns
+transactional reads and writes, and TanStack Query owns the UI query cache.
+
 ## Styling
 
 This project uses [Tailwind CSS](https://tailwindcss.com/) for styling.
