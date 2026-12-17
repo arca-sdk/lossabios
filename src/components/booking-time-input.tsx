@@ -134,10 +134,12 @@ export function BookingTimeInput({
               setInvalid(false);
             }}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                applyCustomTime();
-              }
+              if (event.key !== "Enter") return;
+              // Some browsers end composition before the IME's final keydown.
+              const { isComposing, keyCode } = event.nativeEvent;
+              if (isComposing || keyCode === 229) return;
+              event.preventDefault();
+              applyCustomTime();
             }}
           />
           <Button type="button" onClick={applyCustomTime}>
