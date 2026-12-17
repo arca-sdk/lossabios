@@ -502,7 +502,8 @@ Mercado Pago rejects the payment because only one side is a test account.
 
 # Getting Started
 
-To run this application:
+Use Node.js 26 and pnpm 10. If you use nvm, run `nvm install` in the project
+root to select the version in `.nvmrc`.
 
 ```bash
 pnpm install
