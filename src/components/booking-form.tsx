@@ -21,6 +21,7 @@ import {
   FieldError,
   FieldLabel,
 } from "@/components/ui/field";
+import { BookingTimeInput } from "@/components/booking-time-input";
 import { DateInput } from "@/components/date-input";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -460,15 +461,12 @@ function BookingForm({
               return (
                 <Field data-invalid={Boolean(error)}>
                   <FieldLabel htmlFor={`${idPrefix}-time`}>Hora</FieldLabel>
-                  <Input
+                  <BookingTimeInput
                     id={`${idPrefix}-time`}
-                    type="time"
-                    required
                     value={field.state.value}
-                    aria-invalid={Boolean(error)}
-                    aria-describedby={error ? errorId("time") : undefined}
+                    errorId={error ? errorId("time") : undefined}
                     onBlur={field.handleBlur}
-                    onChange={(event) => field.handleChange(event.target.value)}
+                    onValueChange={field.handleChange}
                   />
                   <FieldError id={errorId("time")} errors={toFieldErrors(error)} />
                 </Field>
