@@ -11,7 +11,7 @@ import viteReact, { reactCompilerPreset } from "@vitejs/plugin-react";
 import babel from "@rolldown/plugin-babel";
 import tailwindcss from "@tailwindcss/vite";
 import { nitro } from "nitro/vite";
-import { ISR_BYPASS_TOKEN_MIN_LENGTH, ISR_PAGES } from "./src/lib/isr";
+import { ISR_BYPASS_TOKEN_MIN_LENGTH, ISR_PAGES } from "./src/lib/isr.ts";
 
 /** Dev server port when `PORT` is not set (see `resolveDevPort`). */
 const DEFAULT_PORT = 3000;
@@ -106,7 +106,7 @@ const config = defineConfig(({ command, mode, isPreview }) => {
         org: readEnv(mode, "SENTRY_ORG"),
         project: readEnv(mode, "SENTRY_PROJECT"),
         authToken: sentryAuthToken,
-        sourcemaps: { disable: !sentryAuthToken },
+        sourcemaps: { injectDebugIds: Boolean(sentryAuthToken) },
         // Tracing and replay are off (src/lib/monitoring.ts): leave their
         // code out of the bundle, and the SDK's debug logging with it.
         autoInstrumentMiddleware: false,
