@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import { v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -12,12 +13,9 @@ import {
 import { whatsappStatus } from "./schema";
 import { newCancelToken } from "./lib/cancelLink";
 import { confirmationMessage } from "./lib/confirmationTemplate";
-import { describeMessageError, readSending, sendTemplateMessage } from "./lib/ycloud";
+import { deliver } from "./lib/whatsappDelivery";
+import { readSending, sendTemplateMessage } from "./lib/ycloud";
 import { mergeWhatsappStatus, parseYCloudStatus, type WhatsappStatus } from "./lib/whatsappStatus";
-
-/** Delays before the 2nd and 3rd attempt when YCloud is down or throttling. */
-const RETRY_DELAYS_MS = [30_000, 5 * 60_000];
-const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
 
 /**
  * Sends the confirmation template for a new booking. Scheduled by
@@ -60,7 +58,7 @@ export const sendConfirmation = reportedInternalAction("whatsapp:sendConfirmatio
 
     const attempts = reservation.whatsapp.attempts + 1;
     const message = confirmationMessage(reservation);
-    const result = await sendTemplateMessage(config, {
+    const confirmation = sendTemplateMessage(config, {
       to: reservation.phone,
       externalId: reservationId,
       templateName: message.withNotes ? config.notesTemplateName : config.templateName,
@@ -68,34 +66,16 @@ export const sendConfirmation = reportedInternalAction("whatsapp:sendConfirmatio
       buttonParameter: cancelToken,
     });
 
-    if (result.kind === "ok") {
-      const status = parseYCloudStatus(result.body?.status) ?? "accepted";
-      await ctx.runMutation(internal.whatsapp.recordSendResult, {
-        reservationId,
-        status,
+    await Effect.runPromise(
+      deliver(confirmation, {
         attempts,
-        messageId: typeof result.body?.id === "string" ? result.body.id : undefined,
-        error: status === "failed" ? describeMessageError(result.body) : undefined,
-      });
-      return;
-    }
-
-    console.error(`WhatsApp confirmation attempt ${attempts} failed: ${result.message}`);
-    const retry = result.retryable && attempts < MAX_ATTEMPTS;
-    const stored = await ctx.runMutation(internal.whatsapp.recordSendResult, {
-      reservationId,
-      status: retry ? "queued" : "failed",
-      attempts,
-      error: result.message,
-    });
-    // Not queued: a webhook showed YCloud got the message after all.
-    if (retry && stored === "queued") {
-      await ctx.scheduler.runAfter(
-        RETRY_DELAYS_MS[attempts - 1],
-        internal.whatsapp.sendConfirmation,
-        { reservationId },
-      );
-    }
+        label: "WhatsApp confirmation",
+        record: (result) =>
+          ctx.runMutation(internal.whatsapp.recordSendResult, { reservationId, ...result }),
+        schedule: (delay) =>
+          ctx.scheduler.runAfter(delay, internal.whatsapp.sendConfirmation, { reservationId }),
+      }),
+    );
   },
 });
 

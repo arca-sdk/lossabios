@@ -1,3 +1,5 @@
+import * as Effect from "effect/Effect";
+import * as HttpClient from "./lib/httpClient";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction, mutation, query, type QueryCtx } from "./_generated/server";
@@ -99,9 +101,6 @@ export const save = mutation({
   },
 });
 
-/** How long Vercel gets to take the request to render /menu again. */
-const RENDER_PAGE_TIMEOUT_MS = 15_000;
-
 /**
  * Asks Vercel to render /menu (at `SITE_URL`) again, so its HTML has the menu
  * just saved. `ISR_BYPASS_TOKEN` is the same secret as in the Vercel project;
@@ -115,20 +114,17 @@ export const renderPage = internalAction({
     const token = process.env.ISR_BYPASS_TOKEN?.trim();
     if (!token) return;
     const url = `${readSiteUrl()}/menu`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), RENDER_PAGE_TIMEOUT_MS);
-    try {
-      const response = await fetch(url, {
-        method: "HEAD",
-        headers: { "x-prerender-revalidate": token },
-        signal: controller.signal,
-      });
-      if (!response.ok) await report(renderFailed(url, `HTTP ${response.status}`));
-    } catch (error) {
-      await report(renderFailed(url, error instanceof Error ? error.message : String(error)));
-    } finally {
-      clearTimeout(timer);
-    }
+    const failure = await HttpClient.request(url, {
+      method: "HEAD",
+      headers: { "x-prerender-revalidate": token },
+    }).pipe(
+      Effect.match({
+        onFailure: ({ cause }) => HttpClient.errorMessage(cause),
+        onSuccess: ({ ok, status }) => (ok ? null : `HTTP ${status}`),
+      }),
+      Effect.runPromise,
+    );
+    if (failure !== null) await report(renderFailed(url, failure));
   },
 });
 

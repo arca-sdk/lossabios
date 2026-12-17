@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import { createServerFn } from "@tanstack/react-start";
 import { auth, clerkClient } from "@clerk/tanstack-react-start/server";
 import { del } from "@vercel/blob";
@@ -20,7 +21,9 @@ export const getAuthState = createServerFn({ method: "GET" }).handler(
       userId,
       orgId: orgId ?? null,
       isAdmin: orgRole === "org:admin",
-      hasAccess: orgId ? await canUseAdmin(await getToken()) : false,
+      hasAccess: orgId
+        ? (await authorizedClient(await getToken())) !== null
+        : false,
     };
   },
 );
@@ -38,17 +41,20 @@ export const addMemberByEmail = createServerFn({ method: "POST" })
   .validator(emailInput)
   .handler(async ({ data }) => {
     const organizationId = await requireRestaurantAdmin();
-    return members.addMemberByEmail(clerkClient(), {
-      organizationId,
-      email: data.email,
-    });
+    return members.run(
+      clerkClient(),
+      members.addMemberByEmail({ organizationId, email: data.email }),
+    );
   });
 
 /** The addresses the owner added that haven't signed in yet. */
 export const listPendingMembers = createServerFn({ method: "GET" }).handler(
   async () => {
     const organizationId = await requireRestaurantAdmin();
-    return members.listPendingMembers(clerkClient(), organizationId);
+    return members.run(
+      clerkClient(),
+      members.listPendingMembers(organizationId),
+    );
   },
 );
 
@@ -56,10 +62,10 @@ export const removePendingMember = createServerFn({ method: "POST" })
   .validator(emailInput)
   .handler(async ({ data }) => {
     const organizationId = await requireRestaurantAdmin();
-    await members.removePendingMember(clerkClient(), {
-      organizationId,
-      email: data.email,
-    });
+    await members.run(
+      clerkClient(),
+      members.removePendingMember({ organizationId, email: data.email }),
+    );
   });
 
 /**
@@ -75,10 +81,10 @@ export const checkMembership = createServerFn({ method: "POST" }).handler(
     if (!userId) return { organizationId: null };
     const organizationId = await restaurantOrganization();
     if (!organizationId) return { organizationId: null };
-    const isMember = await members.checkMembership(clerkClient(), {
-      organizationId,
-      userId,
-    });
+    const isMember = await members.run(
+      clerkClient(),
+      members.checkMembership({ organizationId, userId }),
+    );
     return { organizationId: isMember ? organizationId : null };
   },
 );
@@ -135,14 +141,17 @@ export const deleteUnusedMenuPhotos = createServerFn({ method: "POST" })
     const saved = await convex.query(api.menu.forStaff, {});
     const unused = menuPhotos.unusedPhotos(data.urls, saved.content);
     if (unused.length === 0) return { deleted: 0 };
-    try {
-      await del(unused, { token: readWriteToken });
-    } catch (error) {
-      // Left in the store, where a photo takes some 50 KB; the menu is right.
-      console.error("[Menu photos not deleted]", unused, error);
-      return { deleted: 0 };
-    }
-    return { deleted: unused.length };
+    return Effect.tryPromise(() => del(unused, { token: readWriteToken })).pipe(
+      Effect.match({
+        onSuccess: () => ({ deleted: unused.length }),
+        onFailure: (error) => {
+          // Left in the store, where a photo takes some 50 KB. The menu is right.
+          console.error("[Menu photos not deleted]", unused, error.cause);
+          return { deleted: 0 };
+        },
+      }),
+      Effect.runPromise,
+    );
   });
 
 function blobToken(): string | undefined {
@@ -157,12 +166,7 @@ function blobToken(): string | undefined {
 async function staffConvex(): Promise<ConvexHttpClient | null> {
   const { userId, orgId, getToken } = await auth();
   if (!userId || !orgId) return null;
-  const token = await getToken();
-  if (!token || !(await canUseAdmin(token))) return null;
-  // One client per request: `setAuth` binds it to this caller.
-  const convex = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
-  convex.setAuth(token);
-  return convex;
+  return authorizedClient(await getToken());
 }
 
 /**
@@ -176,7 +180,7 @@ async function requireRestaurantAdmin(): Promise<string> {
     !userId ||
     !orgId ||
     orgRole !== "org:admin" ||
-    !(await canUseAdmin(await getToken()))
+    !(await authorizedClient(await getToken()))
   ) {
     throw new Error("Solo un administrador del restaurante puede hacer esto.");
   }
@@ -195,18 +199,23 @@ async function restaurantOrganization(): Promise<string | null> {
  * session token is what Convex accepts, the same one ConvexProviderWithClerk
  * sends from the browser.
  */
-async function canUseAdmin(token: string | null): Promise<boolean> {
-  if (!token) return false;
+async function authorizedClient(
+  token: string | null,
+): Promise<ConvexHttpClient | null> {
+  if (!token) return null;
   // One client per request: `setAuth` binds it to this caller.
   const convex = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
   convex.setAuth(token);
-  try {
-    return await convex.query(api.access.canUseAdmin, {});
-  } catch (error) {
-    // Convex unreachable, or rejecting the token (a wrong
-    // CLERK_FRONTEND_API_URL): deny, but keep the "no access" page and its
-    // sign-out reachable instead of failing every admin route.
-    console.error("Could not ask Convex for admin access:", error);
-    return false;
-  }
+  return Effect.tryPromise(() => convex.query(api.access.canUseAdmin, {})).pipe(
+    Effect.match({
+      onSuccess: (allowed) => (allowed ? convex : null),
+      onFailure: (error) => {
+        // Deny access if Convex is unreachable or rejects the token. The
+        // "no access" page and sign-out must still be reachable.
+        console.error("Could not ask Convex for admin access:", error.cause);
+        return null;
+      },
+    }),
+    Effect.runPromise,
+  );
 }

@@ -1,3 +1,5 @@
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { ConvexError, v, type ObjectType, type PropertyValidators } from "convex/values";
 import {
   action,
@@ -7,6 +9,7 @@ import {
   type MutationCtx,
 } from "./_generated/server";
 import { internal } from "./_generated/api";
+import * as HttpClient from "./lib/httpClient";
 import {
   checkInEnvelope,
   envelopeHeaders,
@@ -38,10 +41,14 @@ export type { Report } from "./lib/sentry";
  * Logs `report` and sends it to Sentry. For actions and HTTP actions; a
  * mutation can't reach Sentry and uses `reportAfterCommit`. Never throws.
  */
-export async function report(event: Report): Promise<void> {
-  log(event);
-  await sendEvent(event);
+export function report(event: Report): Promise<void> {
+  return Effect.runPromise(reportEvent(event));
 }
+
+const reportEvent = Effect.fn("Monitoring.report")(function* (event: Report) {
+  log(event);
+  yield* sendEvent(event);
+});
 
 /**
  * `report` from a mutation: logged now, sent by an action once the mutation
@@ -67,7 +74,7 @@ const reportValidator = v.object({
 
 export const send = internalAction({
   args: { event: reportValidator },
-  handler: (_ctx, { event }) => sendEvent(event),
+  handler: (_ctx, { event }) => Effect.runPromise(sendEvent(event)),
 });
 
 /**
@@ -80,12 +87,11 @@ export function reportingErrors<Args extends unknown[], Result>(
   name: string,
   handler: (...args: Args) => Promise<Result>,
 ): (...args: Args) => Promise<Result> {
-  return async (...args) => {
-    try {
-      return await handler(...args);
-    } catch (error) {
-      if (!(error instanceof ConvexError)) {
-        await report({
+  return (...args) =>
+    Effect.tryPromise({ try: () => handler(...args), catch: (error) => error }).pipe(
+      Effect.tapError((error) => {
+        if (error instanceof ConvexError) return Effect.void;
+        return reportEvent({
           level: "error",
           message: `${name} failed`,
           tags: { function: name },
@@ -94,10 +100,9 @@ export function reportingErrors<Args extends unknown[], Result>(
               ? { type: error.name, value: error.message, stack: error.stack }
               : { type: "Error", value: String(error) },
         });
-      }
-      throw error;
-    }
-  };
+      }),
+      Effect.runPromise,
+    );
 }
 
 type ActionDefinition<Args extends PropertyValidators, Result> = {
@@ -187,31 +192,35 @@ const SAMPLE = 10;
  */
 export const checkHealth = reportedInternalAction("monitoring:checkHealth", {
   args: {},
-  handler: async (ctx) => {
+  handler: (ctx): Promise<void> => {
     const startedAt = Date.now();
-    let status: "ok" | "error" = "error";
-    try {
-      const problems = await ctx.runQuery(internal.monitoring.findStuck, { nowMs: startedAt });
-      for (const problem of problems) await report(problem);
-      status = "ok";
-    } finally {
-      await sendToSentry((dsn) =>
-        checkInEnvelope(
-          dsn,
-          {
-            checkInId: newId(),
-            monitorSlug: "convex-health-check",
-            status,
-            durationS: (Date.now() - startedAt) / 1000,
-            environment: environment(),
-            schedule: { everyMinutes: HEALTH_CHECK_MINUTES, marginMinutes: 5, maxRuntimeMinutes: 5 },
-          },
-          Date.now(),
-        ),
-      );
-    }
+    return Effect.tryPromise({
+      try: () => ctx.runQuery(internal.monitoring.findStuck, { nowMs: startedAt }),
+      catch: (error) => error,
+    }).pipe(
+      Effect.flatMap((problems) => Effect.forEach(problems, reportEvent, { discard: true })),
+      Effect.onExit((exit) => sendCheckIn(startedAt, Exit.isSuccess(exit) ? "ok" : "error")),
+      Effect.runPromise,
+    );
   },
 });
+
+function sendCheckIn(startedAt: number, status: "ok" | "error") {
+  return sendToSentry((dsn) =>
+    checkInEnvelope(
+      dsn,
+      {
+        checkInId: newId(),
+        monitorSlug: "convex-health-check",
+        status,
+        durationS: (Date.now() - startedAt) / 1000,
+        environment: environment(),
+        schedule: { everyMinutes: HEALTH_CHECK_MINUTES, marginMinutes: 5, maxRuntimeMinutes: 5 },
+      },
+      Date.now(),
+    ),
+  );
+}
 
 export const findStuck = internalQuery({
   args: { nowMs: v.number() },
@@ -315,33 +324,30 @@ function log(event: Report): void {
   else write(message, details);
 }
 
-function sendEvent(event: Report): Promise<void> {
+function sendEvent(event: Report) {
   return sendToSentry((dsn) =>
     eventEnvelope(dsn, event, { eventId: newId(), nowMs: Date.now(), environment: environment() }),
   );
 }
 
-const TIMEOUT_MS = 5_000;
-
 /** POSTs an envelope to Sentry, if SENTRY_DSN is set. Failures are logged. */
-async function sendToSentry(build: (dsn: SentryDsn) => string): Promise<void> {
+function sendToSentry(build: (dsn: SentryDsn) => string): Effect.Effect<void> {
   const dsn = parseDsn(process.env.SENTRY_DSN);
-  if (!dsn) return;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  try {
-    const response = await fetch(dsn.envelopeUrl, {
-      method: "POST",
-      headers: envelopeHeaders(dsn),
-      body: build(dsn),
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      console.error(`Sentry answered HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
-    }
-  } catch (error) {
-    console.error("Could not reach Sentry:", error);
-  } finally {
-    clearTimeout(timer);
-  }
+  if (!dsn) return Effect.void;
+  // Even a failure building the envelope must leave the original error intact.
+  return Effect.try({ try: () => build(dsn), catch: (cause) => ({ cause }) }).pipe(
+    Effect.flatMap((body) =>
+      HttpClient.request(
+        dsn.envelopeUrl,
+        { method: "POST", headers: envelopeHeaders(dsn), body },
+        { timeoutMs: 5_000, readSuccessBody: false },
+      ),
+    ),
+    Effect.match({
+      onFailure: ({ cause }) => console.error("Could not reach Sentry:", cause),
+      onSuccess: ({ ok, status, text }) => {
+        if (!ok) console.error(`Sentry answered HTTP ${status}: ${text.slice(0, 300)}`);
+      },
+    }),
+  );
 }

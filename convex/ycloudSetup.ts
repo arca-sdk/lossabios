@@ -1,3 +1,5 @@
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { v } from "convex/values";
 import { internalAction } from "./_generated/server";
 import {
@@ -23,6 +25,42 @@ declare const process: { env: Record<string, string | undefined> };
 const WEBHOOK_PATH = "/webhooks/ycloud";
 const WEBHOOK_EVENTS = ["whatsapp.message.updated"];
 
+// Require an actual list before deciding to create a missing resource.
+// Schema decoding also drops unrelated fields, including endpoint secrets.
+const optionalText = Schema.optional(Schema.NullOr(Schema.String));
+const Numbers = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      phoneNumber: Schema.String,
+      wabaId: Schema.String,
+      status: optionalText,
+      qualityRating: optionalText,
+      messagingLimit: Schema.optional(Schema.Unknown),
+    }),
+  ),
+});
+const Button = Schema.Struct({ type: Schema.String, text: optionalText, url: optionalText });
+const Component = Schema.Struct({
+  type: Schema.String,
+  text: optionalText,
+  buttons: Schema.optional(Schema.Array(Button)),
+});
+const Template = Schema.Struct({
+  name: Schema.String,
+  language: Schema.String,
+  category: optionalText,
+  status: Schema.String,
+  reason: optionalText,
+  components: Schema.optional(Schema.Array(Component)),
+});
+const Templates = Schema.Struct({ items: Schema.Array(Template) });
+const Endpoint = Schema.Struct({
+  url: Schema.String,
+  status: Schema.String,
+  enabledEvents: Schema.optional(Schema.Array(Schema.String)),
+});
+const Endpoints = Schema.Struct({ items: Schema.Array(Endpoint) });
+
 /**
  * One-time YCloud setup, safe to re-run (it only creates what is missing):
  *
@@ -45,23 +83,37 @@ export const run = internalAction({
     /** Public base URL for the webhook when it differs from CONVEX_SITE_URL. */
     webhookBaseUrl: v.optional(v.string()),
   },
-  handler: async (_ctx, { skipWebhook, webhookBaseUrl }) => {
+  handler: (_ctx, args) => Effect.runPromise(setup(args)),
+});
+
+function setup({
+  skipWebhook,
+  webhookBaseUrl,
+}: {
+  skipWebhook?: boolean;
+  webhookBaseUrl?: string;
+}) {
+  return Effect.gen(function* () {
     const config = readYCloudConfig();
     if (!config) {
-      throw new Error(
-        "YCLOUD_API_KEY is not set. Run: npx convex env set YCLOUD_API_KEY <key> (add --prod for production)",
+      return yield* Effect.fail(
+        new Error(
+          "YCLOUD_API_KEY is not set. Run: npx convex env set YCLOUD_API_KEY <key> (add --prod for production)",
+        ),
       );
     }
     const report: Record<string, unknown> = {};
     const nextSteps: string[] = [];
 
     // 1. Sender number -------------------------------------------------------
-    const numbers = await call(config, "GET", "/whatsapp/phoneNumbers?limit=100");
-    const sender = (numbers.items ?? []).find((n: any) => n.phoneNumber === config.from);
+    const numbers = yield* call(config, "GET", "/whatsapp/phoneNumbers?limit=100", Numbers);
+    const sender = numbers.items.find((n) => n.phoneNumber === config.from);
     if (!sender) {
-      const available = (numbers.items ?? []).map((n: any) => n.phoneNumber);
-      throw new Error(
-        `${config.from} is not connected to this YCloud account. Connected numbers: ${available.join(", ") || "none"}. Finish the WhatsApp Business App Coexistence onboarding, or set WHATSAPP_FROM.`,
+      const available = numbers.items.map((n) => n.phoneNumber);
+      return yield* Effect.fail(
+        new Error(
+          `${config.from} is not connected to this YCloud account. Connected numbers: ${available.join(", ") || "none"}. Finish the WhatsApp Business App Coexistence onboarding, or set WHATSAPP_FROM.`,
+        ),
       );
     }
     report.sender = {
@@ -111,13 +163,13 @@ export const run = internalAction({
         "filter.language": config.templateLanguage,
         limit: "10",
       });
-      const found = await call(config, "GET", `/whatsapp/templates?${query}`);
-      let template = (found.items ?? []).find(
-        (t: any) => t.name === wanted.name && t.language === config.templateLanguage,
+      const found = yield* call(config, "GET", `/whatsapp/templates?${query}`, Templates);
+      let template = found.items.find(
+        (t) => t.name === wanted.name && t.language === config.templateLanguage,
       );
       let action: "created" | "resubmitted" | undefined;
       if (!template) {
-        template = await call(config, "POST", "/whatsapp/templates", {
+        template = yield* call(config, "POST", "/whatsapp/templates", Template, {
           wabaId: sender.wabaId,
           name: wanted.name,
           language: config.templateLanguage,
@@ -129,7 +181,9 @@ export const run = internalAction({
         if (template.status === "REJECTED") {
           // Editing replaces the whole template and sends it back to review.
           const path = `/whatsapp/templates/${encodeURIComponent(sender.wabaId)}/${encodeURIComponent(wanted.name)}/${encodeURIComponent(config.templateLanguage)}`;
-          template = await call(config, "PATCH", path, { components: wanted.components });
+          template = yield* call(config, "PATCH", path, Template, {
+            components: wanted.components,
+          });
           action = "resubmitted";
         } else {
           nextSteps.push(
@@ -168,10 +222,10 @@ export const run = internalAction({
       report.webhook = `skipped: ${siteUrl || "this deployment"} is not publicly reachable, so YCloud cannot call it. Run this on a cloud deployment.`;
     } else {
       const url = `${siteUrl}${WEBHOOK_PATH}`;
-      const endpoints = await call(config, "GET", "/webhookEndpoints?limit=100");
-      let endpoint = (endpoints.items ?? []).find((e: any) => e.url === url);
+      const endpoints = yield* call(config, "GET", "/webhookEndpoints?limit=100", Endpoints);
+      let endpoint = endpoints.items.find((e) => e.url === url);
       if (!endpoint) {
-        endpoint = await call(config, "POST", "/webhookEndpoints", {
+        endpoint = yield* call(config, "POST", "/webhookEndpoints", Endpoint, {
           url,
           enabledEvents: WEBHOOK_EVENTS,
           description: "Los Sabios: estado de las confirmaciones de reservas y pedidos",
@@ -196,20 +250,20 @@ export const run = internalAction({
     }
 
     return { ...report, nextSteps: nextSteps.length ? nextSteps : ["All set."] };
-  },
-});
+  });
+}
 
-async function call(
+function call<S extends Schema.ConstraintDecoder<unknown>>(
   config: YCloudConfig,
   method: "GET" | "POST" | "PATCH",
   path: string,
+  schema: S,
   body?: unknown,
-): Promise<any> {
-  const result = await ycloudRequest(config, method, path, body);
-  // "unreadable" fails too: read as an empty list, it would make the setup
-  // create the template or webhook again.
-  if (result.kind !== "ok") throw new Error(result.message);
-  return result.body ?? {};
+) {
+  return ycloudRequest(config, method, path, schema, body).pipe(
+    Effect.map((response) => response.body),
+    Effect.mapError((failure) => new Error(failure.message)),
+  );
 }
 
 /** "{{1}}-{{4}}" for a body with four variables. */
@@ -232,8 +286,8 @@ type WantedTemplate = {
 };
 
 /** True when YCloud's copy of the template has the same header, body and button. */
-function matchesCode(template: any, wanted: WantedTemplate): boolean {
-  const components: any[] = template.components ?? [];
+function matchesCode(template: typeof Template.Type, wanted: WantedTemplate): boolean {
+  const components = template.components ?? [];
   const component = (type: string) => components.find((c) => String(c.type).toUpperCase() === type);
   const button = component("BUTTONS")?.buttons?.[0];
   return (

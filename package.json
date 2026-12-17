@@ -41,6 +41,7 @@
     "clsx": "^2.1.1",
     "convex": "^1.51.2",
     "date-fns": "^4.4.0",
+    "effect": "4.0.5",
     "lucide-react": "^1.92.0",
     "nitro": "3.0.261211-rc",
     "posthog-js": "^1.462.0",

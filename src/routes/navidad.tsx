@@ -113,7 +113,8 @@ import {
 import { useLang, type Lang } from "@/lib/lang";
 import { reportUnexpected } from "@/lib/monitoring";
 import { track } from "@/lib/posthog";
-import { TimeoutError, withTimeout } from "@/lib/with-timeout";
+import { TimeoutError } from "@/lib/timeout-error";
+import { withTimeout } from "@/lib/with-timeout";
 import { cn } from "@/lib/utils";
 
 const TITLE = "Menú navideño para llevar - Los Sabios";

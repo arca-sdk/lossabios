@@ -3,7 +3,7 @@ import { isNotFound, isRedirect } from "@tanstack/react-router";
 import { ConvexError } from "convex/values";
 
 import { redactPrivateDeep } from "./analytics";
-import { TimeoutError } from "./with-timeout";
+import { TimeoutError } from "./timeout-error";
 
 /**
  * Sentry settings shared by the browser (`src/instrument.client.ts`) and the

@@ -1,3 +1,6 @@
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CANCEL_LINK_BASE } from "../convex/lib/cancelLink";
 import {
@@ -12,9 +15,11 @@ import {
   confirmationMessage,
 } from "../convex/lib/confirmationTemplate";
 import { MAX_PARTY_SIZE, NAME_MAX_LENGTH, BOOKING_NOTES_MAX_LENGTH } from "../convex/lib/reservationRules";
+import { deliver } from "../convex/lib/whatsappDelivery";
 import { mergeWhatsappStatus } from "../convex/lib/whatsappStatus";
 import { signYCloudPayload, verifyYCloudSignature } from "../convex/lib/ycloudSignature";
 import {
+  decodeMessageUpdate,
   readSending,
   readYCloudConfig,
   sendTemplateMessage,
@@ -42,6 +47,27 @@ describe("mergeWhatsappStatus", () => {
     expect(mergeWhatsappStatus("delivered", "failed")).toBe("delivered");
     expect(mergeWhatsappStatus("failed", "sent")).toBe("failed");
     expect(mergeWhatsappStatus("failed", "delivered")).toBe("delivered");
+  });
+});
+
+describe("YCloud delivery updates", () => {
+  const type = "whatsapp.message.updated";
+
+  it("keeps valid delivery details even if an optional field can't be read", () => {
+    const update = decodeMessageUpdate({
+      type,
+      whatsappMessage: { id: "m1", status: "failed", errorCode: 42, externalId: 123, extra: "x" },
+    });
+    expect(Option.getOrNull(update)?.whatsappMessage).toEqual({
+      id: "m1", status: "failed", errorCode: 42,
+    });
+  });
+
+  it("ignores other events and messages without a string id and status", () => {
+    const whatsappMessage = { id: "m1", status: "sent" };
+    expect(Option.isNone(decodeMessageUpdate({ type: "other", whatsappMessage }))).toBe(true);
+    expect(Option.isNone(decodeMessageUpdate({ type, whatsappMessage: { status: "sent" } }))).toBe(true);
+    expect(Option.isNone(decodeMessageUpdate({ type, whatsappMessage: { id: "m1", status: 1 } }))).toBe(true);
   });
 });
 
@@ -311,7 +337,12 @@ describe("sendTemplateMessage", () => {
     buttonParameter: "x7Qk3J9vTq2LwP0mZr5sYb8NcHd4UeFg6AiKoBtVnMa",
   };
 
-  afterEach(() => vi.unstubAllGlobals());
+  const send = () => Effect.runPromise(sendTemplateMessage(config, message));
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 
   function stubFetch(status: number, body: unknown) {
     const fetchMock = vi.fn(
@@ -327,7 +358,7 @@ describe("sendTemplateMessage", () => {
 
   it("posts the template to YCloud's direct endpoint", async () => {
     const fetchMock = stubFetch(200, { id: "msg_1", status: "accepted" });
-    const result = await sendTemplateMessage(config, message);
+    const result = await send();
 
     expect(result).toEqual({ kind: "ok", status: 200, body: { id: "msg_1", status: "accepted" } });
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
@@ -358,6 +389,27 @@ describe("sendTemplateMessage", () => {
     });
   });
 
+  it.each([
+    [1, "queued", 30_000],
+    [2, "queued", 300_000],
+    [3, "failed", undefined],
+    [1, "delivered", undefined],
+  ] as const)("after attempt %i with %s stored, schedules only a pending retry", async (attempts, stored, delay) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetch = stubFetch(503, {});
+    const record = vi.fn().mockResolvedValue(stored);
+    const schedule = vi.fn().mockResolvedValue(undefined);
+    await Effect.runPromise(deliver(sendTemplateMessage(config, message), {
+      attempts, label: "test", record, schedule,
+    }));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({
+      attempts, status: attempts === 3 ? "failed" : "queued",
+    }));
+    if (delay === undefined) expect(schedule).not.toHaveBeenCalled();
+    else expect(schedule).toHaveBeenCalledExactlyOnceWith(delay);
+  });
+
   it("reports Meta's rejection without retrying", async () => {
     stubFetch(422, {
       error: {
@@ -366,7 +418,7 @@ describe("sendTemplateMessage", () => {
         whatsappApiError: { message: "(#132001) Template name does not exist in the translation" },
       },
     });
-    const result = await sendTemplateMessage(config, message);
+    const result = await send();
 
     expect(result.kind).toBe("error");
     if (result.kind !== "error") return;
@@ -377,12 +429,12 @@ describe("sendTemplateMessage", () => {
 
   it("marks throttling and server errors as retryable", async () => {
     stubFetch(429, { error: { code: "TOO_MANY_REQUESTS", message: "slow down" } });
-    expect(await sendTemplateMessage(config, message)).toMatchObject({
+    expect(await send()).toMatchObject({
       kind: "error",
       retryable: true,
     });
     stubFetch(503, { error: { code: "UNAVAILABLE", message: "try later" } });
-    expect(await sendTemplateMessage(config, message)).toMatchObject({
+    expect(await send()).toMatchObject({
       kind: "error",
       retryable: true,
     });
@@ -395,7 +447,7 @@ describe("sendTemplateMessage", () => {
         throw new TypeError("fetch failed");
       }),
     );
-    expect(await sendTemplateMessage(config, message)).toMatchObject({
+    expect(await send()).toMatchObject({
       kind: "network",
       retryable: true,
     });
@@ -416,7 +468,7 @@ describe("sendTemplateMessage", () => {
 
   it("counts a 2xx whose body broke off as sent, so it isn't sent twice", async () => {
     stubBrokenBody(200);
-    expect(await sendTemplateMessage(config, message)).toEqual({
+    expect(await send()).toEqual({
       kind: "ok",
       status: 200,
       body: null,
@@ -425,7 +477,8 @@ describe("sendTemplateMessage", () => {
 
   it("doesn't pass off a broken 2xx body as an empty answer to other requests", async () => {
     stubBrokenBody(200);
-    expect(await ycloudRequest(config, "GET", "/webhookEndpoints?limit=100")).toMatchObject({
+    const request = ycloudRequest(config, "GET", "/webhookEndpoints?limit=100", Schema.Unknown);
+    expect(await Effect.runPromise(Effect.flip(request))).toMatchObject({
       kind: "unreadable",
       status: 200,
     });
@@ -433,20 +486,46 @@ describe("sendTemplateMessage", () => {
 
   it("decides on the status alone when an error's body broke off", async () => {
     stubBrokenBody(503);
-    expect(await sendTemplateMessage(config, message)).toMatchObject({
+    expect(await send()).toMatchObject({
       kind: "error",
       status: 503,
       retryable: true,
     });
     stubBrokenBody(422);
-    expect(await sendTemplateMessage(config, message)).toMatchObject({
+    expect(await send()).toMatchObject({
       kind: "error",
       status: 422,
       retryable: false,
     });
   });
 
-  it("gives up on a body that stalls", async () => {
+  it("fails setup on an invalid list but never resends an accepted message", async () => {
+    const fetchMock = stubFetch(200, { unrelated: true });
+    const request = ycloudRequest(config, "GET", "/webhookEndpoints", Schema.Struct({
+      items: Schema.Array(Schema.Unknown),
+    }));
+    expect(await Effect.runPromise(Effect.flip(request))).toMatchObject({ kind: "unreadable" });
+    fetchMock.mockResolvedValueOnce(new Response("invalid json"));
+    expect(await send()).toEqual({ kind: "ok", status: 200, body: null });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("aborts an unanswered send at the deadline without retrying it here", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn((_url: string, _init: RequestInit) => new Promise<Response>(() => {}));
+      vi.stubGlobal("fetch", fetchMock);
+      const result = send();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await result).toMatchObject({ kind: "network", retryable: true });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][1].signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([200, 422, 503])("keeps HTTP %i when the body stalls", async (status) => {
     vi.useFakeTimers();
     try {
       vi.stubGlobal(
@@ -459,12 +538,16 @@ describe("sendTemplateMessage", () => {
               );
             },
           });
-          return new Response(stream, { status: 503 });
+          return new Response(stream, { status });
         }),
       );
-      const result = sendTemplateMessage(config, message);
+      const result = send();
       await vi.advanceTimersByTimeAsync(15_000);
-      expect(await result).toMatchObject({ kind: "error", status: 503, retryable: true });
+      expect(await result).toMatchObject(
+        status === 200
+          ? { kind: "ok", status, body: null }
+          : { kind: "error", status, retryable: status === 503 },
+      );
     } finally {
       vi.useRealTimers();
     }

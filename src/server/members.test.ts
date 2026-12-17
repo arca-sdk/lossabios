@@ -7,6 +7,7 @@ import {
   listPendingMembers,
   normalizeEmail,
   removePendingMember,
+  run,
   type MembersApi,
 } from "./members.ts";
 
@@ -140,7 +141,7 @@ describe("addMemberByEmail", () => {
   it("adds the account with that address as a member", async () => {
     const { clerk, createOrganizationMembership } = fakeClerk();
     await expect(
-      addMemberByEmail(clerk, { organizationId: ORG, email: " Ana@Gmail.com" }),
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: " Ana@Gmail.com" })),
     ).resolves.toEqual({ status: "added", name: "Ana Pérez" });
     expect(createOrganizationMembership).toHaveBeenCalledWith({
       organizationId: ORG,
@@ -152,7 +153,7 @@ describe("addMemberByEmail", () => {
   it("names a nameless account by its address", async () => {
     const { clerk } = fakeClerk({ users: [user("user_x", "x@gmail.com")] });
     await expect(
-      addMemberByEmail(clerk, { organizationId: ORG, email: "x@gmail.com" }),
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "x@gmail.com" })),
     ).resolves.toEqual({ status: "added", name: "x@gmail.com" });
   });
 
@@ -161,7 +162,7 @@ describe("addMemberByEmail", () => {
       users: [],
     });
     await expect(
-      addMemberByEmail(clerk, { organizationId: ORG, email: "Nueva@Gmail.com" }),
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "Nueva@Gmail.com" })),
     ).resolves.toEqual({ status: "pending", email: "nueva@gmail.com" });
     expect(createOrganizationMembership).not.toHaveBeenCalled();
     expect(metadata()).toEqual({
@@ -176,7 +177,7 @@ describe("addMemberByEmail", () => {
       pending: { "nueva@gmail.com": { addedAt: 1 } },
     });
     await expect(
-      addMemberByEmail(clerk, { organizationId: ORG, email: "nueva@gmail.com" }),
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "nueva@gmail.com" })),
     ).resolves.toEqual({ status: "pending", email: "nueva@gmail.com" });
     expect(metadata().pendingMembers).toEqual({ "nueva@gmail.com": { addedAt: 1 } });
   });
@@ -185,7 +186,7 @@ describe("addMemberByEmail", () => {
     const { clerk, metadata } = fakeClerk({
       pending: { "ana@gmail.com": { addedAt: 1 }, "otro@gmail.com": { addedAt: 2 } },
     });
-    await addMemberByEmail(clerk, { organizationId: ORG, email: "ana@gmail.com" });
+    await run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@gmail.com" }));
     expect(metadata().pendingMembers).toEqual({ "otro@gmail.com": { addedAt: 2 } });
   });
 
@@ -194,7 +195,7 @@ describe("addMemberByEmail", () => {
       users: [user("user_x", "ana@gmail.com", { verified: false })],
     });
     await expect(
-      addMemberByEmail(clerk, { organizationId: ORG, email: "ana@gmail.com" }),
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@gmail.com" })),
     ).resolves.toEqual({ status: "pending", email: "ana@gmail.com" });
     expect(createOrganizationMembership).not.toHaveBeenCalled();
   });
@@ -205,7 +206,7 @@ describe("addMemberByEmail", () => {
       createError: clerkError("organization_membership_quota_exceeded"),
     });
     await expect(
-      addMemberByEmail(clerk, { organizationId: ORG, email: "ana@gmail.com" }),
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@gmail.com" })),
     ).resolves.toEqual({ status: "limit_reached" });
     expect(metadata().pendingMembers).toEqual({ "ana@gmail.com": { addedAt: 1 } });
   });
@@ -216,7 +217,7 @@ describe("addMemberByEmail", () => {
       updateError: new TypeError("Failed to fetch"),
     });
     await expect(
-      addMemberByEmail(clerk, { organizationId: ORG, email: "ana@gmail.com" }),
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@gmail.com" })),
     ).rejects.toThrow("Failed to fetch");
     expect(createOrganizationMembership).not.toHaveBeenCalled();
   });
@@ -237,14 +238,14 @@ describe("addMemberByEmail", () => {
         "otro@gmail.com": { addedAt: 3 },
       },
     });
-    await addMemberByEmail(clerk, { organizationId: ORG, email: "ana@gmail.com" });
+    await run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@gmail.com" }));
     expect(metadata().pendingMembers).toEqual({ "otro@gmail.com": { addedAt: 3 } });
   });
 
   it("asks Clerk nothing for an invalid address", async () => {
     const { clerk } = fakeClerk();
     await expect(
-      addMemberByEmail(clerk, { organizationId: ORG, email: "ana" }),
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana" })),
     ).resolves.toEqual({ status: "invalid_email" });
     expect(clerk.users.getUserList).not.toHaveBeenCalled();
   });
@@ -254,7 +255,7 @@ describe("addMemberByEmail", () => {
       createError: clerkError("already_a_member_in_organization"),
     });
     await expect(
-      addMemberByEmail(clerk, { organizationId: ORG, email: "ana@gmail.com" }),
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@gmail.com" })),
     ).resolves.toEqual({ status: "already_member", name: "Ana Pérez" });
   });
 
@@ -263,7 +264,7 @@ describe("addMemberByEmail", () => {
       createError: clerkError("organization_membership_quota_exceeded"),
     });
     await expect(
-      addMemberByEmail(clerk, { organizationId: ORG, email: "ana@gmail.com" }),
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@gmail.com" })),
     ).resolves.toEqual({ status: "limit_reached" });
   });
 
@@ -271,7 +272,7 @@ describe("addMemberByEmail", () => {
     const offline = new TypeError("Failed to fetch");
     const { clerk } = fakeClerk({ createError: offline });
     await expect(
-      addMemberByEmail(clerk, { organizationId: ORG, email: "ana@gmail.com" }),
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@gmail.com" })),
     ).rejects.toBe(offline);
   });
 });
@@ -285,7 +286,7 @@ describe("listPendingMembers", () => {
         "a@gmail.com": { addedAt: 10 },
       },
     });
-    await expect(listPendingMembers(clerk, ORG)).resolves.toEqual([
+    await expect(run(clerk, listPendingMembers(ORG))).resolves.toEqual([
       { email: "a@gmail.com", addedAt: 10 },
       { email: "b@gmail.com", addedAt: 20 },
     ]);
@@ -293,7 +294,7 @@ describe("listPendingMembers", () => {
 
   it("is empty for an organization that never had any", async () => {
     const { clerk } = fakeClerk();
-    await expect(listPendingMembers(clerk, ORG)).resolves.toEqual([]);
+    await expect(run(clerk, listPendingMembers(ORG))).resolves.toEqual([]);
   });
 });
 
@@ -302,7 +303,7 @@ describe("removePendingMember", () => {
     const { clerk, metadata } = fakeClerk({
       pending: { "a@gmail.com": { addedAt: 10 }, "b@gmail.com": { addedAt: 20 } },
     });
-    await removePendingMember(clerk, { organizationId: ORG, email: "A@gmail.com" });
+    await run(clerk, removePendingMember({ organizationId: ORG, email: "A@gmail.com" }));
     expect(metadata()).toEqual({
       unrelated: "kept",
       pendingMembers: { "b@gmail.com": { addedAt: 20 } },
@@ -319,7 +320,7 @@ describe("claimPendingMembership", () => {
       pending: { "nueva@gmail.com": { addedAt: 1 } },
     });
     await expect(
-      claimPendingMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
+      run(clerk, claimPendingMembership({ organizationId: ORG, userId: "user_nueva" })),
     ).resolves.toEqual({ joined: true });
     expect(createOrganizationMembership).toHaveBeenCalledWith({
       organizationId: ORG,
@@ -335,7 +336,7 @@ describe("claimPendingMembership", () => {
       pending: { "nueva@gmail.com": { addedAt: 1 } },
     });
     await expect(
-      claimPendingMembership(clerk, { organizationId: ORG, userId: "user_x" }),
+      run(clerk, claimPendingMembership({ organizationId: ORG, userId: "user_x" })),
     ).resolves.toEqual({ joined: false });
     expect(createOrganizationMembership).not.toHaveBeenCalled();
   });
@@ -346,7 +347,7 @@ describe("claimPendingMembership", () => {
       pending: { "nueva@gmail.com": { addedAt: 1 } },
     });
     await expect(
-      claimPendingMembership(clerk, { organizationId: ORG, userId: "user_ana" }),
+      run(clerk, claimPendingMembership({ organizationId: ORG, userId: "user_ana" })),
     ).resolves.toEqual({ joined: false });
     expect(createOrganizationMembership).not.toHaveBeenCalled();
   });
@@ -354,7 +355,7 @@ describe("claimPendingMembership", () => {
   it("doesn't look the user up when nobody is pending", async () => {
     const { clerk, getUser } = fakeClerk({ users: [nueva] });
     await expect(
-      claimPendingMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
+      run(clerk, claimPendingMembership({ organizationId: ORG, userId: "user_nueva" })),
     ).resolves.toEqual({ joined: false });
     expect(getUser).not.toHaveBeenCalled();
   });
@@ -366,7 +367,7 @@ describe("claimPendingMembership", () => {
       createError: clerkError("organization_membership_quota_exceeded"),
     });
     await expect(
-      claimPendingMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
+      run(clerk, claimPendingMembership({ organizationId: ORG, userId: "user_nueva" })),
     ).resolves.toEqual({ joined: false });
     expect(metadata().pendingMembers).toEqual({ "nueva@gmail.com": { addedAt: 1 } });
   });
@@ -379,7 +380,7 @@ describe("claimPendingMembership", () => {
       updateError: new TypeError("Failed to fetch"),
     });
     await expect(
-      claimPendingMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
+      run(clerk, claimPendingMembership({ organizationId: ORG, userId: "user_nueva" })),
     ).rejects.toThrow("Failed to fetch");
     expect(createOrganizationMembership).not.toHaveBeenCalled();
   });
@@ -391,7 +392,7 @@ describe("claimPendingMembership", () => {
       createError: new TypeError("Failed to fetch"),
     });
     await expect(
-      claimPendingMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
+      run(clerk, claimPendingMembership({ organizationId: ORG, userId: "user_nueva" })),
     ).rejects.toThrow("Failed to fetch");
     expect(metadata().pendingMembers).toEqual({});
   });
@@ -403,7 +404,7 @@ describe("claimPendingMembership", () => {
       createError: clerkError("already_a_member_in_organization"),
     });
     await expect(
-      claimPendingMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
+      run(clerk, claimPendingMembership({ organizationId: ORG, userId: "user_nueva" })),
     ).resolves.toEqual({ joined: true });
     expect(metadata().pendingMembers).toEqual({});
   });
@@ -418,21 +419,21 @@ describe("checkMembership", () => {
       pending: { "nueva@gmail.com": { addedAt: 1 } },
     });
     await expect(
-      checkMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
+      run(clerk, checkMembership({ organizationId: ORG, userId: "user_nueva" })),
     ).resolves.toBe(true);
   });
 
   it("recognizes someone the owner added directly", async () => {
     const { clerk } = fakeClerk({ users: [nueva], members: ["user_nueva"] });
     await expect(
-      checkMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
+      run(clerk, checkMembership({ organizationId: ORG, userId: "user_nueva" })),
     ).resolves.toBe(true);
   });
 
   it("says no for someone neither pending nor added", async () => {
     const { clerk } = fakeClerk({ users: [nueva] });
     await expect(
-      checkMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
+      run(clerk, checkMembership({ organizationId: ORG, userId: "user_nueva" })),
     ).resolves.toBe(false);
   });
 
@@ -442,7 +443,7 @@ describe("checkMembership", () => {
       new TypeError("Failed to fetch"),
     );
     await expect(
-      checkMembership(clerk, { organizationId: ORG, userId: "user_nueva" }),
+      run(clerk, checkMembership({ organizationId: ORG, userId: "user_nueva" })),
     ).rejects.toThrow("Failed to fetch");
   });
 });
