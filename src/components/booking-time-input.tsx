@@ -134,7 +134,7 @@ export function BookingTimeInput({
               setInvalid(false);
             }}
             onKeyDown={(event) => {
-              if (event.key === "Enter") {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 applyCustomTime();
               }

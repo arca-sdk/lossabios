@@ -38,6 +38,8 @@ it("keeps a custom booking time until a valid replacement is confirmed", async (
   expect(onValueChange).not.toHaveBeenCalled();
 
   fireEvent.change(custom, { target: { value: "1415" } });
+  // Enter may confirm an IME candidate before it confirms the time.
+  expect(fireEvent.keyDown(custom, { key: "Enter", isComposing: true })).toBe(true);
   expect(onValueChange).not.toHaveBeenCalled();
   fireEvent.keyDown(custom, { key: "Enter" });
   expect(onValueChange).toHaveBeenCalledWith("14:15");
