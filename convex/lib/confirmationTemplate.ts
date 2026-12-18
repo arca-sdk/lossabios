@@ -48,8 +48,9 @@ const CLOSING =
 /** The URL button under the text; its link ends in the booking's token. */
 export const CANCEL_BUTTON_TEXT = "Cancelar reserva";
 export const CANCEL_BUTTON_URL = `${CANCEL_LINK_BASE}{{1}}`;
-/** Sample link Meta reviewers see; real tokens are 43 characters. */
-export const CANCEL_BUTTON_EXAMPLE = `${CANCEL_LINK_BASE}x7Qk3J9vTq2LwP0mZr5sYb8NcHd4UeFg6AiKoBtVnMa`;
+/** For Meta's template previews only. Customer links use newCancelToken(). */
+export const EXAMPLE_LINK_TOKEN = "example_".padEnd(43, "0");
+export const CANCEL_BUTTON_EXAMPLE = `${CANCEL_LINK_BASE}${EXAMPLE_LINK_TOKEN}`;
 
 export const CONFIRMATION_TEMPLATE_BODY = [GREETING, "", ...DETAILS, "", CLOSING].join("\n");
 export const CONFIRMATION_WITH_NOTES_TEMPLATE_BODY = [

@@ -33,7 +33,7 @@ function user(
   };
 }
 
-const ana = user("user_ana", "ana@gmail.com", { name: ["Ana", "Pérez"] });
+const ana = user("user_ana", "ana@example.com", { name: ["Ana", "Pérez"] });
 
 /** Clerk's deep merge of metadata: objects merge, `null` deletes a key. */
 function mergePatch(target: unknown, patch: unknown): unknown {
@@ -126,14 +126,14 @@ afterEach(() => {
 
 describe("normalizeEmail", () => {
   it("trims and lowercases", () => {
-    expect(normalizeEmail("  Ana.Perez@Gmail.com ")).toBe("ana.perez@gmail.com");
+    expect(normalizeEmail("  Ana.Perez@Example.com ")).toBe("ana.perez@example.com");
   });
 
   it("refuses what can't be an address", () => {
     expect(normalizeEmail("")).toBeNull();
     expect(normalizeEmail("ana")).toBeNull();
-    expect(normalizeEmail("ana@gmail")).toBeNull();
-    expect(normalizeEmail("ana perez@gmail.com")).toBeNull();
+    expect(normalizeEmail("ana@example")).toBeNull();
+    expect(normalizeEmail("ana perez@example.com")).toBeNull();
   });
 });
 
@@ -141,7 +141,7 @@ describe("addMemberByEmail", () => {
   it("adds the account with that address as a member", async () => {
     const { clerk, createOrganizationMembership } = fakeClerk();
     await expect(
-      run(clerk, addMemberByEmail({ organizationId: ORG, email: " Ana@Gmail.com" })),
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: " Ana@Example.com" })),
     ).resolves.toEqual({ status: "added", name: "Ana Pérez" });
     expect(createOrganizationMembership).toHaveBeenCalledWith({
       organizationId: ORG,
@@ -151,10 +151,10 @@ describe("addMemberByEmail", () => {
   });
 
   it("names a nameless account by its address", async () => {
-    const { clerk } = fakeClerk({ users: [user("user_x", "x@gmail.com")] });
+    const { clerk } = fakeClerk({ users: [user("user_x", "x@example.com")] });
     await expect(
-      run(clerk, addMemberByEmail({ organizationId: ORG, email: "x@gmail.com" })),
-    ).resolves.toEqual({ status: "added", name: "x@gmail.com" });
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "x@example.com" })),
+    ).resolves.toEqual({ status: "added", name: "x@example.com" });
   });
 
   it("leaves someone without an account pending", async () => {
@@ -162,62 +162,62 @@ describe("addMemberByEmail", () => {
       users: [],
     });
     await expect(
-      run(clerk, addMemberByEmail({ organizationId: ORG, email: "Nueva@Gmail.com" })),
-    ).resolves.toEqual({ status: "pending", email: "nueva@gmail.com" });
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "Nueva@Example.com" })),
+    ).resolves.toEqual({ status: "pending", email: "nueva@example.com" });
     expect(createOrganizationMembership).not.toHaveBeenCalled();
     expect(metadata()).toEqual({
       unrelated: "kept",
-      pendingMembers: { "nueva@gmail.com": { addedAt: Date.now() } },
+      pendingMembers: { "nueva@example.com": { addedAt: Date.now() } },
     });
   });
 
   it("keeps the first date when the same address is added again", async () => {
     const { clerk, metadata } = fakeClerk({
       users: [],
-      pending: { "nueva@gmail.com": { addedAt: 1 } },
+      pending: { "nueva@example.com": { addedAt: 1 } },
     });
     await expect(
-      run(clerk, addMemberByEmail({ organizationId: ORG, email: "nueva@gmail.com" })),
-    ).resolves.toEqual({ status: "pending", email: "nueva@gmail.com" });
-    expect(metadata().pendingMembers).toEqual({ "nueva@gmail.com": { addedAt: 1 } });
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "nueva@example.com" })),
+    ).resolves.toEqual({ status: "pending", email: "nueva@example.com" });
+    expect(metadata().pendingMembers).toEqual({ "nueva@example.com": { addedAt: 1 } });
   });
 
   it("clears a pending entry once the account exists", async () => {
     const { clerk, metadata } = fakeClerk({
-      pending: { "ana@gmail.com": { addedAt: 1 }, "otro@gmail.com": { addedAt: 2 } },
+      pending: { "ana@example.com": { addedAt: 1 }, "otro@example.com": { addedAt: 2 } },
     });
-    await run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@gmail.com" }));
-    expect(metadata().pendingMembers).toEqual({ "otro@gmail.com": { addedAt: 2 } });
+    await run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@example.com" }));
+    expect(metadata().pendingMembers).toEqual({ "otro@example.com": { addedAt: 2 } });
   });
 
   it("leaves the address pending when only an unverified account has it", async () => {
     const { clerk, createOrganizationMembership } = fakeClerk({
-      users: [user("user_x", "ana@gmail.com", { verified: false })],
+      users: [user("user_x", "ana@example.com", { verified: false })],
     });
     await expect(
-      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@gmail.com" })),
-    ).resolves.toEqual({ status: "pending", email: "ana@gmail.com" });
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@example.com" })),
+    ).resolves.toEqual({ status: "pending", email: "ana@example.com" });
     expect(createOrganizationMembership).not.toHaveBeenCalled();
   });
 
   it("keeps a pending address as it was when the team is full", async () => {
     const { clerk, metadata } = fakeClerk({
-      pending: { "ana@gmail.com": { addedAt: 1 } },
+      pending: { "ana@example.com": { addedAt: 1 } },
       createError: clerkError("organization_membership_quota_exceeded"),
     });
     await expect(
-      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@gmail.com" })),
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@example.com" })),
     ).resolves.toEqual({ status: "limit_reached" });
-    expect(metadata().pendingMembers).toEqual({ "ana@gmail.com": { addedAt: 1 } });
+    expect(metadata().pendingMembers).toEqual({ "ana@example.com": { addedAt: 1 } });
   });
 
   it("adds nobody whose pending address couldn't be cleared", async () => {
     const { clerk, createOrganizationMembership } = fakeClerk({
-      pending: { "ana@gmail.com": { addedAt: 1 } },
+      pending: { "ana@example.com": { addedAt: 1 } },
       updateError: new TypeError("Failed to fetch"),
     });
     await expect(
-      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@gmail.com" })),
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@example.com" })),
     ).rejects.toThrow("Failed to fetch");
     expect(createOrganizationMembership).not.toHaveBeenCalled();
   });
@@ -226,20 +226,20 @@ describe("addMemberByEmail", () => {
     const both: FakeUser = {
       ...ana,
       emailAddresses: [
-        { emailAddress: "ana@gmail.com", verification: { status: "verified" } },
-        { emailAddress: "ana@trabajo.com", verification: { status: "verified" } },
+        { emailAddress: "ana@example.com", verification: { status: "verified" } },
+        { emailAddress: "ana@example.org", verification: { status: "verified" } },
       ],
     };
     const { clerk, metadata } = fakeClerk({
       users: [both],
       pending: {
-        "ana@gmail.com": { addedAt: 1 },
-        "ana@trabajo.com": { addedAt: 2 },
-        "otro@gmail.com": { addedAt: 3 },
+        "ana@example.com": { addedAt: 1 },
+        "ana@example.org": { addedAt: 2 },
+        "otro@example.com": { addedAt: 3 },
       },
     });
-    await run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@gmail.com" }));
-    expect(metadata().pendingMembers).toEqual({ "otro@gmail.com": { addedAt: 3 } });
+    await run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@example.com" }));
+    expect(metadata().pendingMembers).toEqual({ "otro@example.com": { addedAt: 3 } });
   });
 
   it("asks Clerk nothing for an invalid address", async () => {
@@ -255,7 +255,7 @@ describe("addMemberByEmail", () => {
       createError: clerkError("already_a_member_in_organization"),
     });
     await expect(
-      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@gmail.com" })),
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@example.com" })),
     ).resolves.toEqual({ status: "already_member", name: "Ana Pérez" });
   });
 
@@ -264,7 +264,7 @@ describe("addMemberByEmail", () => {
       createError: clerkError("organization_membership_quota_exceeded"),
     });
     await expect(
-      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@gmail.com" })),
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@example.com" })),
     ).resolves.toEqual({ status: "limit_reached" });
   });
 
@@ -272,7 +272,7 @@ describe("addMemberByEmail", () => {
     const offline = new TypeError("Failed to fetch");
     const { clerk } = fakeClerk({ createError: offline });
     await expect(
-      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@gmail.com" })),
+      run(clerk, addMemberByEmail({ organizationId: ORG, email: "ana@example.com" })),
     ).rejects.toBe(offline);
   });
 });
@@ -281,14 +281,14 @@ describe("listPendingMembers", () => {
   it("lists them oldest first, skipping removed leftovers", async () => {
     const { clerk } = fakeClerk({
       pending: {
-        "b@gmail.com": { addedAt: 20 },
-        "gone@gmail.com": null,
-        "a@gmail.com": { addedAt: 10 },
+        "b@example.com": { addedAt: 20 },
+        "gone@example.com": null,
+        "a@example.com": { addedAt: 10 },
       },
     });
     await expect(run(clerk, listPendingMembers(ORG))).resolves.toEqual([
-      { email: "a@gmail.com", addedAt: 10 },
-      { email: "b@gmail.com", addedAt: 20 },
+      { email: "a@example.com", addedAt: 10 },
+      { email: "b@example.com", addedAt: 20 },
     ]);
   });
 
@@ -301,23 +301,23 @@ describe("listPendingMembers", () => {
 describe("removePendingMember", () => {
   it("takes only that address off the list", async () => {
     const { clerk, metadata } = fakeClerk({
-      pending: { "a@gmail.com": { addedAt: 10 }, "b@gmail.com": { addedAt: 20 } },
+      pending: { "a@example.com": { addedAt: 10 }, "b@example.com": { addedAt: 20 } },
     });
-    await run(clerk, removePendingMember({ organizationId: ORG, email: "A@gmail.com" }));
+    await run(clerk, removePendingMember({ organizationId: ORG, email: "A@example.com" }));
     expect(metadata()).toEqual({
       unrelated: "kept",
-      pendingMembers: { "b@gmail.com": { addedAt: 20 } },
+      pendingMembers: { "b@example.com": { addedAt: 20 } },
     });
   });
 });
 
 describe("claimPendingMembership", () => {
-  const nueva = user("user_nueva", "Nueva@Gmail.com");
+  const nueva = user("user_nueva", "Nueva@Example.com");
 
   it("joins someone whose verified address is pending", async () => {
     const { clerk, createOrganizationMembership, metadata } = fakeClerk({
       users: [nueva],
-      pending: { "nueva@gmail.com": { addedAt: 1 } },
+      pending: { "nueva@example.com": { addedAt: 1 } },
     });
     await expect(
       run(clerk, claimPendingMembership({ organizationId: ORG, userId: "user_nueva" })),
@@ -332,8 +332,8 @@ describe("claimPendingMembership", () => {
 
   it("ignores an address that isn't verified", async () => {
     const { clerk, createOrganizationMembership } = fakeClerk({
-      users: [user("user_x", "nueva@gmail.com", { verified: false })],
-      pending: { "nueva@gmail.com": { addedAt: 1 } },
+      users: [user("user_x", "nueva@example.com", { verified: false })],
+      pending: { "nueva@example.com": { addedAt: 1 } },
     });
     await expect(
       run(clerk, claimPendingMembership({ organizationId: ORG, userId: "user_x" })),
@@ -344,7 +344,7 @@ describe("claimPendingMembership", () => {
   it("leaves anyone else out", async () => {
     const { clerk, createOrganizationMembership } = fakeClerk({
       users: [ana],
-      pending: { "nueva@gmail.com": { addedAt: 1 } },
+      pending: { "nueva@example.com": { addedAt: 1 } },
     });
     await expect(
       run(clerk, claimPendingMembership({ organizationId: ORG, userId: "user_ana" })),
@@ -363,20 +363,20 @@ describe("claimPendingMembership", () => {
   it("keeps them pending while the team is full", async () => {
     const { clerk, metadata } = fakeClerk({
       users: [nueva],
-      pending: { "nueva@gmail.com": { addedAt: 1 } },
+      pending: { "nueva@example.com": { addedAt: 1 } },
       createError: clerkError("organization_membership_quota_exceeded"),
     });
     await expect(
       run(clerk, claimPendingMembership({ organizationId: ORG, userId: "user_nueva" })),
     ).resolves.toEqual({ joined: false });
-    expect(metadata().pendingMembers).toEqual({ "nueva@gmail.com": { addedAt: 1 } });
+    expect(metadata().pendingMembers).toEqual({ "nueva@example.com": { addedAt: 1 } });
   });
 
   it("joins nobody whose pending address couldn't be cleared", async () => {
     // Otherwise a member removed later could rejoin by signing in again.
     const { clerk, createOrganizationMembership } = fakeClerk({
       users: [nueva],
-      pending: { "nueva@gmail.com": { addedAt: 1 } },
+      pending: { "nueva@example.com": { addedAt: 1 } },
       updateError: new TypeError("Failed to fetch"),
     });
     await expect(
@@ -388,7 +388,7 @@ describe("claimPendingMembership", () => {
   it("leaves them out, not pending, when joining fails", async () => {
     const { clerk, metadata } = fakeClerk({
       users: [nueva],
-      pending: { "nueva@gmail.com": { addedAt: 1 } },
+      pending: { "nueva@example.com": { addedAt: 1 } },
       createError: new TypeError("Failed to fetch"),
     });
     await expect(
@@ -400,7 +400,7 @@ describe("claimPendingMembership", () => {
   it("counts someone added meanwhile as joined", async () => {
     const { clerk, metadata } = fakeClerk({
       users: [nueva],
-      pending: { "nueva@gmail.com": { addedAt: 1 } },
+      pending: { "nueva@example.com": { addedAt: 1 } },
       createError: clerkError("already_a_member_in_organization"),
     });
     await expect(
@@ -411,12 +411,12 @@ describe("claimPendingMembership", () => {
 });
 
 describe("checkMembership", () => {
-  const nueva = user("user_nueva", "nueva@gmail.com");
+  const nueva = user("user_nueva", "nueva@example.com");
 
   it("joins someone pending and says they are in", async () => {
     const { clerk } = fakeClerk({
       users: [nueva],
-      pending: { "nueva@gmail.com": { addedAt: 1 } },
+      pending: { "nueva@example.com": { addedAt: 1 } },
     });
     await expect(
       run(clerk, checkMembership({ organizationId: ORG, userId: "user_nueva" })),

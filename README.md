@@ -1,6 +1,49 @@
-Welcome to your new TanStack Start app! 
+# Los Sabios
 
-# Reservations with WhatsApp confirmation
+The website and staff tools for Los Sabios, a restaurant in Buenos Aires.
+Guests can browse the menu, reserve a table and order Christmas take-away.
+Staff manage the menu, bookings, closures and orders in `/admin`.
+
+Built with TanStack Start, React, Tailwind CSS, Convex and Clerk.
+
+## Getting started
+
+Use Node.js 26 and pnpm 10. If you use nvm, run `nvm install` in the project
+root. You can run the same checks as CI without any service credentials.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm test
+```
+
+To run the site, follow [Setting up Convex and Clerk](#setting-up-convex-and-clerk)
+with your own development accounts. Use [`.env.example`](.env.example) as a
+reference for `.env.local`. Run `pnpm dev` for development and `pnpm build`
+for a production build.
+
+- [Reservations and WhatsApp](#reservations-with-whatsapp-confirmation)
+- [Menu and notices](#the-menu-and-the-notices)
+- [Christmas orders](#christmas-take-away-orders) and [Mercado Pago](#setting-up-mercado-pago)
+- [Deployment](#deploy-vercel) and [monitoring](#monitoring)
+- [License and credits](#license-and-credits)
+
+## Contributing
+
+Start from `origin/dev` and target `dev` in pull requests. Run the checks
+above before submitting changes.
+
+Use fictional customer details and test accounts. Keep credentials, database
+exports, private order and cancellation links, and screenshots with customer
+data out of commits, issues and pull requests. Treat all `VITE_` variables as
+public. For a private security report, use GitHub's **Report a vulnerability**
+option when available.
+
+If you deploy a fork, replace the restaurant's branding, address, map links,
+WhatsApp number and domain. Check the fixed links in the WhatsApp templates
+and the payment return URL before sending messages or taking payments.
+
+## Reservations with WhatsApp confirmation
 
 `/reserva` books the table directly. The booking is stored in Convex
 (`reservations` table), the customer sees a confirmation right away, and a
@@ -74,7 +117,7 @@ WhatsApp confirmation is optional (ticked by default). It never repeats the
 notes, which are for the staff. The admin marks these bookings as added by
 the staff.
 
-## Local development
+### Local development
 
 `pnpm dev` (see *Setting up Convex and Clerk* below; the Convex deployment
 needs `CLERK_FRONTEND_API_URL` and `RESTAURANT_ORG_ID` even for the public
@@ -91,7 +134,7 @@ maps as separate files (`vite.config.ts`), so a page opened from another
 device (a phone over Tailscale, say) downloads about 2 MB instead of 17 MB
 before it responds. The browser's DevTools still find those maps.
 
-## Going live
+### Going live
 
 1. **Deploy** as described in *Deploy (Vercel)* below, so production has its
    own Convex deployment.
@@ -136,13 +179,13 @@ Abuse limits (in `convex/reservations.ts`): 3 bookings per phone number per
 24 h and 40 bookings per hour overall; above that the form asks the customer
 to write on WhatsApp.
 
-# The menu and the notices
+## The menu and the notices
 
 The staff change what `/menu` shows in **Menú** (`/admin/menu`) and the
 notices at the top of the public pages in **Avisos** (`/admin/avisos`),
 without a deploy. Both live in Convex.
 
-## The menu
+### The menu
 
 `/admin/menu` edits the whole menu: the buffet's price for each service of
 each weekday (by the kilo, all you can eat with an optional take-away price
@@ -236,7 +279,7 @@ expiration and the live query still bring the new menu. Other hosts and
 | `src/server/menu-photos.ts` | Where a flavor's uploaded photo goes in Vercel Blob, and which photos may be deleted; `src/server/functions.ts` has the server functions. |
 | `src/lib/menu-photo-upload.ts`, `src/lib/image.ts` | Shrinking a photo in the browser and uploading it to Vercel Blob. |
 
-## Notices
+### Notices
 
 A notice is a line of text shown at the top of every public page from one
 day to another, both included: a late opening, a lunch closed for an event…
@@ -258,7 +301,7 @@ cookies), so the prerendered pages don't hold notices: each page asks
 | `src/routes/admin._authed._admin.avisos.tsx` | /admin/avisos. |
 | `src/components/promo-banner.tsx` | Shows promos and live staff notices together. |
 
-# Christmas take-away orders
+## Christmas take-away orders
 
 `/navidad` takes orders of the Christmas menu to pick up at the restaurant:
 three combos (sushi, the Taiwanese menu and a picada), each also in a vegan
@@ -450,17 +493,17 @@ per hour overall. The dates live in
 `convex/lib/christmasPickup.ts` (`PICKUP_DATE`, `ORDERS_LAST_DATE`), and the
 form says when orders close; after that `/navidad` says orders are over.
 
-## Setting up Mercado Pago
+### Setting up Mercado Pago
 
 1. In [Mercado Pago Developers](https://www.mercadopago.com.ar/developers/panel/app),
    signed in with the restaurant's account, create an application for
    **Checkout Pro**.
-2. **Test first**: in the application's test credentials, copy the access
-   token and set it on the deployment you test with:
-   `npx convex env set MERCADOPAGO_ACCESS_TOKEN APP_USR-…`. Pay from the
-   test buyer account (in an incognito window) with a test card, e.g. Visa
-   4509 9535 6623 3704, CVV 123, expiry 11/30, holder name `APRO` (approved)
-   or `OTHE` (rejected).
+2. **Test first.** On your test deployment, run
+   `npx convex env set MERCADOPAGO_ACCESS_TOKEN` and enter the application's
+   test token at the prompt to keep it out of shell history. Sign in as the
+   test buyer in a private window and use
+   [Mercado Pago's test cards](https://www.mercadopago.com.ar/developers/es/docs/checkout-pro-orders/integration-test/test-purchase-with-card)
+   to simulate an approved payment (`APRO`) and a rejection (`OTHE`).
 3. **Webhook** (production deployment): in the application → Webhooks →
    Configurar notificaciones, set the production URL to
    `https://<deployment>.convex.site/webhooks/mercadopago`, tick **Order
@@ -490,8 +533,8 @@ else does without the webhook.
 The test credentials of a Checkout Pro application are the production
 credentials of a `TestApp-…` application that Mercado Pago creates in the
 test seller account. Paying as a guest with a test card needs the e-mail of
-the test buyer account (`test_user_<number>@testuser.com`); with any other,
-Mercado Pago rejects the payment because only one side is a test account.
+the test buyer account. With any other email, Mercado Pago rejects the
+payment because only one side is a test account.
 
 | Convex env var | Required | Default |
 | --- | --- | --- |
@@ -499,74 +542,10 @@ Mercado Pago rejects the payment because only one side is a test account.
 | `MERCADOPAGO_WEBHOOK_SECRET` | recommended | none: notifications are accepted unsigned (they can't mark anything paid by themselves) |
 | `SITE_URL` | no | `https://lossabios.com.ar` (where Mercado Pago sends the customer back, and the /menu a menu save has rendered again) |
 
-
-# Getting Started
-
-Use Node.js 26 and pnpm 10. If you use nvm, run `nvm install` in the project
-root to select the version in `.nvmrc`.
-
-```bash
-pnpm install
-pnpm dev
-```
-
-# Building For Production
-
-To build this application for production:
-
-```bash
-pnpm build
-```
-
-## Testing
-
-This project uses [Vitest](https://vitest.dev/) for testing. You can run the tests with:
-
-```bash
-pnpm test
-```
-
-## Where we use Effect
-
-Effect 4 coordinates work that can fail or needs cleanup. Import the modules
-you use directly, for example `import * as Effect from "effect/Effect"`.
-Compose operations with `Effect.fn` or `Effect.gen` and run them where a
-Convex action, server function or browser callback needs a Promise.
-
-- `convex/lib/httpClient.ts` gives each request one deadline, including the
-  response body. YCloud and Mercado Pago decode replies with Effect Schema.
-  A lost body after a successful WhatsApp send still counts as acceptance.
-- Convex schedules retries for messages and payments. Each WhatsApp attempt
-  checks the booking or payment again before sending. The browser uses an
-  Effect schedule for Clerk token retries and wakes up on reconnect.
-- `src/server/members.ts` supplies the Clerk client per request. Tests supply
-  a fake client to the same membership operations.
-- `src/lib/image.ts` releases the original bitmap as soon as drawing finishes.
-- `src/lib/with-timeout.ts` lets the order form stop waiting while Convex
-  can still return a saved order later.
-
-Keep pure booking and pricing rules as ordinary functions. Convex owns
-transactional reads and writes, and TanStack Query owns the UI query cache.
-
-## Styling
-
-This project uses [Tailwind CSS](https://tailwindcss.com/) for styling.
-
-### Removing Tailwind CSS
-
-If you prefer not to use Tailwind CSS:
-
-1. Remove the demo pages in `src/routes/demo/`
-2. Replace the Tailwind import in `src/styles.css` with your own styles
-3. Remove `tailwindcss()` from the plugins array in `vite.config.ts`
-4. Uninstall the packages: `pnpm add @tailwindcss/vite tailwindcss --dev`
-
-
 ## Setting up Convex and Clerk
 
-Data lives in Convex; the staff sign in to `/admin` with Clerk. The pattern
-(organization = owner of every row, roles, route guards) follows
-new-arca-sdk's `apps/pos`.
+Data lives in Convex. Staff sign in to `/admin` with Clerk. The restaurant's
+Clerk organization determines which records staff can access.
 
 1. `pnpm dev` runs `convex dev` and `vite dev` together. The first run creates
    the local Convex deployment and writes `VITE_CONVEX_URL` to `.env.local`.
@@ -632,7 +611,11 @@ new-arca-sdk's `apps/pos`.
   admin's route guard asks Convex the same (`convex/access.ts`) before
   rendering, so that account only ever sees a "Sin acceso" page.
 
-### Worktrees
+## Worktrees
+
+Use this setup only for trusted branches. When reviewing an external
+contribution, use a separate checkout with synthetic data and no access to
+your regular development credentials.
 
 `pnpm worktree:setup` (run inside a git worktree) copies `.env.local` and the
 local Convex deployment from the main checkout, and gives the worktree its own
@@ -645,7 +628,7 @@ it as the project's setup script (import it once from the scripts menu, under
 "From t3.json"). The thread's agent waits for it to finish, so it never starts
 in a worktree that has no `node_modules` or `.env.local` yet.
 
-### Branches
+## Branches
 
 - `dev` is the default branch and holds the nightly builds. Every pull
   request targets `dev`.
@@ -654,7 +637,7 @@ in a worktree that has no `node_modules` or `.env.local` yet.
   targeting `main` unless it comes from this repository's `dev` branch.
   A passing check verifies the source only. Use the workflow to release.
 
-### Release to production
+## Release to production
 
 1. Check the latest commit on `dev` and wait for its push CI run to pass.
 2. Open **Actions → Release to production → Run workflow**, select `dev`,
@@ -668,10 +651,11 @@ the selected commit, nothing changes. If the branches diverge, GitHub rejects
 the update. Reconcile the production changes through a PR to `dev` before
 retrying. Never force-push a release.
 
-#### Protecting main
+### Protecting main
 
 Without enforced branch rules, a writer can still push or merge directly
-despite a failed check. When private repository rulesets are available:
+despite a failed check. To enforce the release process on GitHub, configure
+branch rules and a dedicated release app.
 
 1. Create a dedicated GitHub App with repository **Contents → Read and write**
    and install it only on this repository.
@@ -688,7 +672,7 @@ despite a failed check. When private repository rulesets are available:
 5. Protect `dev` with required PRs and the `check` status check. Review
    changes to release automation before merging them.
 
-### Deploy (Vercel)
+## Deploy (Vercel)
 
 - Build command:
   `npx convex deploy --cmd 'pnpm build' --cmd-url-env-var-name VITE_CONVEX_URL`,
@@ -714,7 +698,7 @@ despite a failed check. When private repository rulesets are available:
   request. A preview reads its own Convex deployment's menu:
   `DEFAULT_MENU`, unless someone saved one there.
 
-### Monitoring
+## Monitoring
 
 Errors go to Sentry, visits to PostHog, page load speed to Vercel Speed
 Insights. Sentry and PostHog stay off until their keys are set, so a local dev
@@ -765,13 +749,11 @@ server and the tests send nothing.
   They never keep request headers or bodies, whatever the project's settings
   say.
 
-### CI
+## CI
 
-`.github/workflows/ci.yml` runs on every pull request and on pushes to `dev`
-and `main`: `pnpm install --frozen-lockfile` with pnpm 10 (the one Vercel
-installs with), then `pnpm typecheck` once package.json has that script, and
-`pnpm test`. It needs no secrets or env vars because `vite build` is left to
-Vercel, which builds every pull request.
+`.github/workflows/ci.yml` runs on pull requests and pushes to `dev` and
+`main`. It runs the [getting started checks](#getting-started) without
+secrets. Vercel handles preview builds for trusted branches.
 
 Those preview builds run `convex deploy` with a preview deploy key, which
 claims a Convex preview deployment named after the branch.
@@ -783,155 +765,40 @@ of the team that owns the `lossabios` project. The same script runs by hand
 with `pnpm convex:delete-previews <branch ...> [--dry-run]`; it only ever
 deletes this project's previews.
 
+## Where we use Effect
 
-## Routing
+Effect 4 coordinates work that can fail or needs cleanup. Import the modules
+you use directly, for example `import * as Effect from "effect/Effect"`.
+Compose operations with `Effect.fn` or `Effect.gen` and run them where a
+Convex action, server function or browser callback needs a Promise.
 
-This project uses [TanStack Router](https://tanstack.com/router) with file-based routing. Routes are managed as files in `src/routes`.
+- `convex/lib/httpClient.ts` gives each request one deadline, including the
+  response body. YCloud and Mercado Pago decode replies with Effect Schema.
+  A lost body after a successful WhatsApp send still counts as acceptance.
+- Convex schedules retries for messages and payments. Each WhatsApp attempt
+  checks the booking or payment again before sending. The browser uses an
+  Effect schedule for Clerk token retries and wakes up on reconnect.
+- `src/server/members.ts` supplies the Clerk client per request. Tests supply
+  a fake client to the same membership operations.
+- `src/lib/image.ts` releases the original bitmap as soon as drawing finishes.
+- `src/lib/with-timeout.ts` lets the order form stop waiting while Convex
+  can still return a saved order later.
 
-### Adding A Route
+Keep pure booking and pricing rules as ordinary functions. Convex owns
+transactional reads and writes, and TanStack Query owns the UI query cache.
 
-To add a new route to your application just add a new file in the `./src/routes` directory.
+## License and credits
 
-TanStack will automatically generate the content of the route file for you.
+The source code and documentation are available under the [MIT License](LICENSE).
+The same license covers the following upstream work included here.
 
-Now that you have two routes you can use a `Link` component to navigate between them.
+- [TanStack starter](https://github.com/TanStack/cli) — Copyright (c) 2021-present Tanner Linsley
+- [shadcn/ui](https://github.com/shadcn-ui/ui) components in `src/components/ui` — Copyright (c) 2023 shadcn
 
-### Adding Links
+The [Convex editor rules](.cursorrules) come from
+[awesome-cursorrules](https://github.com/PatrickJS/awesome-cursorrules/blob/main/LICENSE)
+under CC0 1.0. Dependencies retain their own licenses.
 
-To use SPA (Single Page Application) navigation you will need to import the `Link` component from `@tanstack/react-router`.
-
-```tsx
-import { Link } from "@tanstack/react-router";
-```
-
-Then anywhere in your JSX you can use it like so:
-
-```tsx
-<Link to="/about">About</Link>
-```
-
-This will create a link that will navigate to the `/about` route.
-
-More information on the `Link` component can be found in the [Link documentation](https://tanstack.com/router/v1/docs/framework/react/api/router/linkComponent).
-
-### Using A Layout
-
-In the File Based Routing setup the layout is located in `src/routes/__root.tsx`. Anything you add to the root route will appear in all the routes. The route content will appear in the JSX where you render `{children}` in the `shellComponent`.
-
-Here is an example layout that includes a header:
-
-```tsx
-import { HeadContent, Scripts, createRootRoute } from '@tanstack/react-router'
-
-export const Route = createRootRoute({
-  head: () => ({
-    meta: [
-      { charSet: 'utf-8' },
-      { name: 'viewport', content: 'width=device-width, initial-scale=1' },
-      { title: 'My App' },
-    ],
-  }),
-  shellComponent: ({ children }) => (
-    <html lang="en">
-      <head>
-        <HeadContent />
-      </head>
-      <body>
-        <header>
-          <nav>
-            <Link to="/">Home</Link>
-            <Link to="/about">About</Link>
-          </nav>
-        </header>
-        {children}
-        <Scripts />
-      </body>
-    </html>
-  ),
-})
-```
-
-More information on layouts can be found in the [Layouts documentation](https://tanstack.com/router/latest/docs/framework/react/guide/routing-concepts#layouts).
-
-## Server Functions
-
-TanStack Start provides server functions that allow you to write server-side code that seamlessly integrates with your client components.
-
-```tsx
-import { createServerFn } from '@tanstack/react-start'
-
-const getServerTime = createServerFn({
-  method: 'GET',
-}).handler(async () => {
-  return new Date().toISOString()
-})
-
-// Use in a component
-function MyComponent() {
-  const [time, setTime] = useState('')
-  
-  useEffect(() => {
-    getServerTime().then(setTime)
-  }, [])
-  
-  return <div>Server time: {time}</div>
-}
-```
-
-## API Routes
-
-You can create API routes by using the `server` property in your route definitions:
-
-```tsx
-import { createFileRoute } from '@tanstack/react-router'
-import { json } from '@tanstack/react-start'
-
-export const Route = createFileRoute('/api/hello')({
-  server: {
-    handlers: {
-      GET: () => json({ message: 'Hello, World!' }),
-    },
-  },
-})
-```
-
-## Data Fetching
-
-There are multiple ways to fetch data in your application. You can use TanStack Query to fetch data from a server. But you can also use the `loader` functionality built into TanStack Router to load the data for a route before it's rendered.
-
-For example:
-
-```tsx
-import { createFileRoute } from '@tanstack/react-router'
-
-export const Route = createFileRoute('/people')({
-  loader: async () => {
-    const response = await fetch('https://swapi.dev/api/people')
-    return response.json()
-  },
-  component: PeopleComponent,
-})
-
-function PeopleComponent() {
-  const data = Route.useLoaderData()
-  return (
-    <ul>
-      {data.results.map((person) => (
-        <li key={person.name}>{person.name}</li>
-      ))}
-    </ul>
-  )
-}
-```
-
-Loaders simplify your data fetching logic dramatically. Check out more information in the [Loader documentation](https://tanstack.com/router/latest/docs/framework/react/guide/data-loading#loader-parameters).
-
-# Demo files
-
-Files prefixed with `demo` can be safely deleted. They are there to provide a starting point for you to play around with the features you've installed.
-
-# Learn More
-
-You can learn more about all of the offerings from TanStack in the [TanStack documentation](https://tanstack.com).
-
-For TanStack Start specific documentation, visit [TanStack Start](https://tanstack.com/start).
+The MIT license for the code does not grant rights to the restaurant's
+branding, logos, artwork or product photos. Use your own assets or obtain
+permission from the rights holders.

@@ -112,7 +112,7 @@ function AddMemberCard({ onAdded }: { onAdded: () => void }) {
               required
               autoComplete="off"
               inputMode="email"
-              placeholder="nombre@gmail.com"
+              placeholder="nombre@example.com"
               value={email}
               onChange={(event) => {
                 setEmail(event.target.value);

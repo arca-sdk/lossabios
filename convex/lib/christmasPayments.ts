@@ -31,7 +31,7 @@ export type PaymentStatus = "unpaid" | "in_process" | "paid" | "rejected" | "ref
  * calls it an order (`lib/mercadoPago.ts`).
  */
 export type MercadoPagoCheckout = {
-  /** `ORD01J49MMW3SSBK5PSV3DFR32959`. */
+  /** `ORD01EXAMPLE00000000000000001`. */
   id: string;
   /**
    * Mercado Pago's own status: created, processing, processed, failed,

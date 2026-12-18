@@ -41,12 +41,14 @@ describe("cancelLinkState", () => {
   });
 });
 
+const token = "test-token_".padEnd(43, "0");
+
 describe("redactEventUrl", () => {
   it("hides the token of a cancel link", () => {
     expect(
       redactEventUrl({
         type: "pageview",
-        url: "https://lossabios.com.ar/reserva/cancelar/x7Qk3J9vTq2LwP0mZr5sYb8NcHd4UeFg6AiKoBtVnMa?utm=wa",
+        url: `https://lossabios.com.ar/reserva/cancelar/${token}?utm=wa`,
       }),
     ).toEqual({
       type: "pageview",
@@ -58,11 +60,11 @@ describe("redactEventUrl", () => {
     expect(
       redactEventUrl({
         type: "pageview",
-        url: "https://lossabios.com.ar/navidad/pedido/x7Qk3J9vTq2LwP0mZr5sYb8NcHd4UeFg6AiKoBtVnMa?order_id=ORD01J49MMW3SSBK5PSV3DFR32959",
+        url: `https://lossabios.com.ar/navidad/pedido/${token}?order_id=ORD01EXAMPLE00000000000000001`,
       }),
     ).toEqual({
       type: "pageview",
-      url: "https://lossabios.com.ar/navidad/pedido/[token]?order_id=ORD01J49MMW3SSBK5PSV3DFR32959",
+      url: "https://lossabios.com.ar/navidad/pedido/[token]?order_id=ORD01EXAMPLE00000000000000001",
     });
   });
 
@@ -75,8 +77,6 @@ describe("redactEventUrl", () => {
 });
 
 describe("redactPrivate", () => {
-  const token = "x7Qk3J9vTq2LwP0mZr5sYb8NcHd4UeFg6AiKoBtVnMa";
-
   it("hides every token in a text, not only in an address", () => {
     expect(
       redactPrivate(`Navigated from /reserva/cancelar/${token} to /navidad/pedido/${token}#pago`),

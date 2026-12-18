@@ -36,13 +36,13 @@ describe("verifyMercadoPagoSignature", () => {
   it("lowercases checkout ids, as Mercado Pago signs them, and leaves out missing parts", async () => {
     const { createHmac } = await import("node:crypto");
     const v1 = createHmac("sha256", SECRET)
-      .update("id:ord01jq4s4ky8hwq6na5pxb65b3d3;ts:1;")
+      .update("id:ord01example00000000000000002;ts:1;")
       .digest("hex");
     expect(
       await verifyMercadoPagoSignature({
         header: `ts=1,v1=${v1}`,
         requestId: null,
-        dataId: "ORD01JQ4S4KY8HWQ6NA5PXB65B3D3",
+        dataId: "ORD01EXAMPLE00000000000000002",
         secret: SECRET,
       }),
     ).toBe(true);
@@ -69,7 +69,7 @@ describe("verifyMercadoPagoSignature", () => {
   });
 });
 
-const CHECKOUT_ID = "ORD01J49MMW3SSBK5PSV3DFR32959";
+const CHECKOUT_ID = "ORD01EXAMPLE00000000000000001";
 const config = { accessToken: "APP_USR-token", siteUrl: "https://lossabios.com.ar" };
 
 /** Stubs `fetch` with one answer and returns the calls made. */
@@ -174,14 +174,14 @@ describe("createCheckout", () => {
 
   it("posts the order with its idempotency key and returns where to pay", async () => {
     const fetchMock = answer(201, {
-      id: "ORDTST01M8QN70AW0FHCMN89C739SJGS",
+      id: "ORDTST01EXAMPLE00000000000000001",
       status: "created",
       checkout_url: "https://www.mercadopago.com.ar/checkout/v1/redirect?order_id=ORDTST01",
     });
     expect(await createCheckout(config, body, "key-1")).toEqual({
       kind: "ok",
       value: {
-        id: "ORDTST01M8QN70AW0FHCMN89C739SJGS",
+        id: "ORDTST01EXAMPLE00000000000000001",
         checkoutUrl: "https://www.mercadopago.com.ar/checkout/v1/redirect?order_id=ORDTST01",
       },
     });
@@ -266,7 +266,7 @@ describe("fetchCheckout", () => {
   it("never asks for something that isn't a checkout id", async () => {
     const fetchMock = answer(200, {});
     expect(await fetchCheckout(config, "12/../users")).toEqual({ kind: "not_found" });
-    expect(await fetchCheckout(config, "1316423321")).toEqual({ kind: "not_found" });
+    expect(await fetchCheckout(config, "1234567890")).toEqual({ kind: "not_found" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
