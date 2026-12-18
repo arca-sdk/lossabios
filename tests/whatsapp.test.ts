@@ -334,7 +334,7 @@ describe("sendTemplateMessage", () => {
     externalId: "reservation_1",
     templateName: "confirmacion_reserva_notas_v2",
     parameters: ["Ana", "sábado 24/10/2026", "20:00", "4 personas", "Sin TACC"],
-    buttonParameter: "x7Qk3J9vTq2LwP0mZr5sYb8NcHd4UeFg6AiKoBtVnMa",
+    buttonParameter: "test_".padEnd(43, "0"),
   };
 
   const send = () => Effect.runPromise(sendTemplateMessage(config, message));

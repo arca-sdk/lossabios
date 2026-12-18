@@ -26,7 +26,7 @@
  */
 import { formatLine, formatPrice, type OrderLine } from "./christmasMenu";
 import { formatPickup, type Pickup } from "./christmasPickup";
-import { flattenNotes } from "./confirmationTemplate";
+import { EXAMPLE_LINK_TOKEN, flattenNotes } from "./confirmationTemplate";
 import { RESTAURANT_NAME } from "./reservationRules";
 
 export type OrderTemplate = {
@@ -80,7 +80,7 @@ export const ORDER_LINK_BASE = "https://lossabios.com.ar/navidad/pedido/";
 export const ORDER_BUTTON_TEXT = "Ver pedido";
 export const ORDER_BUTTON_URL = `${ORDER_LINK_BASE}{{1}}`;
 /** Sample link Meta reviewers see; real tokens are 43 characters. */
-export const ORDER_BUTTON_EXAMPLE = `${ORDER_LINK_BASE}x7Qk3J9vTq2LwP0mZr5sYb8NcHd4UeFg6AiKoBtVnMa`;
+export const ORDER_BUTTON_EXAMPLE = `${ORDER_LINK_BASE}${EXAMPLE_LINK_TOKEN}`;
 
 /** Components as YCloud's template API expects them. */
 export function orderTemplateComponents(t: OrderTemplate) {

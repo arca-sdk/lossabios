@@ -233,12 +233,12 @@ describe("refund runs", () => {
 
 describe("helpers", () => {
   it("only takes Mercado Pago's checkout ids", () => {
-    expect(isCheckoutId("ORD01J49MMW3SSBK5PSV3DFR32959")).toBe(true);
-    expect(isCheckoutId("ORDTST01M8QN70AW0FHCMN89C739SJGS")).toBe(true);
+    expect(isCheckoutId("ORD01EXAMPLE00000000000000001")).toBe(true);
+    expect(isCheckoutId("ORDTST01EXAMPLE00000000000000001")).toBe(true);
     expect(isCheckoutId("")).toBe(false);
-    expect(isCheckoutId("1316423321")).toBe(false);
+    expect(isCheckoutId("1234567890")).toBe(false);
     expect(isCheckoutId("ORD01/../users")).toBe(false);
-    expect(isCheckoutId("ord01j49mmw3ssbk5psv3dfr32959")).toBe(false);
+    expect(isCheckoutId("ord01example00000000000000001")).toBe(false);
   });
 
   it("knows which checkouts can't be paid any more", () => {
