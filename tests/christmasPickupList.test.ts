@@ -13,7 +13,7 @@ vi.mock("@convex-dev/react-query", () => ({
 
 afterEach(cleanup);
 
-it("shows the agreed time, total and pickup notes even with order details closed", () => {
+function renderPickup(paymentMethod: "mercadopago" | "transfer") {
   const client = new QueryClient();
   client.setQueryData(["orders"], [{
     _id: "order",
@@ -24,7 +24,7 @@ it("shows the agreed time, total and pickup notes even with order details closed
     pickup: { date: "2026-12-24", time: "16:30" },
     status: "active",
     paymentStatus: "paid",
-    paymentMethod: "mercadopago",
+    paymentMethod,
     lines: [{ combo: "sushi", quantity: 2, vegan: false }],
     total: 150000,
     notes: "Retira Valeria",
@@ -35,7 +35,19 @@ it("shows the agreed time, total and pickup notes even with order details closed
     client,
     children: createElement(Route.options.component!),
   }));
+}
 
+it.each([
+  ["mercadopago", "Pagado con Mercado Pago"],
+  ["transfer", "Pago manual recibido"],
+] as const)("identifies a paid %s order with details closed", (method, label) => {
+  renderPickup(method);
+  expect(screen.getByRole("button", { name: "Detalles", expanded: false })).toBeTruthy();
+  expect(screen.getByText(label)).toBeTruthy();
+});
+
+it("shows the agreed time, total and pickup notes even with order details closed", () => {
+  renderPickup("mercadopago");
   expect(screen.getByText("16:30").closest("h2")).toBeTruthy();
   expect(screen.getByText("$150.000")).toBeTruthy();
   expect(screen.getByText(/Retira Valeria/)).toBeTruthy();

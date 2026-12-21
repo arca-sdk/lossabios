@@ -191,7 +191,7 @@ export function paymentLabel(
 ): string {
   switch (status) {
     case "paid":
-      return method === "transfer" ? "Pago recibido" : "Pagado con Mercado Pago";
+      return method === "transfer" ? "Pago manual recibido" : "Pagado con Mercado Pago";
     case "unpaid":
       return method === "transfer" ? "Falta el pago" : "Sin pagar";
     case "in_process":
