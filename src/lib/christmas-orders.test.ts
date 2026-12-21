@@ -194,24 +194,25 @@ describe("adminPickupDays", () => {
 });
 
 describe("kitchenTotals", () => {
-  it("adds up each combo and version in menu order", () => {
-    expect(
-      kitchenTotals([
-        {
-          lines: [
-            { combo: "bombay", vegan: false, quantity: 1 },
-            { combo: "chino", vegan: false, quantity: 1 },
-          ],
-        },
-        {
-          lines: [
-            { combo: "chino", vegan: false, quantity: 2 },
-            { combo: "sushi", vegan: true, quantity: 1 },
-            { combo: "bombay", vegan: false, quantity: 2 },
-          ],
-        },
-      ]),
-    ).toEqual([
+  it("adds up each combo and version in menu order, excluding picked-up orders", () => {
+    const totals = kitchenTotals([
+      {
+        lines: [
+          { combo: "bombay", vegan: false, quantity: 1 },
+          { combo: "chino", vegan: false, quantity: 1 },
+        ],
+      },
+      {
+        lines: [
+          { combo: "chino", vegan: false, quantity: 2 },
+          { combo: "sushi", vegan: true, quantity: 1 },
+          { combo: "bombay", vegan: false, quantity: 2 },
+        ],
+      },
+      { pickedUpAt: 0, lines: order.lines },
+    ]);
+
+    expect(totals).toEqual([
       { name: "Menú navideño de sushi (versión vegana)", quantity: 1 },
       { name: "Menú navideño taiwanés", quantity: 3 },
       { name: "Sabia picada navideña", quantity: 3 },

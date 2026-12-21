@@ -354,6 +354,11 @@ paid message per order:
       template)
 ```
 
+The **Cocina** view at `/admin/navidad?vista=cocina` breaks down each day's
+**Para preparar** totals by pickup time, combo and version. Marking an order as
+picked up removes its quantities from the table. **Pedidos** shows the
+individual orders and pickup controls.
+
 Customers pay on the page with Mercado Pago only. One who didn't finish
 paying is listed in their pickup day's card, in a block above the pickup
 times ("N pedidos sin pagar en Mercado Pago") and out of what the kitchen

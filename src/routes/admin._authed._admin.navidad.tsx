@@ -9,12 +9,13 @@ import {
 } from "react";
 import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import { ConvexError } from "convex/values";
 import type { FunctionReturnType } from "convex/server";
-import { Ban, ChevronDown, Clock, Ellipsis, Plus } from "lucide-react";
+import { Ban, ChefHat, ChevronDown, ClipboardList, Clock, Ellipsis, Plus } from "lucide-react";
 
+import { ChristmasKitchen } from "@/components/christmas-kitchen";
 import {
   ChristmasOrderDialog,
   type AddedOrder,
@@ -68,6 +69,8 @@ import { formatWhatsappNumber } from "../../convex/lib/phone";
 import { restaurantNow } from "../../convex/lib/reservationRules";
 
 export const Route = createFileRoute("/admin/_authed/_admin/navidad")({
+  validateSearch: (search: Record<string, unknown>): { vista?: "cocina" } =>
+    search.vista === "cocina" ? { vista: "cocina" } : {},
   component: ChristmasOrdersPage,
 });
 
@@ -100,8 +103,12 @@ const PaymentMarked = createContext<{
   add: (id: Id<"christmasOrders">) => void;
 }>({ ids: new Set(), add: () => {} });
 
+const viewLinkClass =
+  "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-muted-foreground transition-colors hover:text-foreground data-[status=active]:bg-background data-[status=active]:text-foreground data-[status=active]:shadow-sm";
+
 /** The Christmas take-away orders from /navidad, and those the staff add. */
 function ChristmasOrdersPage() {
+  const kitchen = Route.useSearch().vista === "cocina";
   // Wait for Convex to have the Clerk token: asked before, `list` would
   // fail as signed out. "skip", not React Query's `enabled`: the Convex
   // adapter subscribes to every query it sees, enabled or not.
@@ -161,30 +168,65 @@ function ChristmasOrdersPage() {
           <h1 className="text-2xl font-semibold tracking-tight">
             Pedidos de Navidad
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Los pedidos para llevar de la página{" "}
-            <a href="/navidad" target="_blank" rel="noreferrer" className="underline underline-offset-4">
-              /navidad
-            </a>
-            , por día y horario de retiro. Se pagan con Mercado Pago; a quien
-            no terminó de pagar podés mandarle el link de pago por WhatsApp. Los que
-            tomás por WhatsApp o por teléfono agregalos con «Agregar pedido»:
-            se pagan por fuera de Mercado Pago y marcás el pago cuando llega.
-          </p>
+          {kitchen ? (
+            <p className="mt-1 text-sm text-muted-foreground">
+              Cantidades para preparar por horario de retiro. Los pedidos
+              retirados ya están descontados.
+            </p>
+          ) : (
+            <p className="mt-1 text-sm text-muted-foreground">
+              Los pedidos para llevar de la página{" "}
+              <a href="/navidad" target="_blank" rel="noreferrer" className="underline underline-offset-4">
+                /navidad
+              </a>
+              , por día y horario de retiro. Se pagan con Mercado Pago; a quien
+              no terminó de pagar podés mandarle el link de pago por WhatsApp. Los que
+              tomás por WhatsApp o por teléfono agregalos con «Agregar pedido»:
+              se pagan por fuera de Mercado Pago y marcás el pago cuando llega.
+            </p>
+          )}
         </div>
-        <Button
-          type="button"
-          onClick={() => {
-            setAdded(undefined);
-            setAdding(true);
-            setAddOpen(true);
-            setAddKey((key) => key + 1);
-          }}
-        >
-          <Plus />
-          Agregar pedido
-        </Button>
+        {!kitchen ? (
+          <Button
+            type="button"
+            onClick={() => {
+              setAdded(undefined);
+              setAdding(true);
+              setAddOpen(true);
+              setAddKey((key) => key + 1);
+            }}
+          >
+            <Plus />
+            Agregar pedido
+          </Button>
+        ) : null}
       </div>
+
+      <nav aria-label="Vista" className="flex w-fit gap-1 rounded-lg bg-muted p-1 text-sm">
+        <Link to="/admin/navidad" activeOptions={{ exact: true }} className={viewLinkClass}>
+          <ClipboardList className="size-4" aria-hidden />
+          Pedidos
+        </Link>
+        <Link
+          to="/admin/navidad"
+          search={{ vista: "cocina" }}
+          activeOptions={{ exact: true }}
+          className={viewLinkClass}
+        >
+          <ChefHat className="size-4" aria-hidden />
+          Cocina
+        </Link>
+      </nav>
+
+      {kitchen ? (
+        <p role="note" className="rounded-md bg-muted px-4 py-3 text-sm">
+          Algunos clientes pidieron cambios en sus pedidos. Antes de cocinar,{" "}
+          <Link to="/admin/navidad" className="font-medium underline underline-offset-4">
+            revisá las notas en la pestaña «Pedidos»
+          </Link>
+          .
+        </p>
+      ) : null}
 
       {adding ? (
         <ChristmasOrderDialog
@@ -199,7 +241,7 @@ function ChristmasOrdersPage() {
         />
       ) : null}
 
-      {addedNow ? <AddedAlert order={addedNow} /> : null}
+      {!kitchen && addedNow ? <AddedAlert order={addedNow} /> : null}
 
       {isError ? (
         <Alert variant="destructive">
@@ -210,6 +252,8 @@ function ChristmasOrdersPage() {
 
       {orders === undefined ? (
         <p className="text-sm text-muted-foreground">Cargando…</p>
+      ) : kitchen ? (
+        <ChristmasKitchen days={days} />
       ) : orders.length === 0 ? (
         <Card>
           <CardContent>
@@ -291,9 +335,7 @@ function OrderGroup({
   slots?: PickupDay<Order>["slots"];
   unpaid?: Order[];
 }) {
-  const totals = slots
-    ? kitchenTotals(orders.filter((order) => order.pickedUpAt === undefined))
-    : [];
+  const totals = slots ? kitchenTotals(orders) : [];
   return (
     // The default overflow-hidden would keep the time from sticking to the viewport.
     <Card className="overflow-clip">

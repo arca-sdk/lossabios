@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 import { createElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Route } from "@/routes/admin._authed._admin.navidad";
 
 vi.mock("convex/react", () => ({ useConvexAuth: () => ({ isAuthenticated: true }) }));
@@ -11,43 +17,63 @@ vi.mock("@convex-dev/react-query", () => ({
   useConvexMutation: () => vi.fn(),
 }));
 
-afterEach(cleanup);
+beforeEach(() => {
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+});
 
-function renderPickup(paymentMethod: "mercadopago" | "transfer") {
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const order = {
+  _id: "order",
+  _creationTime: Date.UTC(2026, 11, 10),
+  number: 14,
+  name: "Ana",
+  phone: "5491112345678",
+  pickup: { date: "2026-12-24", time: "16:30" },
+  status: "active",
+  paymentStatus: "paid",
+  paymentMethod: "mercadopago",
+  lines: [{ combo: "sushi", quantity: 2, vegan: false }],
+  total: 150000,
+  notes: "Retira Valeria",
+  whatsapp: { status: "read" },
+};
+
+async function renderPickup(
+  orders: Array<typeof order & { pickedUpAt?: number }>,
+  path = "/admin/navidad",
+) {
   const client = new QueryClient();
-  client.setQueryData(["orders"], [{
-    _id: "order",
-    _creationTime: Date.UTC(2026, 11, 10),
-    number: 14,
-    name: "Ana",
-    phone: "5491112345678",
-    pickup: { date: "2026-12-24", time: "16:30" },
-    status: "active",
-    paymentStatus: "paid",
-    paymentMethod,
-    lines: [{ combo: "sushi", quantity: 2, vegan: false }],
-    total: 150000,
-    notes: "Retira Valeria",
-    whatsapp: { status: "read" },
-  }]);
-
+  client.setQueryData(["orders"], orders);
+  // Mount just the Christmas route, without the authenticated layouts.
+  const root = createRootRoute();
+  Object.assign(Route.options, { getParentRoute: () => root, path: "/admin/navidad" });
+  const router = createRouter({
+    routeTree: root.addChildren([Route]),
+    history: createMemoryHistory({ initialEntries: [path] }),
+  });
+  await router.load();
   render(createElement(QueryClientProvider, {
     client,
-    children: createElement(Route.options.component!),
+    children: createElement(RouterProvider, { router }),
   }));
+  return client;
 }
 
 it.each([
   ["mercadopago", "Pagado con Mercado Pago"],
   ["transfer", "Pago manual recibido"],
-] as const)("identifies a paid %s order with details closed", (method, label) => {
-  renderPickup(method);
+] as const)("identifies a paid %s order with details closed", async (method, label) => {
+  await renderPickup([{ ...order, paymentMethod: method }]);
   expect(screen.getByRole("button", { name: "Detalles", expanded: false })).toBeTruthy();
   expect(screen.getByText(label)).toBeTruthy();
 });
 
-it("shows the agreed time, total and pickup notes even with order details closed", () => {
-  renderPickup("mercadopago");
+it("shows the agreed time, total and pickup notes even with order details closed", async () => {
+  await renderPickup([order]);
   expect(screen.getByText("16:30").closest("h2")).toBeTruthy();
   expect(screen.getByText("$150.000")).toBeTruthy();
   expect(screen.getByText(/Retira Valeria/)).toBeTruthy();
@@ -64,4 +90,91 @@ it("shows the agreed time, total and pickup notes even with order details closed
   expect(screen.getByText(/Retira Valeria/)).toBeTruthy();
   fireEvent.click(details);
   expect(screen.getByDisplayValue("Retira Luis")).toBeTruthy();
+});
+
+it("switches to quantities by pickup time and updates them as orders are picked up", async () => {
+  const client = await renderPickup([order]);
+  fireEvent.click(screen.getByRole("link", { name: "Cocina" }));
+  const table = await screen.findByRole("table", { name: "Retiro el jueves 24/12" });
+  expect(screen.queryByText(/Ana/)).toBeNull();
+  expect(screen.queryByText(/Retira Valeria/)).toBeNull();
+  expect(within(table).getByRole("rowheader", { name: "16:30" })).toBeTruthy();
+
+  client.setQueryData(["orders"], [{ ...order, pickedUpAt: Date.now() }]);
+  expect(await screen.findByText("No hay pedidos para preparar.")).toBeTruthy();
+  expect(screen.queryByRole("table")).toBeNull();
+  fireEvent.click(screen.getByRole("link", { name: "Pedidos" }));
+  expect(await screen.findByText("Marcar como no retirado")).toBeTruthy();
+});
+
+it("links the kitchen reminder to the notes in Pedidos", async () => {
+  await renderPickup([order], "/admin/navidad?vista=cocina");
+  const reminder = screen.getByRole("note");
+  expect(reminder.textContent).toContain("Algunos clientes pidieron cambios");
+  fireEvent.click(within(reminder).getByRole("link", { name: /revisá las notas/ }));
+  expect(await screen.findByText(/Retira Valeria/)).toBeTruthy();
+  expect(screen.queryByRole("note")).toBeNull();
+});
+
+it("keeps days and versions separate, counting only the orders to prepare", async () => {
+  const early = { date: "2026-12-24", time: "11:15" };
+  await renderPickup([
+    order,
+    { ...order, pickup: early, paymentMethod: "transfer", paymentStatus: "unpaid" },
+    {
+      ...order,
+      pickup: early,
+      lines: [
+        { combo: "sushi", quantity: 1, vegan: false },
+        { combo: "sushi", quantity: 2, vegan: true },
+      ],
+    },
+    { ...order, pickup: early, pickedUpAt: 123 },
+    { ...order, paymentStatus: "unpaid" },
+    { ...order, status: "cancelled" },
+    { ...order, pickup: { ...early, date: "2026-12-23" } },
+    { ...order, pickup: { ...early, date: "2026-12-22" }, pickedUpAt: 123 },
+  ], "/admin/navidad?vista=cocina");
+
+  const tables = screen.getAllByRole("table");
+  expect(tables).toHaveLength(2);
+  expect(tables[0].getAttribute("aria-label")).toBe("Retiro el miércoles 23/12");
+  const rows = within(tables[1]).getAllByRole<HTMLTableRowElement>("row");
+  const contents = rows.map((row) =>
+    Array.from(row.cells, (cell) => {
+      const items = within(cell).queryAllByRole("listitem");
+      return items.length ? items.map((item) => item.textContent) : cell.textContent;
+    }),
+  );
+  expect(contents).toEqual([
+    ["Retiro", "Detalle"],
+    ["11:15", ["3 × Menú navideño de sushi", "2 × Menú navideño de sushi (versión vegana)"]],
+    ["16:30", ["2 × Menú navideño de sushi"]],
+    ["Total", ["5 × Menú navideño de sushi", "2 × Menú navideño de sushi (versión vegana)"]],
+  ]);
+});
+
+it("shows the full menu names and vegan versions for each pickup and day", async () => {
+  await renderPickup([
+    {
+      ...order,
+      lines: [
+        { combo: "chino", quantity: 1, vegan: false },
+        { combo: "chino", quantity: 3, vegan: true },
+        { combo: "bombay", quantity: 2, vegan: false },
+        { combo: "bombay", quantity: 1, vegan: true },
+      ],
+    },
+  ], "/admin/navidad?vista=cocina");
+
+  const lists = screen.getAllByRole("list");
+  expect(lists).toHaveLength(2);
+  for (const list of lists) {
+    expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "1 × Menú navideño taiwanés",
+      "3 × Menú navideño taiwanés (versión vegana)",
+      "2 × Sabia picada navideña",
+      "1 × Sabia picada navideña (versión vegana)",
+    ]);
+  }
 });
