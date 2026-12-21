@@ -28,9 +28,10 @@ export function ChristmasOrderNotes({
     onSuccess: () => setDraft(undefined),
   });
 
+  const text = notes && <p className="whitespace-pre-wrap wrap-anywhere">Notas: {notes}</p>;
+  if (compact) return text;
+
   if (draft === undefined) {
-    const text = notes && <p className="whitespace-pre-wrap wrap-anywhere">Notas: {notes}</p>;
-    if (compact) return text;
     const Icon = notes ? Pencil : Plus;
     return (
       <div className="flex flex-wrap items-baseline gap-2 text-sm">

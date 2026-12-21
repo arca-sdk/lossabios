@@ -40,7 +40,16 @@ it("shows the agreed time, total and pickup notes even with order details closed
   expect(screen.getByText("$150.000")).toBeTruthy();
   expect(screen.getByText(/Retira Valeria/)).toBeTruthy();
   expect(screen.queryByText("Leída")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Detalles" }));
+  const details = screen.getByRole("button", { name: "Detalles" });
+  fireEvent.click(details);
   expect(screen.getByText("Leída")).toBeTruthy();
   expect(screen.getByText("$150.000")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Editar notas" }));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Retira Luis" } });
+  fireEvent.click(details);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getByText(/Retira Valeria/)).toBeTruthy();
+  fireEvent.click(details);
+  expect(screen.getByDisplayValue("Retira Luis")).toBeTruthy();
 });
