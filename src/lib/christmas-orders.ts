@@ -341,15 +341,6 @@ export function adminPickupDays<T extends { pickup: Pickup; number: number }>(
   return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/** "11:30 a 12:00 hs": the half hour a pickup slot starts. */
-export function formatSlot(time: string): string {
-  const clock = /^(\d{2}):(\d{2})$/.exec(time);
-  if (!clock) return `${time} hs`;
-  const end = Number(clock[1]) * 60 + Number(clock[2]) + 30;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${time} a ${pad(Math.floor(end / 60) % 24)}:${pad(end % 60)} hs`;
-}
-
 /**
  * How many of each combo and version `orders` add up to: what the kitchen
  * prepares. In menu order, the classic version before the vegan one.

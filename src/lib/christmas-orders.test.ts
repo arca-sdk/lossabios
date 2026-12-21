@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   adminPickupDays,
   cancelConsequence,
-  formatSlot,
   furthestStep,
   groupByPickup,
   kitchenTotals,
@@ -191,13 +190,6 @@ describe("adminPickupDays", () => {
 
   it("leaves a day without unpaid orders with none", () => {
     expect(adminPickupDays([at(1, "2026-12-24", "16:00")], [])[0].unpaid).toEqual([]);
-  });
-});
-
-describe("formatSlot", () => {
-  it("names the half hour the slot starts", () => {
-    expect(formatSlot("11:30")).toBe("11:30 a 12:00 hs");
-    expect(formatSlot("16:00")).toBe("16:00 a 16:30 hs");
   });
 });
 
