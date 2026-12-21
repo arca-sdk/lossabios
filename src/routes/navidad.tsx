@@ -339,27 +339,32 @@ function Navidad() {
           <Es>Menú navideño para llevar</Es>
           <Zh>聖誕外帶套餐</Zh>
         </h1>
-        <p
-          className={cn(
-            "mx-auto mt-3 max-w-lg text-sm sm:text-base",
-            brandAccent,
-          )}
-        >
-          <Es>
-            Elegí tus combos y pagá con Mercado Pago. Lo retirás el{" "}
-            {formatLongDate(PICKUP_DATE)}, {PICKUP_HOURS}, en{" "}
-            {RESTAURANT_ADDRESS}.
-          </Es>
-          <Zh>
-            選好套餐後以 Mercado Pago 付款，{formatLongDateZh(PICKUP_DATE)}{" "}
-            {PICKUP_HOURS_ZH} 到店取餐（{RESTAURANT_ADDRESS}）。
-          </Zh>
-        </p>
-        <p className={cn("mt-2 text-xs", brandAccent)}>
-          <Es>Pedidos hasta el {formatLongDate(ORDERS_LAST_DATE)}.</Es>
-          <Zh>預訂截止日：{formatLongDateZh(ORDERS_LAST_DATE)}</Zh>
-        </p>
-        {open && coupon && <CouponNotice />}
+        {/* Hide the prerendered instructions before React checks the cutoff. */}
+        {open && (
+          <div data-only="navidad">
+            <p
+              className={cn(
+                "mx-auto mt-3 max-w-lg text-sm sm:text-base",
+                brandAccent,
+              )}
+            >
+              <Es>
+                Elegí tus combos y pagá con Mercado Pago. Lo retirás el{" "}
+                {formatLongDate(PICKUP_DATE)}, {PICKUP_HOURS}, en{" "}
+                {RESTAURANT_ADDRESS}.
+              </Es>
+              <Zh>
+                選好套餐後以 Mercado Pago 付款，{formatLongDateZh(PICKUP_DATE)}{" "}
+                {PICKUP_HOURS_ZH} 到店取餐（{RESTAURANT_ADDRESS}）。
+              </Zh>
+            </p>
+            <p className={cn("mt-2 text-xs", brandAccent)}>
+              <Es>Pedidos hasta el {formatLongDate(ORDERS_LAST_DATE)}.</Es>
+              <Zh>預訂截止日：{formatLongDateZh(ORDERS_LAST_DATE)}</Zh>
+            </p>
+            {coupon && <CouponNotice />}
+          </div>
+        )}
       </header>
 
       {open ? <OrderForm /> : <OrdersClosed />}
@@ -399,15 +404,15 @@ function OrdersClosed() {
         </h2>
         <p className={cn("text-sm", brandAccent)}>
           <Es>
-            ¡Gracias a todos los que pidieron! Si necesitás algo para estas
-            fiestas,{" "}
+            ¡Gracias a todos los que pidieron! Si tenés alguna duda, necesitás
+            coordinar el retiro o querés modificar tu pedido,{" "}
             <WhatsappLink message="¡Hola! Quería consultar por el menú navideño.">
               escribinos por WhatsApp
             </WhatsappLink>
             .
           </Es>
           <Zh>
-            感謝大家的訂購！如有需要，歡迎
+            感謝大家的訂購！如果你有任何疑問、需要協調取餐時間或想修改訂單，請
             <WhatsappLink message="¡Hola! Quería consultar por el menú navideño.">
               透過 WhatsApp 與我們聯絡
             </WhatsappLink>
