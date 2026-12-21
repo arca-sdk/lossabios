@@ -498,7 +498,7 @@ function OrderRow({
         <div className="flex flex-wrap gap-1.5">
           {pickedUp ? <Badge className={toneClass.ok}>Entregado</Badge> : null}
           <Badge className={toneClass[PAYMENT_TONES[order.paymentStatus]]}>
-            {grouped && paid ? "Pagado" : paymentLabel(order.paymentMethod, order.paymentStatus)}
+            {paymentLabel(order.paymentMethod, order.paymentStatus)}
           </Badge>
         </div>
       </div>
@@ -517,8 +517,7 @@ function OrderRow({
       {showDetails ? (
         <div className="space-y-1 text-muted-foreground">
           <p>
-            {order.paymentMethod === "transfer" ? "Pago manual" : "Mercado Pago"}{" "}
-            ·{" "}
+            {!paid && (order.paymentMethod === "transfer" ? "Pago manual · " : "Mercado Pago · ")}
             <a
               href={customerChatUrl(order.phone)}
               target="_blank"

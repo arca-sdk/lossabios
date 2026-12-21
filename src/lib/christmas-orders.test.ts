@@ -59,7 +59,7 @@ describe("typedOrderMessage", () => {
 
 describe("paymentLabel", () => {
   it("names the way it was paid", () => {
-    expect(paymentLabel("transfer", "paid")).toBe("Pago recibido");
+    expect(paymentLabel("transfer", "paid")).toBe("Pago manual recibido");
     expect(paymentLabel("mercadopago", "paid")).toBe("Pagado con Mercado Pago");
     expect(paymentLabel("transfer", "unpaid")).toBe("Falta el pago");
   });
