@@ -13,7 +13,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import { ConvexError } from "convex/values";
 import type { FunctionReturnType } from "convex/server";
-import { Ban, ChevronDown, Plus } from "lucide-react";
+import { Ban, ChevronDown, Clock, Ellipsis, Plus } from "lucide-react";
 
 import {
   ChristmasOrderDialog,
@@ -46,7 +46,6 @@ import {
   addedOrderMessage,
   adminPickupDays,
   cancelConsequence,
-  formatSlot,
   kitchenTotals,
   orderStage,
   paymentLabel,
@@ -54,6 +53,7 @@ import {
   paymentReceivedMessage,
   type PickupDay,
 } from "@/lib/christmas-orders";
+import { formatDayMonth } from "@/lib/christmas-zh";
 import { cn } from "@/lib/utils";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -295,7 +295,8 @@ function OrderGroup({
     ? kitchenTotals(orders.filter((order) => order.pickedUpAt === undefined))
     : [];
   return (
-    <Card>
+    // The default overflow-hidden would keep the time from sticking to the viewport.
+    <Card className="overflow-clip">
       <CardHeader>
         <CardTitle>{title}</CardTitle>
         {totals.length > 0 ? (
@@ -316,7 +317,7 @@ function OrderGroup({
           <div className="flex flex-col gap-6">
             {unpaid.length > 0 ? <UnpaidOrders orders={unpaid} /> : null}
             {slots.map((slot) => (
-              <PickupSlot key={slot.time} time={slot.time} orders={slot.orders} />
+              <PickupSlot key={slot.time} orders={slot.orders} />
             ))}
           </div>
         ) : (
@@ -381,30 +382,37 @@ function UnpaidOrders({ orders }: { orders: Order[] }) {
   );
 }
 
-/** A day's orders for one half-hour slot, under its time. */
-function PickupSlot({ time, orders }: { time: string; orders: Order[] }) {
+/** Each nonempty group shares the exact pickup the customer or staff chose. */
+function PickupSlot({ orders }: { orders: Order[] }) {
+  const { date, time } = orders[0].pickup;
   const pickedUp = orders.filter((order) => order.pickedUpAt !== undefined).length;
-  const progress =
-    pickedUp === 0
-      ? ""
-      : pickedUp === orders.length
-        ? orders.length === 1
-          ? " · retirado"
-          : " · todos retirados"
-        : ` · ${pickedUp} ${pickedUp === 1 ? "retirado" : "retirados"}`;
   return (
-    <section className="flex flex-col">
-      <h2 className="flex flex-wrap items-baseline justify-between gap-x-3 border-b pb-2">
-        <span className="text-base font-semibold tabular-nums">{formatSlot(time)}</span>
-        <span className="text-sm text-muted-foreground">
-          {orders.length} {orders.length === 1 ? "pedido" : "pedidos"}
-          {progress}
+    <section>
+      <h2 className="sticky top-0 z-10 -mx-4 flex items-center justify-between gap-2 border-b bg-card px-4 py-2 tabular-nums">
+        <span className="flex items-center gap-2">
+          <Clock className="size-5" aria-hidden />
+          <span>
+            <span className="block text-xs text-muted-foreground">
+              Retiro · {formatDayMonth(date)}
+            </span>
+            <time dateTime={`${date}T${time}`} className="block text-2xl leading-7 font-semibold">
+              {time}
+            </time>
+          </span>
+        </span>
+        <span className="text-xs text-muted-foreground">
+          {pickedUp} de {orders.length} {orders.length === 1 ? "retirado" : "retirados"}
+          <span aria-hidden className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted">
+            <span
+              className="block h-full rounded-full bg-[#2f7a45]"
+              style={{ width: `${(pickedUp / orders.length) * 100}%` }}
+            />
+          </span>
         </span>
       </h2>
       <ul className="divide-y">
         {orders.map((order) => (
-          // The slot's heading says when they're picked up.
-          <OrderRow key={order._id} order={order} pickup="none" />
+          <OrderRow key={order._id} order={order} pickup="grouped" />
         ))}
       </ul>
     </section>
@@ -417,8 +425,11 @@ function OrderRow({
 }: {
   order: Order;
   /** How much of the pickup the row says: what its heading doesn't. */
-  pickup: "none" | "time" | "day";
+  pickup: "grouped" | "time" | "day";
 }) {
+  const grouped = pickup === "grouped";
+  const [expanded, setExpanded] = useState(false);
+  const showDetails = !grouped || expanded;
   const [editingPickup, setEditingPickup] = useState(false);
   const paymentMarked = useContext(PaymentMarked);
   const rowRef = useRef<HTMLLIElement>(null);
@@ -472,11 +483,11 @@ function OrderRow({
     });
 
   return (
-    <li ref={rowRef} className="flex flex-col gap-2 py-4">
+    <li ref={rowRef} className="flex scroll-mt-16 flex-col gap-2 py-3 wrap-anywhere">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="font-medium">
           #{order.number} · {order.name}
-          {pickup === "none" ? null : (
+          {grouped ? null : (
             <span className="font-normal text-muted-foreground">
               {pickup === "day"
                 ? ` · ${formatClosureDay(order.pickup.date)} ${order.pickup.time} hs`
@@ -487,38 +498,47 @@ function OrderRow({
         <div className="flex flex-wrap gap-1.5">
           {pickedUp ? <Badge className={toneClass.ok}>Entregado</Badge> : null}
           <Badge className={toneClass[PAYMENT_TONES[order.paymentStatus]]}>
-            {paymentLabel(order.paymentMethod, order.paymentStatus)}
+            {grouped && paid ? "Pagado" : paymentLabel(order.paymentMethod, order.paymentStatus)}
           </Badge>
         </div>
       </div>
 
-      <ul className="text-sm">
-        {order.lines.map((line) => (
-          <li key={`${line.combo}:${line.vegan}`}>{formatLine(line)}</li>
-        ))}
-      </ul>
-      <p className="text-sm text-muted-foreground">
-        {formatPrice(order.total)} ·{" "}
-        {order.paymentMethod === "transfer" ? "Pago manual" : "Mercado Pago"}{" "}
-        ·{" "}
-        <a
-          href={customerChatUrl(order.phone)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="underline underline-offset-4"
-        >
-          {formatWhatsappNumber(order.phone)}
-        </a>
-      </p>
-      <p className="text-sm text-muted-foreground">
-        {order.addedByStaff ? "Lo agregó el equipo" : "Pedido"}{" "}
-        {formatMoment(order._creationTime)}
-        {order.cancelledAt !== undefined
-          ? ` · cancelado ${formatMoment(order.cancelledAt)}`
-          : ""}
-      </p>
-      <ChristmasOrderNotes id={order._id} notes={order.notes} />
-      <WhatsappLine order={order} />
+      <div className="flex items-baseline justify-between gap-3">
+        <ul>
+          {order.lines.map((line) => (
+            <li key={`${line.combo}:${line.vegan}`}>{formatLine(line)}</li>
+          ))}
+        </ul>
+        <span className="shrink-0 font-medium tabular-nums">
+          <span className="sr-only">Total </span>
+          {formatPrice(order.total)}
+        </span>
+      </div>
+      {showDetails ? (
+        <div className="space-y-1 text-muted-foreground">
+          <p>
+            {order.paymentMethod === "transfer" ? "Pago manual" : "Mercado Pago"}{" "}
+            ·{" "}
+            <a
+              href={customerChatUrl(order.phone)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline underline-offset-4"
+            >
+              {formatWhatsappNumber(order.phone)}
+            </a>
+          </p>
+          <p>
+            {order.addedByStaff ? "Lo agregó el equipo" : "Pedido"}{" "}
+            {formatMoment(order._creationTime)}
+            {order.cancelledAt !== undefined
+              ? ` · cancelado ${formatMoment(order.cancelledAt)}`
+              : ""}
+          </p>
+        </div>
+      ) : null}
+      <ChristmasOrderNotes id={order._id} notes={order.notes} compact={!showDetails} />
+      <WhatsappLine order={order} compact={!showDetails} />
 
       <OrderWarnings order={order} />
       <RefundLine order={order} />
@@ -535,7 +555,7 @@ function OrderRow({
       ) : (
         // The order's next step as a button; what is done now and then
         // goes under «Más», the cancellation last and apart.
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-1.5 *:min-h-9">
           {active && unpaid && order.paymentMethod === "transfer" ? (
             <Button size="sm" disabled={run.isPending} onClick={markPaid}>
               Recibí el pago
@@ -566,6 +586,7 @@ function OrderRow({
           {active && paid ? (
             <Button
               size="sm"
+              className="max-[350px]:px-2"
               variant={pickedUp ? "outline" : "default"}
               disabled={run.isPending}
               onClick={() => run.mutate(() => setPickedUp({ id: order._id, pickedUp: !pickedUp }))}
@@ -588,13 +609,31 @@ function OrderRow({
               Restaurar
             </Button>
           ) : null}
+          {grouped ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="max-[350px]:px-2"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              Detalles
+              <ChevronDown className={cn("max-[350px]:hidden", expanded && "rotate-180")} aria-hidden />
+            </Button>
+          ) : null}
           <DropdownMenu>
             <DropdownMenuTrigger
               disabled={run.isPending}
-              render={<Button size="sm" variant="outline" />}
+              aria-label="Más"
+              render={<Button size={grouped ? "icon-sm" : "sm"} variant="outline" />}
             >
-              Más
-              <ChevronDown aria-hidden />
+              {grouped ? (
+                <Ellipsis aria-hidden />
+              ) : (
+                <>
+                  Más <ChevronDown aria-hidden />
+                </>
+              )}
             </DropdownMenuTrigger>
             <DropdownMenuContent className="w-auto min-w-48 [&_[role=menuitem]]:py-2">
               <DropdownMenuLinkItem
@@ -740,11 +779,12 @@ const CONFIRMATION_DETAILS: Record<WhatsappStatus, string> = {
  * bookings have in /admin. One that didn't arrive is in red, with the chat
  * to confirm the order by hand.
  */
-function WhatsappLine({ order }: { order: Order }) {
+function WhatsappLine({ order, compact }: { order: Order; compact: boolean }) {
   const message = order.whatsapp;
   if (!message) return null;
   const problem =
     message.status === "failed" || message.status === "not_configured";
+  if (compact && !problem) return null;
   // What the typed message says must still be true.
   const confirmable =
     problem && order.status === "active" && order.paymentStatus === "paid";
