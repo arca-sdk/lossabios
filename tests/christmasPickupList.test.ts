@@ -198,6 +198,35 @@ it("disables the CSV export when there are no orders", async () => {
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Exportar CSV" }).disabled).toBe(true);
 });
 
+async function downloadCsv(name: string | RegExp, menu?: string) {
+  fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+  const item = await screen.findByRole("menuitem", { name });
+  const createUrl = vi.fn((_file: Blob) => "blob:orders");
+  const revokeUrl = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = createUrl;
+    static revokeObjectURL = revokeUrl;
+  });
+  vi.useFakeTimers();
+  try {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    fireEvent.click(item);
+    const prefix = menu ? `pedidos-navidad-${menu}` : "pedidos-navidad";
+    expect(click.mock.contexts[0]).toMatchObject({
+      download: expect.stringMatching(new RegExp(`^${prefix}-\\d{4}-\\d{2}-\\d{2}\\.csv$`)),
+      href: "blob:orders",
+    });
+    const file = createUrl.mock.calls[0][0];
+    expect(file.type).toBe("text/csv;charset=utf-8");
+    vi.advanceTimersByTime(1000);
+    expect(revokeUrl).toHaveBeenCalledWith("blob:orders");
+    return file.text();
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+}
+
 it("downloads all orders by pickup with one row per order and quantities by version", async () => {
   const mixed = {
     ...order,
@@ -226,40 +255,88 @@ it("downloads all orders by pickup with one row per order and quantities by vers
   };
   await renderPickup([mixed, unpaid, { ...order, _id: "cancelled", number: 16, status: "cancelled" }]);
 
-  const createUrl = vi.fn((_file: Blob) => "blob:orders");
-  const revokeUrl = vi.fn();
-  vi.stubGlobal("URL", class extends URL {
-    static createObjectURL = createUrl;
-    static revokeObjectURL = revokeUrl;
-  });
-  vi.useFakeTimers();
-  try {
-    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
-    expect(click.mock.contexts[0]).toMatchObject({
-      download: expect.stringMatching(/^pedidos-navidad-\d{4}-\d{2}-\d{2}\.csv$/),
-      href: "blob:orders",
-    });
-    const file = createUrl.mock.calls[0][0];
-    expect(file.type).toBe("text/csv;charset=utf-8");
-    const csv = await file.text();
-    expect(csv).not.toContain("private-link");
-    const [header, first, second, third, end] = csv.split("\r\n");
-    expect(header).toContain("Menú navideño taiwanés (versión vegana)");
-    expect(first).toContain(`15,"Sin pagar en Mercado Pago","2026-12-24","15:00","'=1+1"`);
-    expect(first).toContain(`"' @contacto"`);
-    expect(second).toContain(`14,"Entregado","2026-12-24","16:30","Gómez, ""Ana""","'+5491112345678",2,0,0,1,0,0`);
-    expect(second).toContain('"Sin sal\n不要加鹽","Sí",400000,"Manual","Pago manual recibido",1');
-    expect(second).toContain('"Equipo","2026-12-09 21:00"');
-    expect(second).toContain('"2026-12-24 16:35"');
-    expect(third).toContain('16,"Cancelado"');
-    expect(third).toContain('"No",150000');
-    expect(third).toContain('"/navidad"');
-    expect(end).toBe("");
-    vi.advanceTimersByTime(1000);
-    expect(revokeUrl).toHaveBeenCalledWith("blob:orders");
-  } finally {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-  }
+  const csv = await downloadCsv("Todos los pedidos");
+  expect(csv).not.toContain("private-link");
+  const [header, first, second, third, end] = csv.split("\r\n");
+  expect(header).toBe([
+    '"Pedido","Hora de retiro","Nombre","WhatsApp"',
+    '"Menú navideño de sushi","Menú navideño de sushi (versión vegana)"',
+    '"Menú navideño taiwanés","Menú navideño taiwanés (versión vegana)"',
+    '"Sabia picada navideña","Sabia picada navideña (versión vegana)"',
+    '"Notas","Voucher 2x1","Total (ARS)","Medio de pago","Estado del pago"',
+  ].join(","));
+  expect(first).toContain(`15,"15:00","'=1+1"`);
+  expect(first).toContain(`"' @contacto"`);
+  expect(second).toBe(
+    `14,"16:30","Gómez, ""Ana""","'+5491112345678",2,0,0,1,0,0,` +
+    '"Sin sal\n不要加鹽","Sí",400000,"Manual","Pago manual recibido"',
+  );
+  expect(third).toContain('16,"16:30","Ana"');
+  expect(third).toContain('"No",150000');
+  expect(end).toBe("");
+});
+
+it.each([
+  ["Menú navideño de sushi", "sushi", "2,1", 225000],
+  ["Menú navideño taiwanés", "taiwanes", "0,1", 250000],
+  ["Sabia picada navideña", "sabia-picada", "2,0", 150000],
+] as const)("exports only matching orders and both versions of %s", async (name, file, quantities, subtotal) => {
+  const mixed = {
+    ...order,
+    lines: [
+      ...order.lines,
+      { combo: "sushi", quantity: 1, vegan: true },
+      { combo: "chino", quantity: 1, vegan: true },
+      { combo: "bombay", quantity: 2, vegan: false },
+    ],
+    total: 625000,
+  };
+  const unrelated = {
+    ...order,
+    _id: "other",
+    number: 15,
+    lines: [{ combo: file === "sushi" ? "bombay" : "sushi", quantity: 2, vegan: false }],
+  };
+  await renderPickup([mixed, unrelated]);
+
+  const csv = await downloadCsv(new RegExp(name), file);
+  const rows = csv.trimEnd().split("\r\n");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toBe([
+    '"Pedido","Hora de retiro","Nombre","WhatsApp"',
+    `"${name}","${name} (versión vegana)"`,
+    '"Notas","Voucher 2x1","Subtotal del menú (ARS)","Total del pedido (ARS)"',
+    '"Medio de pago","Estado del pago"',
+  ].join(","));
+  expect(rows[1]).toBe(
+    `14,"16:30","Ana","5491112345678",${quantities},"Retira Valeria","Sí",${subtotal},625000,` +
+    '"Mercado Pago","Pagado con Mercado Pago"',
+  );
+});
+
+it("disables menu exports without matches and shows the Taiwanese menu price", async () => {
+  await renderPickup([order]);
+  fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+  const taiwanese = await screen.findByRole("menuitem", { name: /taiwanés.*\$250\.000/ });
+  expect(taiwanese.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByRole("menuitem", { name: /Sabia picada/ }).getAttribute("aria-disabled")).toBe("true");
+});
+
+it("preserves recorded totals and leaves an unknown mixed-order subtotal blank", async () => {
+  await renderPickup([
+    { ...order, total: 120000 },
+    {
+      ...order,
+      _id: "mixed",
+      number: 15,
+      lines: [...order.lines, { combo: "bombay", quantity: 1, vegan: false }],
+      total: 195000,
+      status: "cancelled",
+    },
+  ]);
+  const csv = await downloadCsv(/sushi/, "sushi");
+  const [, single, mixed] = csv.split("\r\n");
+  expect(single).toContain('"Sí",120000,120000,');
+  expect(mixed).toContain('15,"16:30","Ana"');
+  expect(mixed).toContain('"No",,195000,');
 });
