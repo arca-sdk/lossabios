@@ -306,3 +306,8 @@ describe("the steps of /navidad", () => {
     expect(stepToShow("pago", "pago")).toBe("pago");
   });
 });
+
+it("omits the Los Sabios pickup address for other restaurants", () => {
+  expect(addedOrderMessage({ ...order, paid: false }, null)).not.toContain("Corrientes");
+  expect(paymentReceivedMessage(order, null)).not.toContain("Corrientes");
+});

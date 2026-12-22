@@ -1,7 +1,8 @@
+import { publicOrg } from "./restaurants";
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
+import { requireOrg, requireOrgId } from "./auth";
 import { normalizeNotice, validateNotice, type NoticeField } from "./lib/notices";
 import { restaurantNow } from "./lib/reservationRules";
 
@@ -26,9 +27,9 @@ const MAX_NOTICES = 50;
  * restaurant's calendar), for the banner. Public.
  */
 export const current = query({
-  args: { from: v.string() },
-  handler: async (ctx, { from }) => {
-    const orgId = restaurantOrgId();
+  args: { from: v.string(), slug: v.optional(v.string()) },
+  handler: async (ctx, { from, slug }) => {
+    const orgId = await publicOrg(ctx, slug);
     if (!orgId) return [];
     const rows = await ctx.db
       .query("notices")

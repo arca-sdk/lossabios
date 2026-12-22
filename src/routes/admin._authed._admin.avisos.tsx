@@ -66,6 +66,7 @@ function formatDays(startDate: string, endDate: string): string {
  * for an event, anything the customers should know for some days.
  */
 function NoticesPage() {
+  const { isPrimary } = Route.useRouteContext();
   const idPrefix = useId();
   const today = useMemo(() => restaurantNow().date, []);
 
@@ -150,10 +151,9 @@ function NoticesPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Avisos</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Un aviso aparece arriba de todo en el menú, las reservas y el resto
-          de la página, los días que elijas: un horario especial, un servicio
-          cerrado por un evento… Para dejar de tomar reservas de un día, usá
-          Cierres.
+          {isPrimary
+            ? "Los avisos aparecen en la parte superior de la página los días que elijas. Para dejar de tomar reservas de un día, usá Cierres."
+            : "Estos avisos aparecen en el sitio del restaurante durante los días que elijas."}
         </p>
       </div>
 
@@ -168,8 +168,7 @@ function NoticesPage() {
         <CardHeader>
           <CardTitle>{editing ? "Cambiar el aviso" : "Nuevo aviso"}</CardTitle>
           <CardDescription>
-            Se ven hasta dos mensajes de entrada, primero las promociones y
-            después los avisos que terminan antes. Si hay más, se pueden
+            Se ven hasta dos mensajes de entrada, {isPrimary && "primero las promociones y después "}los avisos que terminan antes. Si hay más, se pueden
             desplegar. Quien cierra un aviso no vuelve a verlo. Para avisar
             otra cosa, publicá uno nuevo.
           </CardDescription>
@@ -292,7 +291,7 @@ function NoticesPage() {
                 ) : null}
                 <p role="status" className="text-sm text-muted-foreground">
                   {save.isSuccess
-                    ? "Guardado. La página ya lo muestra en sus días."
+                    ? "Aviso guardado."
                     : remove.isSuccess
                       ? "Aviso quitado."
                       : null}
@@ -320,7 +319,7 @@ function NoticesPage() {
             <p className="text-sm text-muted-foreground">Cargando…</p>
           ) : notices.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No hay avisos: la página no muestra ninguno.
+              No hay avisos.
             </p>
           ) : (
             <ul className="divide-y">
@@ -335,7 +334,7 @@ function NoticesPage() {
                         {formatDays(notice.startDate, notice.endDate)}
                       </span>
                       {noticeShowsOn(notice, today) ? (
-                        <Badge variant="secondary">Se muestra hoy</Badge>
+                        <Badge variant="secondary">Vigente hoy</Badge>
                       ) : null}
                     </div>
                     <span className="text-sm text-muted-foreground">

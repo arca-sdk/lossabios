@@ -7,6 +7,7 @@ import {
   listPendingMembers,
   normalizeEmail,
   removePendingMember,
+  restaurantsForUser,
   run,
   type MembersApi,
 } from "./members.ts";
@@ -103,7 +104,9 @@ function fakeClerk({
       }),
       createOrganizationMembership,
       getOrganizationMembershipList: vi.fn(async ({ userId }) => ({
-        data: userId.filter((id: string) => memberIds.has(id)),
+        data: userId
+          .filter((id: string) => memberIds.has(id))
+          .map(() => ({ organization: { name: "Centro" } })),
       })),
     },
   };
@@ -420,21 +423,21 @@ describe("checkMembership", () => {
     });
     await expect(
       run(clerk, checkMembership({ organizationId: ORG, userId: "user_nueva" })),
-    ).resolves.toBe(true);
+    ).resolves.toEqual({ id: ORG, name: "Centro" });
   });
 
   it("recognizes someone the owner added directly", async () => {
     const { clerk } = fakeClerk({ users: [nueva], members: ["user_nueva"] });
     await expect(
       run(clerk, checkMembership({ organizationId: ORG, userId: "user_nueva" })),
-    ).resolves.toBe(true);
+    ).resolves.toEqual({ id: ORG, name: "Centro" });
   });
 
   it("says no for someone neither pending nor added", async () => {
     const { clerk } = fakeClerk({ users: [nueva] });
     await expect(
       run(clerk, checkMembership({ organizationId: ORG, userId: "user_nueva" })),
-    ).resolves.toBe(false);
+    ).resolves.toBeNull();
   });
 
   it("lets a failure through instead of saying no", async () => {
@@ -446,4 +449,42 @@ describe("checkMembership", () => {
       run(clerk, checkMembership({ organizationId: ORG, userId: "user_nueva" })),
     ).rejects.toThrow("Failed to fetch");
   });
+});
+
+it("reuses pending candidates across switches but checks current Clerk membership each time", async () => {
+  const { clerk, createOrganizationMembership } = fakeClerk({
+    pending: { "ana@example.com": { addedAt: 1 } },
+  });
+  const getOrganizationList = vi.fn(async ({ offset }: { offset: number }) => ({
+    data: offset === 0
+      ? [{ id: "org_3", privateMetadata: { pendingMembers: { "other@example.com": {} } } }]
+      : [{ id: "org_2", privateMetadata: { pendingMembers: { "ana@example.com": {} } } }],
+    totalCount: 2,
+  }));
+  const directory = {
+    users: {
+      ...clerk.users,
+      getOrganizationMembershipList: vi.fn(async ({ offset }: { offset: number }) => ({
+        data: [{ organization: { id: "org_" + offset, name: "Restaurant " + offset } }],
+        totalCount: 2,
+      })),
+    },
+    organizations: { ...clerk.organizations, getOrganizationList },
+  };
+  const result = await restaurantsForUser(directory, ana.id);
+  expect(result.restaurants.map((r) => r.id)).toEqual(["org_0", "org_1", "org_2"]);
+  expect(result.incomplete).toBe(false);
+  expect(getOrganizationList).toHaveBeenCalledTimes(2);
+
+  // The invitation was consumed, and the owner has since removed Ana.
+  vi.mocked(clerk.organizations.getOrganizationMembershipList).mockResolvedValue({ data: [] });
+  const again = await restaurantsForUser(directory, ana.id);
+  expect(again.restaurants.map((r) => r.id)).toEqual(["org_0", "org_1"]);
+  expect(createOrganizationMembership).toHaveBeenCalledTimes(1);
+  expect(directory.users.getOrganizationMembershipList).toHaveBeenCalledTimes(4);
+  expect(getOrganizationList).toHaveBeenCalledTimes(2);
+
+  vi.advanceTimersByTime(30_001);
+  await Promise.all([restaurantsForUser(directory, ana.id), restaurantsForUser(directory, ana.id)]);
+  expect(getOrganizationList).toHaveBeenCalledTimes(4);
 });

@@ -191,6 +191,7 @@ type OpenForm = { kind: "add" } | { kind: "edit"; booking: BookingToEdit };
 
 /** Bookings made on the website: everything ahead, or one day at a time. */
 function BookingsPage() {
+  const { isPrimary, site, whatsappReady } = Route.useRouteContext();
   const { dia } = Route.useSearch();
   const today = useRestaurantToday();
   // `form` outlives `formOpen` while the dialog animates out; each opening
@@ -212,11 +213,11 @@ function BookingsPage() {
         <div className="min-w-0 flex-1">
           <h1 className="text-2xl font-semibold tracking-tight">Reservas</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Las reservas hechas en la página y las que agrega el equipo. Tocá
-            una para ver todos sus datos, modificarla o cancelarla: si un
-            cliente te pide un cambio o cancelar por el chat, hacelo acá. Los
-            clientes también pueden cancelar con el botón de su confirmación
-            por WhatsApp.
+            {isPrimary || site
+              ? "Las reservas hechas en la página y las que agrega el equipo."
+              : "Las reservas que agrega el equipo de este restaurante."}{" "}
+            {whatsappReady && "Los clientes pueden cancelar desde la confirmación por WhatsApp. "}
+            Tocá una para ver los datos, modificarla o cancelarla.
           </p>
         </div>
         <Button type="button" onClick={() => openForm({ kind: "add" })}>
@@ -807,6 +808,7 @@ function BookingRow({
   booking: Booking;
   onEdit: (booking: BookingToEdit) => void;
 }) {
+  const { isPrimary, restaurantName } = Route.useRouteContext();
   const changeStatus = useConvexMutation(api.reservations.setStatus);
   const setStatus = useMutation({ mutationFn: changeStatus });
   const removeBooking = useConvexMutation(api.reservations.remove);
@@ -836,7 +838,7 @@ function BookingRow({
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const cancelled = booking.status === "cancelled";
-  const warning = cancelled ? undefined : serviceHoursWarning(booking.time);
+  const warning = cancelled || !isPrimary ? undefined : serviceHoursWarning(booking.time);
   const delivery = deliveryOf(booking);
   const undelivered = !cancelled && isUndelivered(booking);
   const expanded = open ?? undelivered;
@@ -984,7 +986,7 @@ function BookingRow({
               <a
                 href={customerChatUrl(
                   booking.phone,
-                  `¡Hola ${latest.name}! Te escribimos de ${RESTAURANT_NAME}: tu reserva para el ${summary} está confirmada. ¡Te esperamos!`,
+                  `¡Hola ${latest.name}! Te escribimos de ${isPrimary ? RESTAURANT_NAME : restaurantName ?? "nuestro restaurante"}: tu reserva para el ${summary} está confirmada. ¡Te esperamos!`,
                 )}
                 target="_blank"
                 rel="noopener noreferrer"

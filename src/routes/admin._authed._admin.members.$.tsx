@@ -22,7 +22,9 @@ import {
 } from "#/server/functions";
 import type { AddMemberResult } from "#/server/members";
 
-const pendingQueryKey = ["pending-members"] as const;
+function pendingKey(orgId: string) {
+  return ["pending-members", orgId] as const;
+}
 
 /**
  * Where the owner adds the staff of the restaurant and removes them.
@@ -71,15 +73,16 @@ function MembersPage() {
  */
 function AddMemberCard({ onAdded }: { onAdded: () => void }) {
   const queryClient = useQueryClient();
+  const { orgId } = Route.useRouteContext();
   const [email, setEmail] = useState("");
   const add = useMutation({
-    mutationFn: (address: string) => addMemberByEmail({ data: { email: address } }),
+    mutationFn: (address: string) => addMemberByEmail({ data: { email: address, orgId } }),
     onSuccess: (result) => {
       if (result.status === "added" || result.status === "pending") {
         setEmail("");
       }
       if (result.status === "added") onAdded();
-      void queryClient.invalidateQueries({ queryKey: pendingQueryKey });
+      void queryClient.invalidateQueries({ queryKey: pendingKey(orgId) });
     },
   });
 
@@ -140,14 +143,15 @@ function AddMemberCard({ onAdded }: { onAdded: () => void }) {
 /** Who the owner added but hasn't signed in yet, each removable. */
 function PendingMembers() {
   const queryClient = useQueryClient();
+  const { orgId } = Route.useRouteContext();
   const { data: pending, isError } = useQuery({
-    queryKey: pendingQueryKey,
-    queryFn: () => listPendingMembers(),
+    queryKey: pendingKey(orgId),
+    queryFn: () => listPendingMembers({ data: { orgId } }),
   });
   const remove = useMutation({
-    mutationFn: (email: string) => removePendingMember({ data: { email } }),
+    mutationFn: (email: string) => removePendingMember({ data: { email, orgId } }),
     onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: pendingQueryKey }),
+      queryClient.invalidateQueries({ queryKey: pendingKey(orgId) }),
   });
 
   if (isError) {

@@ -14,7 +14,8 @@ import { whatsappStatus } from "./schema";
 import { newCancelToken } from "./lib/cancelLink";
 import { confirmationMessage } from "./lib/confirmationTemplate";
 import { deliver } from "./lib/whatsappDelivery";
-import { readSending, sendTemplateMessage } from "./lib/ycloud";
+import { sendingFor } from "./lib/restaurantConfig";
+import { sendTemplateMessage } from "./lib/ycloud";
 import { mergeWhatsappStatus, parseYCloudStatus, type WhatsappStatus } from "./lib/whatsappStatus";
 
 /**
@@ -34,7 +35,7 @@ export const sendConfirmation = reportedInternalAction("whatsapp:sendConfirmatio
     // Only queued bookings still need a message (guards against re-runs).
     if (reservation.whatsapp.status !== "queued" || !reservation.phone) return;
 
-    const sending = readSending();
+    const sending = await sendingFor(ctx, reservation.orgId);
     if (sending.kind === "off") {
       await report(whatsappOff(sending.reason));
       await ctx.runMutation(internal.whatsapp.recordSendResult, {
@@ -144,6 +145,7 @@ export const recordSendResult = internalMutation({
  */
 export const applyStatusUpdate = internalMutation({
   args: {
+    orgId: v.string(),
     messageId: v.string(),
     externalId: v.optional(v.string()),
     status: v.string(),
@@ -156,6 +158,7 @@ export const applyStatusUpdate = internalMutation({
     let reservation = await ctx.db
       .query("reservations")
       .withIndex("by_whatsapp_message", (q) => q.eq("whatsapp.messageId", args.messageId))
+      .filter(q => q.eq(q.field("orgId"), args.orgId))
       .first();
     if (!reservation && args.externalId) {
       // The webhook can beat recordSendResult; externalId is the booking id.
@@ -166,6 +169,7 @@ export const applyStatusUpdate = internalMutation({
       // A Christmas order's message, or one this app didn't send (e.g. from
       // the phone), which is ignored.
       await applyOrderMessageStatus(ctx, {
+        orgId: args.orgId,
         messageId: args.messageId,
         externalId: args.externalId,
         status: next,
@@ -174,6 +178,7 @@ export const applyStatusUpdate = internalMutation({
       return;
     }
 
+    if (reservation.orgId !== args.orgId) return;
     const current = reservation.whatsapp;
     const status: WhatsappStatus = mergeWhatsappStatus(current.status, next);
     if (status === current.status && current.messageId === args.messageId) return;

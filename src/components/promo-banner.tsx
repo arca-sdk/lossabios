@@ -18,16 +18,16 @@ const VISIBLE_ROWS = 2;
  * Show scheduled promos immediately, then staff notices as they arrive,
  * soonest ending first. Dismissing a row frees its place for the next one.
  */
-export function PromoBanner() {
+export function PromoBanner({ slug }: { slug?: string } = {}) {
   const pathname = useLocation({ select: (location) => location.pathname });
   const [from] = useState(() => restaurantNow().date);
-  const { data: notices } = useQuery(convexQuery(api.notices.current, { from }));
+  const { data: notices } = useQuery(convexQuery(api.notices.current, slug ? { from, slug } : { from }));
   const [active, setActive] = useState<Promo[]>([]);
 
   // Check cookies only in the browser. A live update or a change of page
   // can change which rows belong here, even while the list is expanded.
   useEffect(() => {
-    const promos = [...PROMOS, ...(notices ?? []).map(noticePromo)];
+    const promos = [...(slug ? [] : PROMOS), ...(notices ?? []).map(noticePromo)];
     let timer: ReturnType<typeof setTimeout> | undefined;
     function refresh() {
       const now = Date.now();
@@ -49,7 +49,7 @@ export function PromoBanner() {
     }
     refresh();
     return () => clearTimeout(timer);
-  }, [notices, pathname]);
+  }, [notices, pathname, slug]);
 
   function renderRow(promo: Promo) {
     return (

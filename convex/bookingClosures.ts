@@ -1,3 +1,4 @@
+import { publicOrg } from "./restaurants";
 import { v } from "convex/values";
 import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
 import { MAX_CLOSURE_DAYS, closableDays, daysInSpan } from "../src/lib/booking-closures";
@@ -23,9 +24,9 @@ function isCalendarDate(date: string) {
  * or who created it.
  */
 export const listUpcoming = query({
-  args: { from: v.string() },
-  handler: async (ctx, { from }) => {
-    const orgId = restaurantOrgId();
+  args: { from: v.string(), slug: v.optional(v.string()) },
+  handler: async (ctx, { from, slug }) => {
+    const orgId = await publicOrg(ctx, slug);
     if (!orgId) return [];
     const rows = await ctx.db
       .query("bookingClosures")
@@ -88,7 +89,7 @@ function closuresBetween({ db }: QueryCtx, orgId: string, from: string, to: stri
 
 /**
  * Closes `services` on every day from `from` to `to` (both included; one
- * day is `from === to`) but the Tuesdays, closed anyway. Each day gets its
+ * day is `from === to`). Only Los Sabios skips Tuesdays. Each day gets its
  * own closure, replacing whatever it had, so a date never has two
  * conflicting ones.
  */
@@ -104,7 +105,7 @@ export const save = mutation({
     const { orgId, userId } = await requireOrg(ctx);
 
     checkSpan(args.from, args.to);
-    const days = closableDays(args.from, args.to);
+    const days = closableDays(args.from, args.to, orgId === (await restaurantOrgId(ctx)));
     if (days.length === 0) {
       throw new Error("Esos días el restaurante ya está cerrado.");
     }

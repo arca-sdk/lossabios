@@ -55,7 +55,7 @@ export interface MembersApi {
       organizationId: string;
       userId: string[];
       limit: number;
-    }): Promise<{ data: unknown[] }>;
+    }): Promise<{ data: Array<{ organization: { name: string } }> }>;
   };
 }
 
@@ -215,9 +215,7 @@ export const checkMembership = Effect.fn("Members.checkMembership")(function* ({
   organizationId,
   userId,
 }: MemberAccount) {
-  if ((yield* claimPendingMembership({ organizationId, userId })).joined) {
-    return true;
-  }
+  yield* claimPendingMembership({ organizationId, userId });
   const { data } = yield* call("listMemberships", (clerk) =>
     clerk.organizations.getOrganizationMembershipList({
       organizationId,
@@ -225,8 +223,98 @@ export const checkMembership = Effect.fn("Members.checkMembership")(function* ({
       limit: 1,
     }),
   );
-  return data.length > 0;
+  return data.length ? { id: organizationId, name: data[0].organization.name } : null;
 });
+
+type Page<T> = { data: T[]; totalCount: number };
+type Pagination = { limit: number; offset: number };
+type Directory = MembersApi & {
+  organizations: {
+    getOrganizationList(params: Pagination): Promise<Page<{
+      id: string;
+      privateMetadata: Record<string, unknown> | undefined;
+    }>>;
+  };
+  users: {
+    getOrganizationMembershipList(params: Pagination & { userId: string }): Promise<Page<{
+      organization: { id: string; name: string };
+    }>>;
+  };
+};
+
+async function* pages<T>(load: (params: Pagination) => Promise<Page<T>>) {
+  let offset = 0;
+  while (true) {
+    const { data, totalCount } = await load({ limit: 100, offset });
+    yield* data;
+    offset += data.length;
+    if (!data.length || offset >= totalCount) return;
+  }
+}
+
+// Clerk stores pending addresses on organizations, before a user ID exists.
+// Share only candidate IDs across requests to this worker. Never cache a
+// membership decision or the rest of an organization's private metadata.
+type PendingIndex = Map<string, string[]>;
+let pendingIndex: { expires: number; value: Promise<PendingIndex> } | undefined;
+
+async function loadPendingIndex(clerk: Directory) {
+  const index: PendingIndex = new Map();
+  for await (const { id, privateMetadata } of pages((page) =>
+    clerk.organizations.getOrganizationList(page),
+  )) {
+    const pending = privateMetadata?.[PENDING_KEY];
+    if (!pending || typeof pending !== "object") continue;
+    for (const [email, entry] of Object.entries(pending)) {
+      if (!entry || typeof entry !== "object") continue;
+      const ids = index.get(email);
+      if (ids) ids.push(id);
+      else index.set(email, [id]);
+    }
+  }
+  return index;
+}
+
+function pendingCandidates(clerk: Directory) {
+  if (pendingIndex && Date.now() < pendingIndex.expires) return pendingIndex.value;
+  // Share concurrent refreshes. A failed or partial scan must be retryable.
+  const value = loadPendingIndex(clerk).catch((error) => {
+    if (pendingIndex?.value === value) pendingIndex = undefined;
+    throw error;
+  });
+  pendingIndex = { expires: Date.now() + 30_000, value };
+  return value;
+}
+
+export async function restaurantsForUser(clerk: Directory, userId: string) {
+  const restaurants = new Map<string, { id: string; name: string }>();
+  let incomplete = false;
+  for await (const { organization } of pages((page) =>
+    clerk.users.getOrganizationMembershipList({ userId, ...page }),
+  )) {
+    const { id, name } = organization;
+    restaurants.set(id, { id, name });
+  }
+  // Recheck matching teams in Clerk before joining, including removals
+  // on another worker since the index was built.
+  try {
+    const emails = verifiedEmails(await clerk.users.getUser(userId));
+    const index = emails.length ? await pendingCandidates(clerk) : new Map<string, string[]>();
+    for (const id of new Set(emails.flatMap((email) => index.get(email) ?? []))) {
+      try {
+        const joined = await run(clerk, checkMembership({ organizationId: id, userId }));
+        if (joined) restaurants.set(id, joined);
+      } catch (error) {
+        incomplete = true;
+        console.error("Could not claim a pending membership:", error);
+      }
+    }
+  } catch (error) {
+    incomplete = true;
+    console.error("Could not check pending memberships:", error);
+  }
+  return { restaurants: [...restaurants.values()], incomplete };
+}
 
 /** A user's verified addresses, lowercased. Google's are verified. */
 function verifiedEmails(user: ClerkUser): string[] {
@@ -303,9 +391,12 @@ export const listPendingMembers = Effect.fn("Members.listPendingMembers")(functi
 
 /** Only touches what changes; Clerk deep-merges it into what is stored. */
 function writePending(organizationId: string, changes: Record<string, { addedAt: number } | null>) {
-  return call("writePending", (clerk) =>
-    clerk.organizations.updateOrganizationMetadata(organizationId, {
+  return call("writePending", async (clerk) => {
+    await clerk.organizations.updateOrganizationMetadata(organizationId, {
       privateMetadata: { [PENDING_KEY]: changes },
-    }),
-  );
+    });
+    // New invitations should be discoverable immediately on this worker.
+    // Removals are checked live and don't require rebuilding the directory.
+    if (Object.values(changes).some(Boolean)) pendingIndex = undefined;
+  });
 }

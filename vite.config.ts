@@ -46,10 +46,17 @@ const config = defineConfig(({ command, mode, isPreview }) => {
   // Server code (src/start.ts) derives the origin Clerk must trust from the
   // same variable, so keep it visible in this process.
   process.env.PORT = String(port);
+  // The dev proxy is a shared site in both SSR and browser navigation.
+  // Never embed a developer's proxy address in a build.
+  const devOrigin = command === "serve" && !isPreview && mode === "development"
+    ? readEnv(mode, "DEV_PUBLIC_ORIGIN") ?? ""
+    : "";
+  if (devOrigin) process.env.DEV_PUBLIC_ORIGIN = devOrigin;
   exposeSentryToBrowser(mode);
   const sentryAuthToken = readEnv(mode, "SENTRY_AUTH_TOKEN");
 
   return {
+    define: { "import.meta.env.DEV_PUBLIC_ORIGIN": JSON.stringify(devOrigin) },
     resolve: { tsconfigPaths: true },
     plugins: [
       devCompression(),
@@ -59,13 +66,13 @@ const config = defineConfig(({ command, mode, isPreview }) => {
       tanstackStart({
         // The public pages are prerendered to static HTML, except the ISR
         // ones (see `nitro()` below); the admin is rendered per request,
-        // behind Clerk. `/` only redirects to /menu (see
-        // src/routes/index.tsx), so it has no page to prerender.
+        // behind Clerk. The homepage depends on the incoming domain.
         prerender: {
           enabled: true,
           filter: ({ path }) =>
             path !== "/" &&
             !path.startsWith("/admin") &&
+            !path.startsWith("/r/") &&
             !ISR_PAGES.includes(path),
           // Prerender the routes themselves, not every link found in them: a
           // link to a page that doesn't exist fails the build.

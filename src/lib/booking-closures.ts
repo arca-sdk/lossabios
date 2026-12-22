@@ -132,11 +132,11 @@ export function daysInSpan(from: string, to: string): number {
  * The days from `from` to `to`, both included, that a closure closes: all
  * but the weekdays the restaurant is closed anyway.
  */
-export function closableDays(from: string, to: string): string[] {
+export function closableDays(from: string, to: string, legacySchedule = true): string[] {
   const days: string[] = [];
   // ISO dates compare as text.
   for (let date = from; date <= to; date = dayAfter(date)) {
-    if (isOpenWeekday(date)) days.push(date);
+    if (!legacySchedule || isOpenWeekday(date)) days.push(date);
   }
   return days;
 }
@@ -178,6 +178,7 @@ export function sharedClosure<C extends StaffClosure>(
  */
 export function groupClosures<C extends StaffClosure>(
   closures: readonly C[],
+  legacySchedule = true,
 ): C[][] {
   const runs: C[][] = [];
   for (const closure of closures) {
@@ -185,7 +186,7 @@ export function groupClosures<C extends StaffClosure>(
     const last = run?.[run.length - 1];
     if (
       last &&
-      closure.date === nextClosableDay(last.date) &&
+      closure.date === (legacySchedule ? nextClosableDay(last.date) : dayAfter(last.date)) &&
       sameClosure(last, closure) &&
       daysInSpan(run[0].date, closure.date) <= MAX_CLOSURE_DAYS
     ) {

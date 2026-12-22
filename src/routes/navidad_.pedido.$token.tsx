@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { currentDomain } from "@/lib/site-host";
 import { convexQuery } from "@convex-dev/react-query";
 import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
@@ -25,7 +26,8 @@ import { isCheckoutId } from "../../convex/lib/christmasPayments";
 import { formatPickup } from "../../convex/lib/christmasPickup";
 import {
   BookingPageLogo,
-  BookingPageShell,
+  ReceiptPage,
+  useReceiptContact,
   brandAccent,
   brandText,
 } from "@/components/booking-page";
@@ -60,7 +62,7 @@ type OrderSearch = {
 export const Route = createFileRoute("/navidad_/pedido/$token")({
   head: () => ({
     meta: [
-      { title: "Tu pedido de Navidad - Los Sabios" },
+      { title: "Tu pedido de Navidad" },
       // The link is the key to the order: keep it out of search results,
       // and out of the Referer of links followed from here.
       { name: "robots", content: "noindex, nofollow" },
@@ -106,6 +108,7 @@ const linkButtonClass = cn(
 
 function OrderPage() {
   const { token } = Route.useParams();
+  const domain = currentDomain();
   const search = Route.useSearch();
   const { convexClient } = Route.useRouteContext();
   // Live, so a payment shows up as soon as it's applied.
@@ -113,7 +116,7 @@ function OrderPage() {
     data: order,
     isPending,
     isError,
-  } = useQuery(convexQuery(api.christmasOrders.byToken, { token }));
+  } = useQuery(convexQuery(api.christmasOrders.byToken, { token, domain }));
   // Convex waits for the connection rather than fail: say so after a while.
   // The order still shows up if it comes back.
   const [stalled, setStalled] = useState(false);
@@ -126,7 +129,7 @@ function OrderPage() {
   // Back from Mercado Pago: look the checkout up now rather than wait for
   // its notification.
   const checkoutId = search.order_id;
-  const returned = checkoutId !== undefined || search.payment_id !== undefined;
+  const returned = (checkoutId !== undefined || search.payment_id !== undefined) && (!domain || !!order);
   const [checking, setChecking] = useState(returned);
   useEffect(() => {
     if (!returned) {
@@ -154,9 +157,9 @@ function OrderPage() {
   }, [convexClient, token, returned, checkoutId]);
 
   return (
-    <BookingPageShell>
+    <ReceiptPage restaurant={order?.restaurant}>
       <header className="mb-8 text-center">
-        <BookingPageLogo />
+        {order?.restaurant === null && <BookingPageLogo />}
         <h1
           className={cn(
             "text-3xl font-bold tracking-tight sm:text-4xl",
@@ -192,9 +195,8 @@ function OrderPage() {
               <Notice
                 tone="problem"
                 title="Este link no es válido"
-                text="Puede que el pedido ya no exista. Si tenés dudas, escribinos por WhatsApp."
+                text="Puede que el pedido ya no exista. Consultá con el restaurante."
               />
-              <WhatsappButton message="¡Hola! Tengo una consulta sobre mi pedido navideño." />
             </>
           ) : (
             <OrderView
@@ -208,11 +210,17 @@ function OrderPage() {
       </Card>
 
       <p className="mt-6 text-center">
-        <Link to="/navidad" className={linkButtonClass}>
-          Hacer otro pedido
-        </Link>
+        {order?.restaurant?.slug && order.restaurant.domain ? (
+          <a href={`https://${order.restaurant.domain}/?vista=navidad`} className={linkButtonClass}>
+            Volver al restaurante
+          </a>
+        ) : order?.restaurant?.slug ? (
+          <Link to="/r/$slug" params={{ slug: order.restaurant.slug }} search={{ vista: "navidad" }} className={linkButtonClass}>
+            Volver al restaurante
+          </Link>
+        ) : order?.restaurant === null ? <Link to="/navidad" className={linkButtonClass}>Hacer otro pedido</Link> : null}
       </p>
-    </BookingPageShell>
+    </ReceiptPage>
   );
 }
 
@@ -248,7 +256,7 @@ function OrderView({
           <p className={cn("text-center text-sm", brandAccent)}>
             ¿Dudas o cambios?{" "}
             <a
-              href={buildWhatsappUrl(chat)}
+              href={buildWhatsappUrl(chat, order.restaurant?.whatsapp)}
               target="_blank"
               rel="noopener noreferrer"
               className="font-semibold underline underline-offset-2"
@@ -506,13 +514,13 @@ function OrderDetails({ order }: { order: Order }) {
             {formatPickup(order.pickup)}
           </span>
           <a
-            href={RESTAURANT_MAPS_URL}
+            href={order.restaurant ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.restaurant.address)}` : RESTAURANT_MAPS_URL}
             target="_blank"
             rel="noopener noreferrer"
             className="mt-0.5 flex items-center gap-1 text-xs underline underline-offset-2"
           >
             <MapPin className="size-3.5" aria-hidden="true" />
-            {RESTAURANT_ADDRESS}
+            {order.restaurant?.address ?? RESTAURANT_ADDRESS}
           </a>
         </>
       ),
@@ -617,9 +625,10 @@ function WhatsappButton({
   message: string;
   label?: string;
 }) {
+  const restaurant = useReceiptContact();
   return (
     <a
-      href={buildWhatsappUrl(message)}
+      href={buildWhatsappUrl(message, restaurant?.whatsapp)}
       target="_blank"
       rel="noopener noreferrer"
       className={cn(buttonVariants(), whatsappButtonClass)}

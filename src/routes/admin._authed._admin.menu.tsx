@@ -394,22 +394,24 @@ function MenuEditorPage() {
 }
 
 function PageHeader() {
+  const { isPrimary, site } = Route.useRouteContext();
   return (
     <div>
       <h1 className="text-2xl font-semibold tracking-tight">Menú</h1>
       <p className="mt-1 text-sm text-muted-foreground">
-        Los precios, los platos y las bebidas de la página del menú. Marcá
-        «Agotado» lo que hoy no se sirve: sigue en la lista, tachado, así los
-        clientes saben que existe. Al guardar, el menú cambia enseguida.{" "}
-        <a
-          href="/menu"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4"
-        >
-          Ver el menú
-          <ExternalLink className="size-3.5" aria-hidden="true" />
-        </a>
+        Editá los precios, los platos y las bebidas. Marcá «Agotado» lo que hoy
+        no se sirve para que aparezca tachado.{" "}
+        {(isPrimary || site) && (
+          <a
+            href={isPrimary ? "/menu" : site ?? undefined}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4"
+          >
+            Ver el menú
+            <ExternalLink className="size-3.5" aria-hidden="true" />
+          </a>
+        )}
       </p>
     </div>
   );
@@ -438,9 +440,9 @@ function SaveStatus({
       {dirty
         ? "Cambios sin guardar."
         : saved
-          ? "Guardado. El menú ya lo muestra."
+          ? "Menú guardado."
           : updatedAt === null
-            ? "Es el menú que estaba en la página: todavía nadie lo cambió desde acá."
+            ? "Menú inicial. Todavía nadie lo cambió desde acá."
             : `Guardado por última vez el ${formatMoment(updatedAt)}.`}
     </p>
   );

@@ -165,6 +165,7 @@ const blockNavigation = () => true;
 
 /** Closes online booking for a lunch, a dinner or a whole day. */
 function ClosuresPage() {
+  const { isPrimary } = Route.useRouteContext();
   const today = useMemo(todayISO, []);
   const firstBookableDay = useMemo(() => parseLocalDate(today), [today]);
 
@@ -193,8 +194,8 @@ function ClosuresPage() {
   const from = selection?.from;
   const to = selection?.to;
   const days = useMemo(
-    () => (from && to ? closableDays(from, to) : []),
-    [from, to],
+    () => (from && to ? closableDays(from, to, isPrimary) : []),
+    [from, to, isPrimary],
   );
   const tooLong =
     from !== undefined &&
@@ -237,7 +238,7 @@ function ClosuresPage() {
     }
     if (next.selection?.to) {
       const shared = sharedClosure(
-        closableDays(next.selection.from, next.selection.to),
+        closableDays(next.selection.from, next.selection.to, isPrimary),
         closures ?? [],
       );
       const loaded = shared
@@ -347,7 +348,7 @@ function ClosuresPage() {
     if (!dia || closures === undefined || openedDia.current === dia) return;
     openedDia.current = dia;
     const day = parseLocalDate(dia);
-    if (day && dia >= today && !CLOSED_WEEKDAYS.has(day.getDay())) {
+    if (day && dia >= today && (!isPrimary || !CLOSED_WEEKDAYS.has(day.getDay()))) {
       applyPick({ mode: "day", selection: { from: dia, to: dia }, jump: true });
     }
     void navigate({ search: {}, replace: true });
@@ -387,7 +388,7 @@ function ClosuresPage() {
       : isDirty
         ? "Cambios sin guardar."
         : save.isSuccess
-          ? "Guardado. La página de reservas ya lo muestra."
+          ? "Cierre guardado."
           : remove.isSuccess
             ? days.length > 1
               ? "Cierres quitados. Esos días vuelven a tomar reservas."
@@ -402,7 +403,7 @@ function ClosuresPage() {
     [closures],
   );
   // A vacation is one row, not one per day.
-  const runs = useMemo(() => groupClosures(closures ?? []), [closures]);
+  const runs = useMemo(() => groupClosures(closures ?? [], isPrimary), [closures, isPrimary]);
   const span = from && to ? formatClosureDays(from, to) : undefined;
   // Days of the range that already had another closure, which saving
   // replaces.
@@ -417,7 +418,7 @@ function ClosuresPage() {
     disabled: (day: Date) =>
       closures === undefined ||
       (firstBookableDay !== null && day < firstBookableDay) ||
-      CLOSED_WEEKDAYS.has(day.getDay()),
+      (isPrimary && CLOSED_WEEKDAYS.has(day.getDay())),
     modifiers: { closed: closedDates },
     modifiersClassNames: {
       closed: "[&_button]:font-semibold [&_button]:text-destructive",
@@ -433,9 +434,9 @@ function ClosuresPage() {
           Cierres de reservas
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Dejá de tomar reservas online para un almuerzo, una cena o un día
-          entero. Quien elija esa fecha en la página de reservas ve el aviso;
-          el resto de los días sigue igual.
+          {isPrimary
+            ? "Dejá de tomar reservas online para un almuerzo, una cena o un día entero. Quien elija esa fecha en la página de reservas ve el aviso."
+            : "Cerrá un servicio o un día entero para las reservas online. Los eventos privados también aparecen en Reservas."}
         </p>
       </div>
 
@@ -478,7 +479,7 @@ function ClosuresPage() {
                           from && to ? daysInSpan(from, to) : 0,
                           replaced,
                         )
-                      : "Elegí la fecha y qué servicio deja de tomar reservas online. Las fechas en rojo ya tienen un cierre."}
+                      : "Elegí la fecha y el servicio que querés cerrar. Las fechas en rojo ya tienen un cierre."}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -588,9 +589,11 @@ function ClosuresPage() {
                             >
                               {REASON_LABELS[value]}
                             </FieldLabel>
-                            <FieldDescription className="text-xs">
-                              {REASON_DESCRIPTIONS[value]}
-                            </FieldDescription>
+                            {isPrimary && (
+                              <FieldDescription className="text-xs">
+                                {REASON_DESCRIPTIONS[value]}
+                              </FieldDescription>
+                            )}
                           </div>
                         </Field>
                       ),
@@ -616,25 +619,27 @@ function ClosuresPage() {
                   </FieldDescription>
                 </Field>
 
-                <div className="flex flex-col gap-2">
-                  <p className="text-sm font-medium">
-                    Así lo ven los clientes
-                  </p>
-                  <p className="rounded-md border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-3 text-sm leading-relaxed text-[#7c6344] [&_a]:underline [&_a]:underline-offset-4">
-                    <ClosureNotice
-                      closure={{
-                        date: days[0],
-                        services,
-                        reason: values.reason,
-                      }}
-                    />
-                  </p>
-                  {days.length > 1 ? (
-                    <p className="text-xs text-muted-foreground">
-                      El aviso se muestra en cada fecha seleccionada.
+                {isPrimary && (
+                  <div className="flex flex-col gap-2">
+                    <p className="text-sm font-medium">
+                      Así lo ven los clientes
                     </p>
-                  ) : null}
-                </div>
+                    <p className="rounded-md border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-3 text-sm leading-relaxed text-[#7c6344] [&_a]:underline [&_a]:underline-offset-4">
+                      <ClosureNotice
+                        closure={{
+                          date: days[0],
+                          services,
+                          reason: values.reason,
+                        }}
+                      />
+                    </p>
+                    {days.length > 1 ? (
+                      <p className="text-xs text-muted-foreground">
+                        El cierre se aplica a cada fecha seleccionada.
+                      </p>
+                    ) : null}
+                  </div>
+                )}
 
                 <div className="flex flex-col gap-2">
                   <div className="flex flex-wrap items-center gap-3">
@@ -707,8 +712,7 @@ function ClosuresPage() {
             <p className="text-sm text-muted-foreground">Cargando…</p>
           ) : closures.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No hay cierres: la reserva online está abierta todos los días
-              (salvo los martes).
+              No hay cierres programados.
             </p>
           ) : (
             <ul className="divide-y">

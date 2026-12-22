@@ -13,7 +13,8 @@ import {
 import { whatsappStatus } from "./schema";
 import { orderMessage } from "./lib/orderTemplates";
 import { deliver } from "./lib/whatsappDelivery";
-import { readSending, sendTemplateMessage } from "./lib/ycloud";
+import { readiness, sendingFor } from "./lib/restaurantConfig";
+import { sendTemplateMessage } from "./lib/ycloud";
 import { mergeWhatsappStatus, type WhatsappStatus } from "./lib/whatsappStatus";
 
 /**
@@ -36,6 +37,7 @@ export async function queueConfirmation(
   const order = await ctx.db.get(orderId);
   const existing = order?.whatsapp;
   if (!order || order.status !== "active" || (existing && existing.status !== "skipped")) return;
+  if (!(await readiness(ctx, order.orgId)).orderWhatsapp) return;
   await ctx.db.patch(orderId, {
     whatsapp: { status: "queued", attempts: 0, updatedAt: Date.now() },
   });
@@ -66,7 +68,7 @@ export const send = reportedInternalAction("christmasWhatsapp:send", {
       return;
     }
 
-    const sending = readSending();
+    const sending = await sendingFor(ctx, order.orgId, true);
     if (sending.kind === "off") {
       await report(whatsappOff(sending.reason));
       await ctx.runMutation(internal.christmasWhatsapp.recordSendResult, {
@@ -83,7 +85,7 @@ export const send = reportedInternalAction("christmasWhatsapp:send", {
       to: order.phone,
       // Lets YCloud's webhooks find the message (`applyOrderMessageStatus`).
       externalId: orderId,
-      templateName: template.name,
+      templateName: template.withNotes ? sending.config.notesTemplateName : sending.config.templateName,
       parameters,
       buttonParameter: order.token,
     });
@@ -147,11 +149,12 @@ export const recordSendResult = internalMutation({
  */
 export async function applyOrderMessageStatus(
   ctx: MutationCtx,
-  update: { messageId: string; externalId?: string; status: WhatsappStatus; error?: string },
+  update: { orgId: string; messageId: string; externalId?: string; status: WhatsappStatus; error?: string },
 ): Promise<boolean> {
   let order = await ctx.db
     .query("christmasOrders")
     .withIndex("by_whatsapp_message", (q) => q.eq("whatsapp.messageId", update.messageId))
+    .filter(q => q.eq(q.field("orgId"), update.orgId))
     .first();
   if (!order && update.externalId) {
     // The webhook can beat recordSendResult; externalId is the order's id.
@@ -159,7 +162,7 @@ export async function applyOrderMessageStatus(
     order = id ? await ctx.db.get(id) : null;
   }
   const current = order?.whatsapp;
-  if (!order || !current) return false;
+  if (!order || order.orgId !== update.orgId || !current) return false;
 
   const status = mergeWhatsappStatus(current.status, update.status);
   if (status === current.status && current.messageId === update.messageId) return true;

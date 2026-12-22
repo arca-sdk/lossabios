@@ -8,10 +8,14 @@ import { addDays, restaurantNow, weekdayOf } from "../convex/lib/reservationRule
 
 const save = vi.fn();
 vi.mock("@convex-dev/react-query", () => ({ useConvexMutation: () => save }));
+const { context } = vi.hoisted(() => ({ context: { isPrimary: true, whatsappReady: true } }));
+vi.mock("@tanstack/react-router", () => ({ useRouteContext: () => context }));
+vi.mock("@clerk/tanstack-react-start", () => ({ useOrganization: () => ({}) }));
 
 afterEach(() => {
   cleanup();
   save.mockReset();
+  context.whatsappReady = true;
 });
 
 function openBooking() {
@@ -32,6 +36,13 @@ function openBooking() {
   );
   return screen.getByLabelText<HTMLInputElement>("WhatsApp (opcional)");
 }
+
+it("hides confirmation even with a number when the restaurant has no WhatsApp integration", () => {
+  context.whatsappReady = false;
+  const phone = openBooking();
+  fireEvent.change(phone, { target: { value: "11 2884-5383" } });
+  expect(screen.queryByRole("checkbox")).toBeNull();
+});
 
 it("only offers confirmation with a number and resets the opt-in when cleared", () => {
   const phone = openBooking();

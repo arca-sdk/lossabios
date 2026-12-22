@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import { useOrganization } from "@clerk/tanstack-react-start";
 import { useConvexMutation } from "@convex-dev/react-query";
 import { useForm, useStore } from "@tanstack/react-form";
+import { useRouteContext } from "@tanstack/react-router";
 import { useMutation } from "@tanstack/react-query";
 import { ConvexError } from "convex/values";
 
@@ -170,6 +172,9 @@ function EditedNotice({
   booking: EditedBooking;
   onDone: () => void;
 }) {
+  const { isPrimary, restaurantName } = useRouteContext({ from: "/admin/_authed" });
+  const { organization } = useOrganization();
+  const name = isPrimary ? RESTAURANT_NAME : restaurantName ?? organization?.name ?? "nuestro restaurante";
   const summary = `${formatLongDate(booking.date)} a las ${booking.time} hs, ${formatPeople(booking.people)}`;
   return (
     <>
@@ -187,7 +192,7 @@ function EditedNotice({
         <a
           href={customerChatUrl(
             booking.phone,
-            `¡Hola ${booking.name}! Te escribimos de ${RESTAURANT_NAME}: cambiamos tu reserva, ahora es para el ${summary}. ¡Te esperamos!`,
+            `¡Hola ${booking.name}! Te escribimos de ${name}: cambiamos tu reserva, ahora es para el ${summary}. ¡Te esperamos!`,
           )}
           target="_blank"
           rel="noopener noreferrer"
@@ -218,6 +223,7 @@ function BookingForm({
   onSaved: (booking: SavedBooking) => void;
   onClose: () => void;
 }) {
+  const { isPrimary, whatsappReady } = useRouteContext({ from: "/admin/_authed" });
   const addReservation = useConvexMutation(api.reservations.add);
   const updateReservation = useConvexMutation(api.reservations.update);
   const save = useMutation({
@@ -286,7 +292,7 @@ function BookingForm({
           time: value.time,
           people: Number(value.people),
           notes: value.notes.trim() || undefined,
-          sendConfirmation: Boolean(value.phone.trim()) && value.sendConfirmation,
+          sendConfirmation: whatsappReady && Boolean(value.phone.trim()) && value.sendConfirmation,
         },
         { onSuccess: onSaved },
       );
@@ -556,7 +562,7 @@ function BookingForm({
           }}
         </form.Field>
 
-        {booking || !hasPhone ? null : (
+        {booking || !whatsappReady || !hasPhone ? null : (
           <form.Field name="sendConfirmation">
             {(field) => (
               <Field orientation="horizontal">
@@ -614,7 +620,7 @@ function BookingForm({
   /** Like the backend: a booking's own date and time are kept as they are. */
   function validateDateOf(value: string, time: string): string | undefined {
     if (isOwnSlot(value, time)) return undefined;
-    return validateStaffDate(value, restaurantNow());
+    return validateStaffDate(value, restaurantNow(), isPrimary);
   }
 
   function validatePhone(value: string): string | undefined {

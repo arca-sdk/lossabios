@@ -18,7 +18,7 @@
  */
 import {
   MENU_PHOTO_PREFIX,
-  isUploadedPhoto,
+  ownsMenuPhoto,
   uploadedPhotos,
   type MenuContent,
 } from "../../convex/lib/menu";
@@ -61,22 +61,27 @@ export function photoFolder(vercelEnv: string | undefined): string {
 export function newPhotoPathname(
   vercelEnv: string | undefined,
   contentType: PhotoType,
+  orgId: string,
   id: string = crypto.randomUUID(),
 ): string {
-  return `${photoFolder(vercelEnv)}${id}.${PHOTO_TYPES[contentType]}`;
+  return `${photoFolder(vercelEnv)}${orgId}/${id}.${PHOTO_TYPES[contentType]}`;
 }
 
 /**
  * The photos of `urls` (as the browser sent them) this deployment may
  * delete: uploaded photos of its own folder, each once.
  */
-export function deletablePhotos(urls: unknown, vercelEnv: string | undefined): string[] {
+export function deletablePhotos(
+  urls: unknown,
+  vercelEnv: string | undefined,
+  restaurant: { orgId: string; isPrimary: boolean },
+): string[] {
   if (!Array.isArray(urls)) return [];
   const folder = `/${photoFolder(vercelEnv)}`;
   const deletable = urls.filter(
     (url): url is string =>
       typeof url === "string" &&
-      isUploadedPhoto(url) &&
+      ownsMenuPhoto(url, restaurant) &&
       new URL(url).pathname.startsWith(folder),
   );
   return [...new Set(deletable)].slice(0, MAX_DELETE);

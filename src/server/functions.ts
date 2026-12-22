@@ -16,20 +16,25 @@ import * as menuPhotos from "./menu-photos";
  */
 export const getAuthState = createServerFn({ method: "GET" }).handler(
   async () => {
-    const { userId, orgId, orgRole, getToken } = await auth();
+    const { userId, orgId, getToken } = await auth();
+    const access = orgId ? await authorizedClient(await getToken()) : null;
     return {
       userId,
       orgId: orgId ?? null,
-      isAdmin: orgRole === "org:admin",
-      hasAccess: orgId
-        ? (await authorizedClient(await getToken())) !== null
-        : false,
+      isAdmin: access?.role === "admin",
+      isPrimary: access?.isPrimary ?? false,
+      site: access?.site ?? null,
+      restaurantName: access?.name ?? null,
+      address: access?.address ?? null,
+      whatsappReady: access?.whatsappReady ?? false,
+      hasAccess: !!access && access.orgId === orgId,
     };
   },
 );
 
 /** An email address from the client; anything else counts as invalid. */
-const emailInput = (input: { email: string }) => ({
+const emailInput = (input: { email: string; orgId: string }) => ({
+  orgId: input?.orgId,
   email: typeof input?.email === "string" ? input.email : "",
 });
 
@@ -40,7 +45,7 @@ const emailInput = (input: { email: string }) => ({
 export const addMemberByEmail = createServerFn({ method: "POST" })
   .validator(emailInput)
   .handler(async ({ data }) => {
-    const organizationId = await requireRestaurantAdmin();
+    const organizationId = await requireRestaurantAdmin(data.orgId);
     return members.run(
       clerkClient(),
       members.addMemberByEmail({ organizationId, email: data.email }),
@@ -48,46 +53,32 @@ export const addMemberByEmail = createServerFn({ method: "POST" })
   });
 
 /** The addresses the owner added that haven't signed in yet. */
-export const listPendingMembers = createServerFn({ method: "GET" }).handler(
-  async () => {
-    const organizationId = await requireRestaurantAdmin();
+export const listPendingMembers = createServerFn({ method: "GET" })
+  .validator((input: { orgId: string }) => ({ orgId: input?.orgId }))
+  .handler(async ({ data }) => {
+    const organizationId = await requireRestaurantAdmin(data.orgId);
     return members.run(
       clerkClient(),
       members.listPendingMembers(organizationId),
     );
-  },
-);
+  });
 
 export const removePendingMember = createServerFn({ method: "POST" })
   .validator(emailInput)
   .handler(async ({ data }) => {
-    const organizationId = await requireRestaurantAdmin();
+    const organizationId = await requireRestaurantAdmin(data.orgId);
     await members.run(
       clerkClient(),
       members.removePendingMember({ organizationId, email: data.email }),
     );
   });
 
-/**
- * Joins the signed-in user to the restaurant if the owner added their
- * address before they had an account, then says whether they are in it: the
- * restaurant's organization id if so, for the browser to make it the
- * session's active one. Asked by /admin/business, where a session without an
- * organization lands.
- */
-export const checkMembership = createServerFn({ method: "POST" }).handler(
-  async (): Promise<{ organizationId: string | null }> => {
-    const { userId } = await auth();
-    if (!userId) return { organizationId: null };
-    const organizationId = await restaurantOrganization();
-    if (!organizationId) return { organizationId: null };
-    const isMember = await members.run(
-      clerkClient(),
-      members.checkMembership({ organizationId, userId }),
-    );
-    return { organizationId: isMember ? organizationId : null };
-  },
-);
+/** Clerk is the source of truth for membership, including newly created teams. */
+export const listRestaurants = createServerFn({ method: "POST" }).handler(async () => {
+  const { userId } = await auth();
+  if (!userId) throw new Error("No autenticado.");
+  return members.restaurantsForUser(clerkClient(), userId);
+});
 
 /**
  * Where to upload one of the menu's flavor photos and the token that lets
@@ -105,14 +96,15 @@ export const menuPhotoUploadToken = createServerFn({ method: "POST" })
     return { contentType: input.contentType };
   })
   .handler(async ({ data }): Promise<MenuPhotoUpload> => {
-    if (!(await staffConvex())) {
+    const access = await staffConvex();
+    if (!access) {
       return { ok: false, message: "Tu sesión no puede cambiar el menú. Volvé a entrar." };
     }
     const readWriteToken = blobToken();
     if (!readWriteToken) {
       return { ok: false, message: "Subir fotos todavía no está configurado en este sitio." };
     }
-    const pathname = menuPhotos.newPhotoPathname(process.env.VERCEL_ENV, data.contentType);
+    const pathname = menuPhotos.newPhotoPathname(process.env.VERCEL_ENV, data.contentType, access.orgId);
     const token = await generateClientTokenFromReadWriteToken({
       token: readWriteToken,
       pathname,
@@ -131,15 +123,17 @@ export const menuPhotoUploadToken = createServerFn({ method: "POST" })
  */
 export const deleteUnusedMenuPhotos = createServerFn({ method: "POST" })
   .validator((input: { urls: string[] }) => ({
-    urls: menuPhotos.deletablePhotos(input?.urls, process.env.VERCEL_ENV),
+    urls: Array.isArray(input?.urls) ? input.urls : [],
   }))
   .handler(async ({ data }) => {
     const readWriteToken = blobToken();
     if (data.urls.length === 0 || !readWriteToken) return { deleted: 0 };
-    const convex = await staffConvex();
-    if (!convex) return { deleted: 0 };
-    const saved = await convex.query(api.menu.forStaff, {});
-    const unused = menuPhotos.unusedPhotos(data.urls, saved.content);
+    const access = await staffConvex();
+    if (!access) return { deleted: 0 };
+    const urls = menuPhotos.deletablePhotos(data.urls, process.env.VERCEL_ENV, access);
+    if (!urls.length) return { deleted: 0 };
+    const saved = await access.convex.query(api.menu.forStaff, {});
+    const unused = menuPhotos.unusedPhotos(urls, saved.content);
     if (unused.length === 0) return { deleted: 0 };
     return Effect.tryPromise(() => del(unused, { token: readWriteToken })).pipe(
       Effect.match({
@@ -163,10 +157,11 @@ function blobToken(): string | undefined {
  * browser, or null when the session isn't the restaurant's (Convex decides,
  * as for every admin page). Every member edits the menu.
  */
-async function staffConvex(): Promise<ConvexHttpClient | null> {
+async function staffConvex() {
   const { userId, orgId, getToken } = await auth();
   if (!userId || !orgId) return null;
-  return authorizedClient(await getToken());
+  const access = await authorizedClient(await getToken());
+  return access?.orgId === orgId ? access : null;
 }
 
 /**
@@ -174,41 +169,24 @@ async function staffConvex(): Promise<ConvexHttpClient | null> {
  * (`org:admin`) of the restaurant. Staff are always managed in it, never in
  * an organization named by the client.
  */
-async function requireRestaurantAdmin(): Promise<string> {
-  const { userId, orgId, orgRole, getToken } = await auth();
-  if (
-    !userId ||
-    !orgId ||
-    orgRole !== "org:admin" ||
-    !(await authorizedClient(await getToken()))
-  ) {
+async function requireRestaurantAdmin(expectedOrgId: string): Promise<string> {
+  const access = await staffConvex();
+  // Another tab may have changed the session since this form was opened.
+  if (access?.role !== "admin" || access.orgId !== expectedOrgId) {
     throw new Error("Solo un administrador del restaurante puede hacer esto.");
   }
-  return orgId;
+  return access.orgId;
 }
 
-/** `RESTAURANT_ORG_ID`, which only the Convex deployment holds. */
-async function restaurantOrganization(): Promise<string | null> {
-  const convex = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
-  return convex.query(api.access.restaurantOrganization, {});
-}
-
-/**
- * Asks Convex, which holds `RESTAURANT_ORG_ID`, whether the session's
- * organization is the restaurant. With Clerk's Convex integration the
- * session token is what Convex accepts, the same one ConvexProviderWithClerk
- * sends from the browser.
- */
-async function authorizedClient(
-  token: string | null,
-): Promise<ConvexHttpClient | null> {
+/** Ask Convex for the active restaurant and role using the verified session token. */
+async function authorizedClient(token: string | null) {
   if (!token) return null;
   // One client per request: `setAuth` binds it to this caller.
   const convex = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
   convex.setAuth(token);
-  return Effect.tryPromise(() => convex.query(api.access.canUseAdmin, {})).pipe(
+  return Effect.tryPromise(() => convex.query(api.access.adminAccess, {})).pipe(
     Effect.match({
-      onSuccess: (allowed) => (allowed ? convex : null),
+      onSuccess: (access) => (access ? { convex, ...access } : null),
       onFailure: (error) => {
         // Deny access if Convex is unreachable or rejects the token. The
         // "no access" page and sign-out must still be reachable.

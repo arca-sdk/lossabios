@@ -111,17 +111,18 @@ under it. Any of the links cancels the whole booking.
 Bookings taken over the phone or WhatsApp are added with **Agregar reserva**
 (`reservations.add`). The staff already talked to the customer, so the online
 limits don't apply: they can book a service closed in **Cierres**, fewer than
-4 people (up to 100) and up to a year ahead. Past slots and Tuesdays are still
-refused. The WhatsApp number is optional. Entering one shows an unchecked
-box to send a confirmation and prevents a second booking for the same number,
-day and time. The confirmation never includes staff notes. The admin marks
+4 people (up to 100) and up to a year ahead. Past slots are refused, as are
+Tuesdays at Los Sabios. The WhatsApp number is optional. Entering one prevents
+duplicate bookings at the same restaurant, day and time. Restaurants with
+WhatsApp enabled also show an unchecked box to send a confirmation.
+The confirmation never includes staff notes. The admin marks
 these bookings as added by the staff.
 
 ### Local development
 
 `pnpm dev` (see *Setting up Convex and Clerk* below; the Convex deployment
-needs `CLERK_FRONTEND_API_URL` and `RESTAURANT_ORG_ID` even for the public
-page). A local dev deployment sends no WhatsApp messages, since each one is
+needs `CLERK_FRONTEND_API_URL` and an initialized primary restaurant for
+the original public pages). A local dev deployment sends no WhatsApp messages, since each one is
 paid: the booking or order is saved and the confirmation screen says the
 WhatsApp could not be delivered. To test real messages, run
 `npx convex env set WHATSAPP_SEND on` (and `npx convex env remove
@@ -136,44 +137,21 @@ before it responds. The browser's DevTools still find those maps.
 
 ### Going live
 
-1. **Deploy** as described in *Deploy (Vercel)* below, so production has its
-   own Convex deployment.
-2. **YCloud API key** → Convex dashboard, Production → Settings → Environment
-   variables: `YCLOUD_API_KEY` = key from YCloud → Developers → API Keys.
-3. **Run the setup** (dashboard → Functions → `ycloudSetup:run` → Run, with `{}`).
-   It confirms `+5491128845383` is connected, submits the templates to Meta
-   (the booking confirmation and the Christmas orders' confirmation, each
-   without and with notes), or resubmits one if Meta rejected an older text,
-   and registers
-   `https://<deployment>.convex.site/webhooks/ycloud`. Its `nextSteps` output
-   tells you what is left. Locally, run `npx convex run ycloudSetup:run`; it
-   skips the webhook because YCloud can't reach your computer.
-4. **Webhook secret**: add `YCLOUD_WEBHOOK_SECRET` with the signing secret
-   from YCloud → Developers → Webhooks (the setup never prints it).
-5. **Wait for Meta** to approve the templates (minutes to a day). Re-run
-   `ycloudSetup:run` until every entry in `templates` is `APPROVED`, then make
-   a test booking with your own number, once without notes and once with
-   notes, and try the **Cancelar reserva** button. Until a template is
-   approved, the bookings that use it get no WhatsApp confirmation (the admin
-   lists them as not delivered). The buttons' links are fixed in the templates
-   (`https://lossabios.com.ar/reserva/cancelar/…` and
-   `https://lossabios.com.ar/navidad/pedido/…`); moving the site to another
-   domain means submitting new ones.
-6. Keep the YCloud wallet topped up: each confirmation is a Meta utility
-   message (about US$0.026 in Argentina).
+Save the site in **Sitio**, then open **Integraciones** in the restaurant's
+admin panel. Register the displayed webhook in YCloud for
+`whatsapp.message.updated` and save the API key, webhook signing secret,
+connected sender number, language and approved template names. Complete
+the pair with and without notes for each service you use. The page shows
+the variables and button URLs for each pair. Use the restaurant's own name
+and address in the templates. Test a booking with and without notes and
+try the cancellation button. A domain change requires updating approved
+template links in YCloud.
 
-| Convex env var | Required | Default |
-| --- | --- | --- |
-| `YCLOUD_API_KEY` | yes | none (sending disabled) |
-| `YCLOUD_WEBHOOK_SECRET` | yes, for delivery status | none (webhooks answer 503) |
-| `WHATSAPP_SEND` | no | sends, except on a local dev deployment. `off` stops sending anywhere (a cloud dev or preview deployment); `on` sends from a local one |
-| `WHATSAPP_FROM` | no | `+5491128845383` |
-| `YCLOUD_TEMPLATE_NAME` | no | `confirmacion_reserva_v2` |
-| `YCLOUD_NOTES_TEMPLATE_NAME` | no | `confirmacion_reserva_notas_v2` |
-| `YCLOUD_TEMPLATE_LANGUAGE` | no | `es_AR` |
-
-The two template overrides must point at templates with the same variables
-and the same "Cancelar reserva" link button.
+For Los Sabios only, `ycloudSetup:run` uses the saved credentials to check
+the original sender and submit the built-in templates. Review its output
+and wait for approval before enabling confirmations. The platform-wide
+`WHATSAPP_SEND=off` pauses all sends. Local deployments require an explicit
+`WHATSAPP_SEND=on` to send real messages.
 
 Abuse limits (in `convex/reservations.ts`): 3 bookings per phone number per
 24 h and 40 bookings per hour overall; above that the form asks the customer
@@ -237,9 +215,9 @@ Uploads need `BLOB_READ_WRITE_TOKEN` (see *Deploy (Vercel)*); without it,
 **Subir foto** answers that uploading isn't set up, and the photos the menu
 already has still show. Every deployment with the token uses the same store,
 each in its own folder: `menu/production/`, `menu/preview/` and `menu/dev/`
-(local dev servers). A server only deletes photos from its own folder, so a
-dev server whose menu came from production's data never deletes a photo
-production shows, and the files in `menu/dev/` can be deleted at any time.
+(local dev servers). New photos go into a subfolder per Clerk organization.
+Staff can only delete photos for their restaurant and environment. Earlier
+photos without an organization folder belong to Los Sabios.
 
 Until someone saves the menu, a deployment shows `DEFAULT_MENU`, the menu
 as it was in code (December 2026). Production keeps showing the same menu
@@ -513,24 +491,15 @@ form says when orders close; after that `/navidad` says orders are over.
 1. In [Mercado Pago Developers](https://www.mercadopago.com.ar/developers/panel/app),
    signed in with the restaurant's account, create an application for
    **Checkout Pro**.
-2. **Test first.** On your test deployment, run
-   `npx convex env set MERCADOPAGO_ACCESS_TOKEN` and enter the application's
-   test token at the prompt to keep it out of shell history. Sign in as the
-   test buyer in a private window and use
-   [Mercado Pago's test cards](https://www.mercadopago.com.ar/developers/es/docs/checkout-pro-orders/integration-test/test-purchase-with-card)
-   to simulate an approved payment (`APRO`) and a rejection (`OTHE`).
-3. **Webhook** (production deployment): in the application → Webhooks →
-   Configurar notificaciones, set the production URL to
-   `https://<deployment>.convex.site/webhooks/mercadopago`, tick **Order
-   (Mercado Pago)**, and save. Copy the secret it shows into
-   `MERCADOPAGO_WEBHOOK_SECRET`. The panel's **Simular** button sends a
-   made-up order: the endpoint answers it with 200 and changes nothing.
-   Other events (**Pagos** among them) are answered with 200 and ignored.
-4. **Production**: activate the production credentials (Mercado Pago asks
-   for the industry and the website) and set the production access token in
-   `MERCADOPAGO_ACCESS_TOKEN` on the production deployment.
+2. Register the webhook URL shown in **Integraciones** for Order events.
+   Save the application's access token and webhook signing secret there.
+   Use the test application on a test deployment first. Test approval and
+   rejection with [Mercado Pago's test cards](https://www.mercadopago.com.ar/developers/es/docs/checkout-pro-orders/integration-test/test-purchase-with-card).
+3. Repeat with production credentials and the production webhook URL in
+   the correct restaurant. Keep the account that took each payment available
+   for refunds. Only rotate credentials within the same merchant account.
 
-Without `MERCADOPAGO_ACCESS_TOKEN` the form refuses the order ("En este
+Without Mercado Pago credentials the form refuses the order ("En este
 momento no podemos tomar pedidos online…") before saving anything. If
 Mercado Pago itself fails after the order is saved, the order's page says so
 and offers to retry, or to write on WhatsApp. The
@@ -553,8 +522,6 @@ payment because only one side is a test account.
 
 | Convex env var | Required | Default |
 | --- | --- | --- |
-| `MERCADOPAGO_ACCESS_TOKEN` | yes, to take orders | none (the form refuses orders) |
-| `MERCADOPAGO_WEBHOOK_SECRET` | recommended | none: notifications are accepted unsigned (they can't mark anything paid by themselves) |
 | `SITE_URL` | no | `https://lossabios.com.ar` (where Mercado Pago sends the customer back, and the /menu a menu save has rendered again) |
 
 ## Setting up Convex and Clerk
@@ -568,24 +535,168 @@ Clerk organization determines which records staff can access.
    development instance (Clerk dashboard → API keys).
 3. On the Convex deployment, set:
    - `npx convex env set CLERK_FRONTEND_API_URL https://<your-app>.clerk.accounts.dev`
-   - `npx convex env set RESTAURANT_ORG_ID org_...` — the Los Sabios
-     organization, whose closures the public booking page shows. Visitors
-     aren't signed in, so it can't come from a token. It is also the only
-     organization the Convex functions accept from staff.
+   - `INTEGRATIONS_MASTER_KEY` as described under *Managing multiple restaurants*.
 4. In the Clerk dashboard:
    - Enable the **Convex** integration (no JWT template needed: the session
      token carries the active organization as `o.id` / `o.rol`).
    - Enable **Organizations** (membership optional: the app sends a session
-     without an active organization to `/admin/business`) and turn off
-     organization creation by users.
+     without an active organization to `/admin/business`). For self-service,
+     [allow users to create organizations](https://clerk.com/docs/guides/organizations/configure)
+     and set the [creator role](https://clerk.com/docs/guides/organizations/control-access/roles-and-permissions)
+     to `org:admin`. Set creation limits appropriate for your deployment.
    - Sign-in is **Google** alone; Email, phone and username stay off.
    - Leave sign-up **Open**: staff create their account by signing in with
-     Google (see below). Anyone the owner didn't add only gets "Todavía no
-     estás en el equipo", and Convex refuses them anyway.
+     Google (see below). Access to each existing restaurant requires membership.
    - Set the paths: sign-in `/admin/sign-in`, sign-up `/admin/sign-up`.
    - Create the "Los Sabios" organization. Once the owner has signed in with
      Google, add them to it as `admin` from the organization's **Members**
      page in the dashboard.
+
+### Managing multiple restaurants
+
+Every organization in the connected Clerk instance gets its own staff panel.
+Keep user-created organizations disabled if only your team should be able to
+open restaurants. A user can belong to multiple teams with different roles.
+Select **Cambiar** beside the restaurant name in the admin header to open
+`/admin/business`. A session with no active organization and one membership
+enters automatically. Switching loads a fresh panel with that team's data.
+
+#### One-time platform setup and Los Sabios migration
+
+1. Generate a separate 32-byte random key for each deployment, for example
+   with `openssl rand -hex 32`. Save its 64 hexadecimal characters as
+   `INTEGRATIONS_MASTER_KEY` in the **Convex deployment** and store a
+   backup in a password manager. Keep the key off the client. Replacing or
+   losing it makes existing credentials unreadable without re-encryption.
+   Use a different key for test data. Do not copy production secrets into
+   previews.
+2. Deploy the schema and functions before the frontend. On the existing
+   deployment keep the original `RESTAURANT_ORG_ID` and unsuffixed provider
+   variables in place initially. After the production deployment succeeds,
+   run the internal action `integrations:initialize` with `{}` once in the
+   Convex production dashboard or from this project's directory.
+
+   ```sh
+   pnpm exec convex run integrations:initialize '{}' --prod
+   ```
+
+   It binds the original organization and imports its Mercado Pago and YCloud
+   settings with encrypted keys and signing secrets. Running it again
+   cannot overwrite saved credentials. On a fresh deployment with no legacy
+   settings, run it with `{"primaryOrgId":"org_ABC"}` using the original
+   Los Sabios organization ID. This step is only for the shared root site.
+3. Check the original menu, a booking, existing payment links, webhook
+   delivery and **Integraciones** before removing the old restaurant
+   variables. Before import the original site continues reading legacy
+   settings. After import its database row is authoritative. Remove the old
+   variables below from that Convex deployment after verifying migration.
+
+   ```text
+   RESTAURANT_ORG_ID
+   MERCADOPAGO_ACCESS_TOKEN
+   MERCADOPAGO_WEBHOOK_SECRET
+   WHATSAPP_FROM
+   YCLOUD_API_KEY
+   YCLOUD_WEBHOOK_SECRET
+   YCLOUD_TEMPLATE_NAME
+   YCLOUD_NOTES_TEMPLATE_NAME
+   YCLOUD_TEMPLATE_LANGUAGE
+   ```
+
+   Keep `INTEGRATIONS_MASTER_KEY`, the shared `SITE_URL`, Clerk settings,
+   the deployment-wide `WHATSAPP_SEND` switch, any `YCLOUD_API_BASE_URL`
+   override and original webhook URLs.
+   Existing bookings, menus and orders require no rewrite.
+
+Every new restaurant stores its own credentials through the app. Additional
+organization IDs and provider credentials never need deployment variables.
+The integration page requires an organization admin. It returns saved-field
+indicators and nonsecret settings. Blank credential inputs preserve the
+previous encrypted values. A configured status means settings are present.
+Verify payments and delivery separately with the providers.
+
+**Opening a restaurant**
+
+1. Sign in with Google and select **Crear restaurante** on
+   `/admin/business`. Existing owners can reach it through **Cambiar**.
+   Clerk creates the organization and the app opens the site setup.
+   If Clerk disables creation, an operator can create the organization
+   in Clerk and assign the first administrator.
+2. In that restaurant's **Sitio** (`/admin/restaurant`), choose its permanent
+   URL, name, logo, brand color, address, WhatsApp number and weekly hours.
+   The first save reserves the URL even if the site stays unpublished.
+   Leave both times blank to close a service. Public bookings start at
+   opening and repeat every 30 minutes before closing. **Cierres** can block
+   individual services on specific dates.
+3. Fill in **Menú** and **Avisos**. New menus start empty. Check **Publicar
+   sitio y recibir reservas** and save. Visitors use `/r/<slug>` for the menu
+   and `/r/<slug>?vista=reserva` to book. Unpublishing blocks new public
+   bookings and orders. Existing cancellation and order links and payment
+   updates keep working. Unpublish before deleting an organization in Clerk,
+   since deleting it does not remove its Convex data.
+
+#### Connecting a custom domain
+
+Each additional restaurant can have one exact public hostname, such as
+`norte.example` or `menu.norte.example`. The alternate `/r/<slug>` address
+continues working. A platform operator controls the hostname independently of
+the editable profile because it receives customer links and payment returns.
+
+1. Save the restaurant in **Sitio** and confirm its permanent slug. It can
+   stay unpublished while you configure the domain.
+2. [Add the hostname to the same Vercel project](https://vercel.com/docs/domains/working-with-domains/add-a-domain).
+   Follow the DNS instructions shown for that hostname, verify ownership and
+   confirm HTTPS works. Assign the domain to the production deployment.
+   For a second spelling such as `www`, configure a redirect to the chosen
+   hostname in Vercel. Each DNS name needs its own setup.
+3. In the matching Convex deployment, run the internal function
+   `restaurants:setDomain` with the saved slug and the verified hostname.
+   For example, use the following arguments in the dashboard.
+
+   ```json
+   { "slug": "norte", "domain": "norte.example" }
+   ```
+
+   Enter only the hostname. The function rejects reserved names and domains
+   already assigned to another restaurant. It records the mapping after
+   verification. It does not change DNS or check ownership itself.
+4. Confirm **Dominio propio** in **Sitio**, publish and check the domain's
+   homepage and `/?vista=reserva`. The order view is `/?vista=navidad` during
+   the ordering window. Update the restaurant's approved WhatsApp URL buttons
+   if customers should receive the new hostname. New Mercado Pago checkouts
+   and staff payment links automatically use it. Keep the original webhook
+   endpoints, `SITE_URL` and shared staff login at
+   `https://lossabios.com.ar/admin`.
+
+The homepage is rendered per request. Vercel redirects the exact shared page
+paths `/menu`, `/reserva` and `/navidad` on custom hosts before they reach the
+cached Los Sabios pages. Unknown or unpublished domains return a 404 at the
+root. Existing order and cancellation links remain usable while unpublished.
+
+To disconnect, run the same function with `"domain": null`. Before removing
+a domain, account for links already sent, open checkouts and approved WhatsApp
+templates. Keep control of the old hostname while those links are in use.
+Disconnecting restores the shared URLs for new links and cannot rewrite old
+links.
+
+#### Optional integrations
+
+Open **Integraciones** (`/admin/integrations`) after saving the site, even
+before publishing. Use the webhook and button URLs shown for that restaurant.
+Webhook URLs use the permanent site slug. Los Sabios retains its original
+URLs. Staff can accept bookings and share their WhatsApp contact link
+without either integration.
+
+- For WhatsApp follow *Going live* above. The automatic confirmations
+  checkbox pauses sending without deleting the settings.
+- For payments follow *Setting up Mercado Pago*. Enable Christmas ordering
+  separately in **Sitio**. Keep payment credentials available for outstanding
+  orders, webhooks and refunds even after closing orders.
+
+Restaurants share Buenos Aires time, Argentine pesos, menu categories and
+the optional 2026 Christmas catalog, prices, pickup slots and deadline.
+Online checkout covers Christmas orders only. The original Los Sabios
+pages, branding and schedule continue to use their existing settings.
 
 ### Who can do what
 
@@ -599,10 +710,11 @@ Clerk organization determines which records staff can access.
     agregaron** takes them in.
   - If not, the address is listed under **Pendientes**, stored in the
     organization's private metadata (`pendingMembers`, only readable with
-    the secret key). The first time they sign in with Google, `/admin/business`
-    finds their verified address there, adds them and takes them in. The app
-    server learns the restaurant's organization from Convex
-    (`access.restaurantOrganization`), since they have none yet.
+    the secret key). At `/admin/business` the app server checks their verified
+    Google addresses against an index of pending invitations. Each server
+    worker caches candidate organization IDs for up to 30 seconds, so a new
+    invitation from another worker can take that long to appear. The server
+    rechecks the invitation in Clerk before adding anyone to a team.
 
   Clerk's own **Invite** button is hidden: its invitations are emailed, and
   Clerk refuses them while Email is off ("This organization doesn't support
@@ -621,10 +733,9 @@ Clerk organization determines which records staff can access.
   (`/admin/avisos`); see *The menu and the notices*.
 - Permissions are enforced in the Convex functions (`requireOrgId` /
   `requireAdminOrgId` in `convex/auth.ts`); what the UI hides is only UX.
-  They refuse any organization other than `RESTAURANT_ORG_ID`, so an
-  account outside Los Sabios gets no data even if Clerk lets it sign in. The
-  admin's route guard asks Convex the same (`convex/access.ts`) before
-  rendering, so that account only ever sees a "Sin acceso" page.
+  They scope staff data to the active organization in the verified session token.
+  The admin route guard asks Convex for the same decision (`convex/access.ts`)
+  before rendering.
 
 ## Worktrees
 
@@ -696,7 +807,8 @@ branch rules and a dedicated release app.
 - Vercel env vars: `VITE_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` of the
   Clerk production instance. `vite build` refuses to run without them.
 - On the production Convex deployment: `CLERK_FRONTEND_API_URL` and
-  `RESTAURANT_ORG_ID` (the production instance's organization id).
+  `INTEGRATIONS_MASTER_KEY`. Initialize the original site once as described
+  in *Managing multiple restaurants*.
 - `ISR_BYPASS_TOKEN`, the same value in the Vercel project (Production) and
   on the production Convex deployment, so a menu save has Vercel render
   `/menu` again (see *The menu*). Make one with `openssl rand -hex 32`. A

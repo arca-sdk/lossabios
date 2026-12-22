@@ -1,31 +1,47 @@
+import { sitePath } from "./lib/domains";
+import { byOrg } from "./restaurants";
+import { readiness } from "./lib/restaurantConfig";
 import { query } from "./_generated/server";
 import { requireOrg, restaurantOrgId } from "./auth";
 
-/**
- * Whether the caller may use the admin at all. Asked by the admin's route
- * guard on the server before any page renders (src/server/functions.ts), so
- * an account outside the restaurant gets the "no access" page instead of an
- * admin whose every query fails.
- */
+/** The server checks the same membership and role as staff queries and mutations. */
+export const adminAccess = query({
+  args: {},
+  handler: async (ctx) => {
+    try {
+      const { orgId, role } = await requireOrg(ctx);
+      const isPrimary = orgId === (await restaurantOrgId(ctx));
+      const row = isPrimary ? undefined : await byOrg(ctx, orgId);
+      const profile = row?.profile;
+      return {
+        orgId,
+        role,
+        isPrimary,
+        site: profile?.published ? sitePath(profile.slug, row?.domain) : null,
+        name: profile?.name ?? null,
+        address: profile?.address ?? null,
+        whatsappReady: (isPrimary || !!profile) && (await readiness(ctx, orgId)).whatsapp,
+      };
+    } catch {
+      return null;
+    }
+  },
+});
+
+// Older app servers still use these queries while Vercel rolls out the new
+// admin. Keep them limited to the original public restaurant.
 export const canUseAdmin = query({
   args: {},
   handler: async (ctx) => {
     try {
-      await requireOrg(ctx);
-      return true;
+      return (await requireOrg(ctx)).orgId === (await restaurantOrgId(ctx));
     } catch {
       return false;
     }
   },
 });
 
-/**
- * The restaurant's Clerk organization id, for the app server: someone the
- * owner added before they had an account joins on their first sign-in, when
- * they have no organization yet to read it from (src/server/members.ts). Not
- * a secret: it travels in every staff member's token.
- */
 export const restaurantOrganization = query({
   args: {},
-  handler: async () => restaurantOrgId() ?? null,
+  handler: async (ctx) => (await restaurantOrgId(ctx)) ?? null,
 });

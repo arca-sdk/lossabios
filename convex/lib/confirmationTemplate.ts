@@ -13,8 +13,8 @@
  * the link, never in the text. To change something else, customers reply in
  * the chat, and the restaurant sees who they are by their number.
  *
- * To change an approved text later, submit it under a new name and point
- * YCLOUD_TEMPLATE_NAME (or YCLOUD_NOTES_TEMPLATE_NAME) at it once Meta
+ * To change an approved text later, submit it under a new name and
+ * save the name in Integraciones once Meta
  * approves it, so live sends never use a template that is still under review.
  */
 import { CANCEL_LINK_BASE } from "./cancelLink";
