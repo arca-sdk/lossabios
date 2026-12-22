@@ -1,5 +1,5 @@
 import { Link, Outlet, createFileRoute } from "@tanstack/react-router";
-import { ChevronsUpDown, Store } from "lucide-react";
+import { RestaurantSwitcher } from "@/components/restaurant-switcher";
 import { UserButton, useAuth, useOrganization } from "@clerk/tanstack-react-start";
 
 /**
@@ -53,19 +53,11 @@ function AdminShell() {
     <div className="mx-auto flex min-h-dvh w-full max-w-3xl flex-col px-4">
       <header className="flex flex-col gap-3 border-b py-3">
         <div className="flex items-center justify-between gap-3">
-          {/* Leave the old Convex client (including pending mutations) before changing Clerk sessions. */}
-          <Link
-            to="/admin/business"
-            reloadDocument
-            className="flex min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium hover:bg-muted"
-          >
-            <Store className="size-4 shrink-0" aria-hidden="true" />
-            <span className="truncate">{organization?.name ?? "Restaurante"}</span>
-            <span className="text-xs text-muted-foreground">
-              Cambiar<span className="sr-only"> de restaurante</span>
-            </span>
-            <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          </Link>
+          <RestaurantSwitcher
+            userId={userId}
+            orgId={orgId}
+            name={organization?.name ?? "Restaurante"}
+          />
           <UserButton />
         </div>
         {/* Scrolls sideways when the links don't fit a phone's width. */}

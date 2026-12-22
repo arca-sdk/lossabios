@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SignOutButton, useOrganizationList, useUser } from "@clerk/tanstack-react-start";
-import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { ArrowRight, Check, Store } from "lucide-react";
 
-import { Input } from "@/components/ui/input";
+import {
+  CreateOrganizationDialog,
+  takeRestaurantChoice,
+  useRestaurants,
+} from "@/components/restaurant-switcher";
 import { Button } from "@/components/ui/button";
-import { getAuthState, listRestaurants } from "#/server/functions";
+import { getAuthState } from "#/server/functions";
 
 /** Both the first sign-in and the switcher in the admin header land here. */
 export const Route = createFileRoute("/admin/business")({
@@ -22,20 +25,8 @@ function BusinessPage() {
   const { userId, orgId, hasAccess } = Route.useRouteContext();
   const { user } = useUser();
   const { isLoaded, setActive, createOrganization } = useOrganizationList();
-  // Check on entry and on explicit retries only. The server may claim pending
-  // memberships, so never run this on link preload or when a tab gains focus.
-  const { data, isError, isFetching, refetch } = useQuery({
-    queryKey: ["restaurants", userId],
-    queryFn: () => listRestaurants(),
-    enabled: isLoaded,
-    networkMode: "always",
-    gcTime: 0,
-    retry: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  });
-  const [creating, setCreating] = useState(false);
-  const [createFailed, setCreateFailed] = useState(false);
+  const [showPicker, setShowPicker] = useState(false);
+  const { data, isError, isFetching, refetch } = useRestaurants(userId, showPicker);
   const [checked, setChecked] = useState(false);
   const [entering, setEntering] = useState<string>();
   const [failed, setFailed] = useState(false);
@@ -50,6 +41,7 @@ function BusinessPage() {
         // caches. No draft or result from the previous restaurant can survive.
         window.location.replace(setup ? "/admin/restaurant" : "/admin");
       } catch {
+        setShowPicker(true);
         if (setup) void refetch();
         setEntering(undefined);
         setFailed(true);
@@ -57,6 +49,15 @@ function BusinessPage() {
     },
     [orgId, setActive, refetch],
   );
+
+  const checkedChoice = useRef(false);
+  useEffect(() => {
+    if (!isLoaded || checkedChoice.current) return;
+    checkedChoice.current = true;
+    const choice = takeRestaurantChoice(userId, orgId);
+    if (choice) void enter(choice.id, choice.setup);
+    else setShowPicker(true);
+  }, [isLoaded, userId, orgId, enter]);
 
   const restaurants = data?.restaurants ?? [];
   const incomplete = isError || data?.incomplete;
@@ -91,7 +92,7 @@ function BusinessPage() {
       </h1>
       {waiting ? (
         <p className="text-sm text-muted-foreground">
-          {canCreate && "Creá tu restaurante o sumate a un equipo existente. "}
+          {canCreate && "Creá una organización para tu restaurante o sumate a un equipo existente. "}
           Pedile a quien administra el restaurante que te agregue desde Equipo
           {user?.primaryEmailAddress && (
             <>
@@ -108,7 +109,7 @@ function BusinessPage() {
           key={id}
           aria-current={id === orgId}
           type="button"
-          disabled={!!entering || creating}
+          disabled={!!entering}
           onClick={() => void enter(id)}
           className="flex min-h-14 w-full items-center gap-3 rounded-xl border px-4 py-3 text-left text-sm font-medium hover:bg-muted disabled:opacity-60"
         >
@@ -124,40 +125,11 @@ function BusinessPage() {
           )}
         </button>
       ))}
-      {canCreate && createOrganization && (
-        <form
-          className="w-full space-y-3 rounded-xl border p-4 text-left text-sm"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            const name = String(new FormData(event.currentTarget).get("name") ?? "").trim();
-            if (!name || creating || entering) return;
-            setCreating(true);
-            setCreateFailed(false);
-            try {
-              const org = await createOrganization({ name });
-              await enter(org.id, true);
-            } catch {
-              setCreateFailed(true);
-              void refetch();
-            } finally {
-              setCreating(false);
-            }
-          }}
-        >
-          <label className="block space-y-2">
-            <span className="font-medium">Nombre del nuevo restaurante</span>
-            <Input required name="name" maxLength={80} placeholder="Ej. Norte" />
-          </label>
-          <Button className="w-full" type="submit" disabled={creating || !!entering}>
-            {creating ? "Creando…" : "Crear restaurante"}
-          </Button>
-          {createFailed && (
-            <p role="alert" className="text-destructive">
-              No se pudo crear el restaurante. Revisá la lista antes de reintentar.
-            </p>
-          )}
-        </form>
-      )}
+      <CreateOrganizationDialog
+        disabled={!!entering}
+        onCreated={(id) => void enter(id, true)}
+        onFailure={() => void refetch()}
+      />
       {failed && (
         <p role="alert" className="text-sm text-destructive">
           No se pudo abrir el restaurante. Probá de nuevo.
@@ -190,7 +162,7 @@ function BusinessPage() {
           </a>
         )}
         <SignOutButton>
-          <Button variant="outline" disabled={!!entering || creating}>
+          <Button variant="outline" disabled={!!entering}>
             Entrar con otra cuenta
           </Button>
         </SignOutButton>
