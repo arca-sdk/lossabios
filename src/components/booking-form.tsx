@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useConvexMutation } from "@convex-dev/react-query";
-import { useForm } from "@tanstack/react-form";
+import { useForm, useStore } from "@tanstack/react-form";
 import { useMutation } from "@tanstack/react-query";
 import { ConvexError } from "convex/values";
 
@@ -54,8 +54,8 @@ type FieldName = NonNullable<CreateReservationError["field"]>;
 export type BookingToEdit = {
   _id: Id<"reservations">;
   name: string;
-  /** E.164. */
-  phone: string;
+  /** E.164, if provided. */
+  phone?: string;
   date: string;
   time: string;
   people: number;
@@ -76,13 +76,11 @@ export type AddedBooking = SavedSummary & { sendConfirmation: boolean };
 type EditedBooking = SavedSummary & {
   /** E.164, for the chat with the customer. */
   phone: string;
-  /** The number, date, time or party size changed: the customer should hear. */
-  tellCustomer: boolean;
 };
 
 type SavedBooking =
   | ({ kind: "added" } & AddedBooking)
-  | ({ kind: "edited" } & EditedBooking);
+  | { kind: "edited"; notice?: EditedBooking };
 
 type BookingValues = {
   name: string;
@@ -149,9 +147,8 @@ export function BookingDialog({
               if (saved.kind === "added") {
                 const { kind: _, ...added } = saved;
                 onAdded(added);
-              } else if (saved.tellCustomer) {
-                const { kind: _, ...rest } = saved;
-                setEdited(rest);
+              } else if (saved.notice) {
+                setEdited(saved.notice);
               } else {
                 // Nothing to tell: the row behind already shows the change.
                 onClose();
@@ -242,15 +239,14 @@ function BookingForm({
         return { ...saved, kind: "added", sendConfirmation };
       }
       const { phone } = await updateReservation({ id: booking._id, ...values });
+      const tellCustomer =
+        phone !== booking.phone ||
+        values.date !== booking.date ||
+        values.time !== booking.time ||
+        values.people !== booking.people;
       return {
-        ...saved,
         kind: "edited",
-        phone,
-        tellCustomer:
-          phone !== booking.phone ||
-          values.date !== booking.date ||
-          values.time !== booking.time ||
-          values.people !== booking.people,
+        notice: phone && tellCustomer ? { ...saved, phone } : undefined,
       };
     },
   });
@@ -264,12 +260,12 @@ function BookingForm({
   const form = useForm({
     defaultValues: {
       name: booking?.name ?? "",
-      phone: booking ? formatWhatsappNumber(booking.phone) : "",
+      phone: booking?.phone ? formatWhatsappNumber(booking.phone) : "",
       date: booking?.date ?? defaultDate,
       time: booking?.time ?? "",
       people: booking ? String(booking.people) : "",
       notes: booking?.notes ?? "",
-      sendConfirmation: true,
+      sendConfirmation: false,
     },
     listeners: {
       // The last save's error was about the old values.
@@ -290,12 +286,15 @@ function BookingForm({
           time: value.time,
           people: Number(value.people),
           notes: value.notes.trim() || undefined,
-          sendConfirmation: value.sendConfirmation,
+          sendConfirmation: Boolean(value.phone.trim()) && value.sendConfirmation,
         },
         { onSuccess: onSaved },
       );
     },
   });
+
+  const hasPhone = useStore(form.store, (state) => Boolean(state.values.phone.trim()));
+  const phoneRequired = Boolean(booking?.phone);
 
   // Also cleared on unmount: a save that ends by swapping the form for
   // `EditedNotice` unmounts it before it could report the new `isPending`.
@@ -334,7 +333,7 @@ function BookingForm({
         </DialogTitle>
         <DialogDescription>
           {booking
-            ? `${booking.name}, ${formatLongDate(booking.date)} a las ${booking.time} hs. No le mandamos nada al cliente: si cambiás el día, el horario o las personas, al guardar te dejamos el chat para avisarle.`
+            ? `${booking.name}, ${formatLongDate(booking.date)} a las ${booking.time} hs. No le mandamos nada al cliente. Si tiene WhatsApp, podés avisarle por chat cuando cambies el día, el horario o las personas.`
             : "Para las reservas que tomás por teléfono o por WhatsApp. Podés reservar a cualquier hora, incluso si el servicio está cerrado online o si son menos de 4 personas."}
         </DialogDescription>
       </DialogHeader>
@@ -389,6 +388,9 @@ function BookingForm({
             // instead of an `onBlur` validator: a change only re-runs
             // `onChange`, so an `onBlur` error would stay after the fix.
             listeners={{
+              onChange: ({ value }) => {
+                if (!value.trim()) form.setFieldValue("sendConfirmation", false);
+              },
               onBlur: ({ fieldApi }) => {
                 void fieldApi.validate("change");
               },
@@ -398,11 +400,13 @@ function BookingForm({
               const error = errorOf("phone", field.state.meta.errors);
               return (
                 <Field data-invalid={Boolean(error)}>
-                  <FieldLabel htmlFor={`${idPrefix}-phone`}>WhatsApp</FieldLabel>
+                  <FieldLabel htmlFor={`${idPrefix}-phone`}>
+                    {phoneRequired ? "WhatsApp" : "WhatsApp (opcional)"}
+                  </FieldLabel>
                   <Input
                     id={`${idPrefix}-phone`}
                     type="tel"
-                    required
+                    required={phoneRequired}
                     autoComplete="off"
                     placeholder="11 2884-5383"
                     value={field.state.value}
@@ -552,7 +556,7 @@ function BookingForm({
           }}
         </form.Field>
 
-        {booking ? null : (
+        {booking || !hasPhone ? null : (
           <form.Field name="sendConfirmation">
             {(field) => (
               <Field orientation="horizontal">
@@ -612,11 +616,12 @@ function BookingForm({
     if (isOwnSlot(value, time)) return undefined;
     return validateStaffDate(value, restaurantNow());
   }
-}
 
-function validatePhone(value: string): string | undefined {
-  const result = normalizeWhatsappNumber(value);
-  return result.ok ? undefined : result.error;
+  function validatePhone(value: string): string | undefined {
+    if (!phoneRequired && !value.trim()) return undefined;
+    const result = normalizeWhatsappNumber(value);
+    return result.ok ? undefined : result.error;
+  }
 }
 
 function validatePeopleInput(value: string): string | undefined {

@@ -32,7 +32,7 @@ export const sendConfirmation = reportedInternalAction("whatsapp:sendConfirmatio
     });
     if (!reservation || reservation.status !== "confirmed") return;
     // Only queued bookings still need a message (guards against re-runs).
-    if (reservation.whatsapp.status !== "queued") return;
+    if (reservation.whatsapp.status !== "queued" || !reservation.phone) return;
 
     const sending = readSending();
     if (sending.kind === "off") {
