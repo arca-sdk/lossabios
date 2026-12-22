@@ -7,8 +7,9 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { RestaurantSwitcher } from "@/components/restaurant-switcher";
 import { Route } from "@/routes/admin.business";
 
 const { getAuthState, listRestaurants, setActive, createOrganization, useUser } = vi.hoisted(
@@ -58,6 +59,8 @@ async function openPicker(
 
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
+  window.history.replaceState(null, "", "/");
   vi.restoreAllMocks();
   vi.resetAllMocks();
 });
@@ -92,10 +95,14 @@ it("lets a waiting user choose when two teams add them", async () => {
 it("lets a new owner create and activate a restaurant when Clerk allows it", async () => {
   createOrganization.mockResolvedValue(second);
   await openPicker(null, [], true);
-  fireEvent.change(await screen.findByLabelText("Nombre del nuevo restaurante"), {
+  fireEvent.click(await screen.findByRole("button", { name: "Crear organización" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText(/organización independiente/)).toBeTruthy();
+  expect(createOrganization).not.toHaveBeenCalled();
+  fireEvent.change(dialog.getByLabelText("Nombre de la organización"), {
     target: { value: " Norte " },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Crear restaurante" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Crear organización" }));
   await waitFor(() => expect(setActive).toHaveBeenCalledWith({ organization: second.id }));
   expect(createOrganization).toHaveBeenCalledWith({ name: "Norte" });
 });
@@ -103,5 +110,63 @@ it("lets a new owner create and activate a restaurant when Clerk allows it", asy
 it("keeps the join flow when organization creation is disabled", async () => {
   await openPicker(null, []);
   expect(await screen.findByText("Todavía no estás en el equipo")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Crear restaurante" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Crear organización" })).toBeNull();
+});
+
+function renderSwitcher(canCreate = true) {
+  useUser.mockReturnValue({ user: { createOrganizationEnabled: canCreate } });
+  listRestaurants.mockResolvedValue({ restaurants: [first, second], incomplete: false });
+  render(
+    createElement(QueryClientProvider, {
+      client: new QueryClient(),
+      children: createElement(RestaurantSwitcher, {
+        userId: "user_1",
+        orgId: first.id,
+        name: first.name,
+      }),
+    }),
+  );
+  expect(listRestaurants).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: /Cambiar de restaurante/ }));
+}
+
+it("searches in place and keeps the active restaurant when the current row is selected", async () => {
+  renderSwitcher(false);
+  const search = await screen.findByRole("searchbox");
+  expect(screen.queryByRole("button", { name: "Crear organización" })).toBeNull();
+  fireEvent.change(search, { target: { value: "nOR" } });
+  expect(screen.getByRole("button", { name: "Norte" })).toBeTruthy();
+  expect(screen.queryByRole("button", { current: true })).toBeNull();
+  fireEvent.change(search, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Centro", current: true }));
+  await waitFor(() => expect(screen.queryByRole("searchbox")).toBeNull());
+  expect(setActive).not.toHaveBeenCalled();
+});
+
+it("allows cancelling organization creation without changing the current restaurant", async () => {
+  renderSwitcher();
+  await screen.findByRole("searchbox");
+  const create = screen.getByRole("button", { name: "Crear organización" });
+  expect(document.activeElement).not.toBe(create);
+  fireEvent.click(create);
+  expect(await screen.findByLabelText("Nombre de la organización")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+  await waitFor(() => expect(screen.queryByLabelText("Nombre de la organización")).toBeNull());
+  expect(createOrganization).not.toHaveBeenCalled();
+  expect(setActive).not.toHaveBeenCalled();
+});
+
+it("activates the header selection once in the fresh document and falls back on failure", async () => {
+  // jsdom supports hash navigation, so start at the handoff path.
+  window.history.replaceState(null, "", "/admin/business");
+  renderSwitcher();
+  fireEvent.click(await screen.findByRole("button", { name: "Norte" }));
+  expect(setActive).not.toHaveBeenCalled();
+  cleanup();
+  setActive.mockRejectedValueOnce(new Error("Offline"));
+  await openPicker(first.id, [first, second]);
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(setActive).toHaveBeenCalledExactlyOnceWith({ organization: second.id });
+  expect(sessionStorage.getItem("switch:user_1:org_1")).toBeNull();
+  expect(screen.getByRole("button", { name: "Norte" })).toBeTruthy();
 });

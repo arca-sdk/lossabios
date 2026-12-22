@@ -557,9 +557,10 @@ Clerk organization determines which records staff can access.
 Every organization in the connected Clerk instance gets its own staff panel.
 Keep user-created organizations disabled if only your team should be able to
 open restaurants. A user can belong to multiple teams with different roles.
-Select **Cambiar** beside the restaurant name in the admin header to open
-`/admin/business`. A session with no active organization and one membership
-enters automatically. Switching loads a fresh panel with that team's data.
+Select **Cambiar** beside the restaurant name in the admin header to search
+and switch restaurants. Choosing another restaurant loads a fresh panel
+with that team's data. On sign-in, `/admin/business` lets users pick a team
+or automatically enters their only restaurant.
 
 #### One-time platform setup and Los Sabios migration
 
@@ -617,9 +618,10 @@ Verify payments and delivery separately with the providers.
 
 **Opening a restaurant**
 
-1. Sign in with Google and select **Crear restaurante** on
-   `/admin/business`. Existing owners can reach it through **Cambiar**.
-   Clerk creates the organization and the app opens the site setup.
+1. Sign in with Google and select **Crear organización** from **Cambiar**
+   or the sign-in picker at `/admin/business`. Enter the organization name
+   and confirm. Clerk creates a separate organization for the restaurant
+   with its own team, menu and reservations. The app opens the site setup.
    If Clerk disables creation, an operator can create the organization
    in Clerk and assign the first administrator.
 2. In that restaurant's **Sitio** (`/admin/restaurant`), choose its permanent
