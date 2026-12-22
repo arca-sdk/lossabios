@@ -1,5 +1,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { providerFields } from "./lib/integrationFields";
+import { profileValidator } from "./lib/restaurant";
 import { menuContentValidator } from "./lib/menu";
 
 /** The two services a day can be booked for (see `src/lib/booking.ts`). */
@@ -129,6 +131,17 @@ export const whatsappSendValidator = v.object({
 });
 
 export default defineSchema({
+  restaurantIntegrations: defineTable({
+    orgId: v.string(),
+    primary: v.boolean(),
+    version: v.number(),
+    providers: providerFields,
+  }).index("by_org", ["orgId"]).index("by_primary", ["primary"]),
+  restaurants: defineTable({ orgId: v.string(), domain: v.optional(v.string()), profile: profileValidator })
+    .index("by_domain", ["domain"])
+    .index("by_org", ["orgId"])
+    .index("by_slug", ["profile.slug"]),
+
   /**
    * The menu /menu shows, as the staff last saved it in /admin/menu
    * (`menu.ts`). One row per restaurant; until the first save there is none,
@@ -186,7 +199,7 @@ export default defineSchema({
    * in /admin (`reservations.ts`).
    */
   reservations: defineTable({
-    /** The restaurant's Clerk organization (`RESTAURANT_ORG_ID`). */
+    /** The restaurant's Clerk organization. */
     orgId: v.string(),
     name: v.string(),
     /** WhatsApp number in E.164, e.g. "+5491128845383". */
@@ -237,8 +250,9 @@ export default defineSchema({
       updatedAt: v.number(),
     }),
   })
-    .index("by_phone", ["phone"])
-    .index("by_phone_and_slot", ["phone", "date", "time"])
+    .index("by_org", ["orgId"])
+    .index("by_org_and_phone", ["orgId", "phone"])
+    .index("by_org_phone_and_slot", ["orgId", "phone", "date", "time"])
     .index("by_org_and_date_and_time", ["orgId", "date", "time"])
     .index("by_whatsapp_message", ["whatsapp.messageId"])
     /** For the health check (`monitoring.ts`): sends that never finished. */
@@ -247,7 +261,7 @@ export default defineSchema({
 
   /** Christmas take-away orders from /navidad (`christmasOrders.ts`). */
   christmasOrders: defineTable({
-    /** The restaurant's Clerk organization (`RESTAURANT_ORG_ID`). */
+    /** The restaurant's Clerk organization. */
     orgId: v.string(),
     /**
      * 1, 2, 3…: what the staff call the order in /admin. Never shown to
@@ -322,7 +336,8 @@ export default defineSchema({
   })
     .index("by_org_and_number", ["orgId", "number"])
     .index("by_token", ["token"])
-    .index("by_phone", ["phone"])
+    .index("by_org", ["orgId"])
+    .index("by_org_and_phone", ["orgId", "phone"])
     .index("by_whatsapp_message", ["whatsapp.messageId"])
     /** For the health check (`monitoring.ts`): sends and refunds that never finished. */
     .index("by_whatsapp_status", ["whatsapp.status", "whatsapp.updatedAt"])

@@ -59,13 +59,13 @@ const config = defineConfig(({ command, mode, isPreview }) => {
       tanstackStart({
         // The public pages are prerendered to static HTML, except the ISR
         // ones (see `nitro()` below); the admin is rendered per request,
-        // behind Clerk. `/` only redirects to /menu (see
-        // src/routes/index.tsx), so it has no page to prerender.
+        // behind Clerk. The homepage depends on the incoming domain.
         prerender: {
           enabled: true,
           filter: ({ path }) =>
             path !== "/" &&
             !path.startsWith("/admin") &&
+            !path.startsWith("/r/") &&
             !ISR_PAGES.includes(path),
           // Prerender the routes themselves, not every link found in them: a
           // link to a page that doesn't exist fails the build.

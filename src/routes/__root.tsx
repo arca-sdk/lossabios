@@ -58,13 +58,13 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
  * Convex provider for its own pages only, so visitors never load Clerk.
  */
 function RootLayout() {
-  const isAdmin = useLocation({
-    select: (location) => location.pathname.startsWith('/admin'),
+  const showPromos = useLocation({
+    select: (location) => ['/menu', '/reserva', '/navidad'].includes(location.pathname),
   })
 
   return (
     <>
-      {!isAdmin && <PromoBanner />}
+      {showPromos && <PromoBanner />}
       <Outlet />
     </>
   )

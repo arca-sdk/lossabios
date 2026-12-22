@@ -13,8 +13,6 @@ import {
   CONFIRMATION_WITH_NOTES_TEMPLATE_NAME,
 } from "./confirmationTemplate";
 
-/** Convex exposes deployment env vars on `process.env`, without Node's types. */
-declare const process: { env: Record<string, string | undefined> };
 
 export type YCloudConfig = {
   apiKey: string;
@@ -27,14 +25,17 @@ export type YCloudConfig = {
   templateLanguage: string;
 };
 
-/** Reads the Convex environment; null when YCLOUD_API_KEY is not set. */
+/** Builds a sender from explicit settings; null when YCLOUD_API_KEY is not set. */
 export function readYCloudConfig(
-  env: Record<string, string | undefined> = process.env,
+  env: Record<string, string | undefined>,
 ): YCloudConfig | null {
   const apiKey = env.YCLOUD_API_KEY?.trim();
   if (!apiKey) return null;
+  return { apiKey, ...senderSettings(env) };
+}
+
+export function senderSettings(env: Record<string, string | undefined>): Omit<YCloudConfig, "apiKey"> {
   return {
-    apiKey,
     baseUrl: (env.YCLOUD_API_BASE_URL?.trim() || "https://api.ycloud.com/v2").replace(/\/+$/, ""),
     from: env.WHATSAPP_FROM?.trim() || `+${RESTAURANT_WHATSAPP}`,
     templateName: env.YCLOUD_TEMPLATE_NAME?.trim() || CONFIRMATION_TEMPLATE_NAME,
@@ -53,8 +54,15 @@ export function readYCloudConfig(
  * (`ycloudSetup.ts`) reads the key with `readYCloudConfig`.
  */
 export function readSending(
-  env: Record<string, string | undefined> = process.env,
+  env: Record<string, string | undefined>,
 ): { kind: "on"; config: YCloudConfig } | { kind: "off"; reason: string } {
+  const paused = sendingPaused(env);
+  if (paused) return paused;
+  const config = readYCloudConfig(env);
+  return config ? { kind: "on", config } : { kind: "off", reason: "YCLOUD_API_KEY is not set" };
+}
+
+export function sendingPaused(env: Record<string, string | undefined>): { kind: "off"; reason: string } | undefined {
   const setting = env.WHATSAPP_SEND?.trim().toLowerCase();
   if (setting === "off") return { kind: "off", reason: "WHATSAPP_SEND is off" };
   if (setting !== "on" && isLocalDeployment(env.CONVEX_CLOUD_URL)) {
@@ -63,8 +71,6 @@ export function readSending(
       reason: "local dev deployments don't send WhatsApp (set WHATSAPP_SEND=on to send)",
     };
   }
-  const config = readYCloudConfig(env);
-  return config ? { kind: "on", config } : { kind: "off", reason: "YCLOUD_API_KEY is not set" };
 }
 
 /** `convex dev`'s local backend serves `CONVEX_CLOUD_URL` from this machine. */

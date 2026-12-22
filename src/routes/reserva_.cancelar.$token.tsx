@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { currentDomain } from "@/lib/site-host";
 import { convexQuery } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
@@ -21,7 +22,8 @@ import {
 } from "../../convex/lib/reservationRules";
 import {
   BookingPageLogo,
-  BookingPageShell,
+  ReceiptPage,
+  useReceiptContact,
   brandAccent,
   brandText,
 } from "@/components/booking-page";
@@ -38,7 +40,7 @@ import { cn } from "@/lib/utils";
 export const Route = createFileRoute("/reserva_/cancelar/$token")({
   head: () => ({
     meta: [
-      { title: "Tu reserva - Los Sabios" },
+      { title: "Tu reserva" },
       // The link works like a key to the booking: keep it out of search
       // results, and out of the Referer of links followed from here.
       { name: "robots", content: "noindex, nofollow" },
@@ -59,17 +61,18 @@ const secondaryButtonClass =
 
 function CancelBooking() {
   const { token } = Route.useParams();
+  const domain = currentDomain();
   // Live, so the page shows the cancellation as soon as it's saved.
   const {
     data: booking,
     isPending,
     isError,
-  } = useQuery(convexQuery(api.reservations.cancelLink, { token }));
+  } = useQuery(convexQuery(api.reservations.cancelLink, { token, domain }));
 
   return (
-    <BookingPageShell>
+    <ReceiptPage restaurant={booking?.restaurant}>
       <header className="mb-8 text-center">
-        <BookingPageLogo />
+        {booking?.restaurant === null && <BookingPageLogo />}
         <h1
           className={cn(
             "text-3xl font-bold tracking-tight sm:text-4xl",
@@ -103,16 +106,15 @@ function CancelBooking() {
             <>
               <Problem
                 title="Este link no es válido"
-                text="Puede que la reserva ya no exista. Si querés cancelar o cambiar una reserva, escribinos por WhatsApp."
+                text="Puede que la reserva ya no exista. Consultá con el restaurante."
               />
-              <WhatsappButton message="¡Hola! Quiero cancelar mi reserva." />
             </>
           ) : (
             <LinkedBookingView token={token} booking={booking} />
           )}
         </CardContent>
       </Card>
-    </BookingPageShell>
+    </ReceiptPage>
   );
 }
 
@@ -216,6 +218,7 @@ function LinkedBookingView({
         <a
           href={buildWhatsappUrl(
             `¡Hola! Quiero cambiar mi reserva a nombre de ${booking.name} para el ${when}.`,
+            booking.restaurant?.whatsapp,
           )}
           target="_blank"
           rel="noopener noreferrer"
@@ -270,20 +273,17 @@ function Problem({ title, text }: { title: string; text: string }) {
   );
 }
 
-function WhatsappButton({ message }: { message: string }) {
-  return (
-    <a
-      href={buildWhatsappUrl(message)}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={cn(buttonVariants(), primaryButtonClass)}
-    >
-      Escribinos por WhatsApp
-    </a>
-  );
-}
-
 function NewBookingLink() {
+  const restaurant = useReceiptContact();
+  if (restaurant?.slug && restaurant.domain) {
+    return <a href={`https://${restaurant.domain}/?vista=reserva`} className="text-sm underline">Hacer otra reserva</a>;
+  }
+  if (restaurant?.slug) return (
+    <Link to="/r/$slug" params={{ slug: restaurant.slug }} search={{ vista: "reserva" }} className="text-sm underline">
+      Hacer otra reserva
+    </Link>
+  );
+  if (restaurant) return null;
   return (
     <Link
       to="/reserva"

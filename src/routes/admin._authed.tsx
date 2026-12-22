@@ -7,12 +7,11 @@ import { getAuthState } from "#/server/functions";
  * a Clerk session in the restaurant's organization. The check runs on the
  * server (via `getAuthState`) so a signed out visitor never gets an SSR
  * render of the admin, a session without an organization goes to pick one,
- * and one in any other organization (Convex decides, from
- * `RESTAURANT_ORG_ID`) gets the "no access" page.
+ * and one whose session Convex cannot verify gets the "no access" page.
  */
 export const Route = createFileRoute("/admin/_authed")({
   beforeLoad: async () => {
-    const { userId, orgId, isAdmin, hasAccess } = await getAuthState();
+    const { userId, orgId, hasAccess, ...restaurant } = await getAuthState();
     if (!userId) {
       throw redirect({ href: "/admin/sign-in" });
     }
@@ -22,6 +21,6 @@ export const Route = createFileRoute("/admin/_authed")({
     if (!hasAccess) {
       throw redirect({ to: "/admin/no-access" });
     }
-    return { userId, orgId, isAdmin };
+    return { userId, orgId, ...restaurant };
   },
 });

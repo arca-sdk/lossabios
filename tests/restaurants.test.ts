@@ -1,0 +1,661 @@
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { api, internal } from "../convex/_generated/api";
+import { newProfile } from "../convex/lib/restaurant";
+import { sendingFor, paymentFor, webhookSecret } from "../convex/lib/restaurantConfig";
+
+import { DEFAULT_MENU, EMPTY_MENU } from "../convex/lib/menu";
+import schema from "../convex/schema";
+
+const modules = import.meta.glob("../convex/**/*.ts");
+const date = "2026-12-17";
+const booking = { name: "Ana", phone: "1128845383", date, time: "12:00", people: 4 };
+
+function setup() {
+  const t = convexTest(schema, modules);
+  const staff = (id: string, rol = "member") =>
+    t.withIdentity({ subject: "user_1", o: { id, rol } });
+  return {
+    t,
+    owner: staff("org_2", "admin"),
+    thirdOwner: staff("org_3", "admin"),
+    primary: staff("org_1", "admin"),
+    second: staff("org_2"),
+    other: staff("org_3"),
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-15T14:00:00Z"));
+  vi.stubEnv("RESTAURANT_ORG_ID", "org_1");
+  vi.stubEnv("INTEGRATIONS_MASTER_KEY", "a1".repeat(32));
+  vi.stubEnv("CONVEX_SITE_URL", "https://example.convex.site");
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
+
+it("uses the active Clerk membership without a deployment allowlist", async () => {
+  const { t, primary, second, other } = setup();
+  expect(await t.query(api.access.adminAccess)).toBeNull();
+  const signedIn = t.withIdentity({ subject: "user_1" });
+  expect(await signedIn.query(api.access.adminAccess)).toBeNull();
+  await expect(signedIn.query(api.menu.forStaff)).rejects.toThrow("Sin restaurante activo");
+  expect(await primary.query(api.access.adminAccess)).toMatchObject({
+    orgId: "org_1",
+    role: "admin",
+    isPrimary: true,
+  });
+  expect(await second.query(api.access.adminAccess)).toMatchObject({
+    orgId: "org_2",
+    role: "member",
+    isPrimary: false,
+  });
+  expect(await other.query(api.access.adminAccess)).toMatchObject({ orgId: "org_3" });
+  vi.stubEnv("RESTAURANT_ORG_ID", undefined);
+  expect(await primary.query(api.access.adminAccess)).toMatchObject({ isPrimary: false });
+});
+
+it("keeps closures, booking limits, repeats and cancellation within a restaurant", async () => {
+  const { t, primary, second } = setup();
+  await second.mutation(api.bookingClosures.save, {
+    from: date,
+    to: date,
+    services: ["lunch"],
+    reason: "private_event",
+  });
+  expect(await t.query(api.bookingClosures.listUpcoming, { from: date })).toEqual([]);
+  await expect(
+    second.mutation(api.reservations.add, {
+      ...booking,
+      sendConfirmation: true,
+    }),
+  ).rejects.toThrow("WhatsApp");
+  for (const time of [booking.time, "13:00", "14:00"]) {
+    await second.mutation(api.reservations.add, { ...booking, time, sendConfirmation: false });
+  }
+  const { reservationId } = await t.mutation(api.reservations.create, booking);
+  await t.mutation(api.reservations.create, booking);
+  expect((await primary.query(api.reservations.listForDay, { date })).bookings).toMatchObject([
+    { _id: reservationId, repeats: [{ name: "Ana" }] },
+  ]);
+  await expect(
+    second.mutation(api.reservations.setStatus, {
+      id: reservationId,
+      status: "cancelled",
+    }),
+  ).rejects.toThrow("ya no existe");
+  await primary.mutation(api.reservations.setStatus, { id: reservationId, status: "cancelled" });
+  const { bookings } = await second.query(api.reservations.listForDay, { date });
+  expect(bookings).toHaveLength(3);
+  expect(bookings.every((b) => b.status === "confirmed" && !b.repeats.length)).toBe(true);
+});
+
+it("keeps order retries and numbers local even with the same phone and request ID", async () => {
+  const { primary, second } = setup();
+  const order = {
+    name: booking.name,
+    phone: booking.phone,
+    requestId: "b".repeat(32),
+    lines: [{ combo: "sushi" as const, quantity: 1, vegan: false }],
+    pickup: { date, time: "12:00" },
+    paid: false,
+  };
+  for (const [client, token] of [
+    [second, "second"],
+    [primary, "first"],
+    [second, "retry"],
+  ] as const) {
+    await client.mutation(internal.christmasOrders.insertByStaff, { ...order, token });
+  }
+  const first = await primary.query(api.christmasOrders.list);
+  const other = await second.query(api.christmasOrders.list);
+  expect(first.map((o) => o.number)).toEqual([1]);
+  expect(other.map((o) => o.number)).toEqual([1]);
+  expect(first[0]._id).not.toEqual(other[0]._id);
+});
+
+it("keeps the public menu and notices separate from additional restaurants", async () => {
+  const { t, primary, second } = setup();
+  const menu = structuredClone(DEFAULT_MENU);
+  const flavor = menu.beverages[0].flavors[0];
+  flavor.image = "https://ab12cd34.public.blob.vercel-storage.com/menu/dev/org_1/a.webp";
+  await expect(second.mutation(api.menu.save, { version: 0, content: menu })).rejects.toThrow(
+    "foto",
+  );
+  flavor.image = flavor.image.replace("org_1", "org_2");
+  await second.mutation(api.menu.save, { version: 0, content: menu });
+  expect((await second.query(api.menu.forStaff)).version).toBe(1);
+  expect((await primary.query(api.menu.forStaff)).version).toBe(0);
+  expect(await t.query(api.menu.get, {})).toEqual(DEFAULT_MENU);
+  const id = await second.mutation(api.notices.save, {
+    startDate: date,
+    endDate: date,
+    message: "Solo en el segundo restaurante.",
+  });
+  expect(await t.query(api.notices.current, { from: date })).toEqual([]);
+  expect(await primary.query(api.notices.list, { from: date })).toEqual([]);
+  await expect(primary.mutation(api.notices.remove, { id })).rejects.toThrow();
+  expect(await second.query(api.notices.list, { from: date })).toHaveLength(1);
+});
+
+const profile = {
+  ...newProfile("Norte"),
+  address: "Calle 123",
+  whatsapp: "5491123456789",
+  published: true,
+};
+const saveSite = { profile, expectedOrgId: "org_2" };
+const slug = profile.slug;
+
+it("only allows the active owner to publish and keeps each URL permanently assigned", async () => {
+  const { t, primary, second, owner, thirdOwner } = setup();
+  await expect(
+    primary.mutation(api.restaurants.save, { ...saveSite, expectedOrgId: "org_1" }),
+  ).rejects.toThrow();
+  await expect(second.mutation(api.restaurants.save, saveSite)).rejects.toThrow("administrador");
+  await expect(
+    owner.mutation(api.restaurants.save, { ...saveSite, expectedOrgId: "org_3" }),
+  ).rejects.toThrow();
+  await owner.mutation(api.restaurants.save, {
+    ...saveSite,
+    profile: { ...profile, published: false },
+  });
+  expect(await t.query(api.restaurants.get, { slug })).toBeNull();
+  expect((await second.query(api.menu.forStaff)).content).toEqual(EMPTY_MENU);
+  await expect(t.mutation(api.reservations.create, { ...booking, slug })).rejects.toThrow(
+    "disponible",
+  );
+  await expect(
+    t.mutation(api.reservations.create, { ...booking, slug: "unknown" }),
+  ).rejects.toThrow("disponible");
+  await expect(
+    thirdOwner.mutation(api.restaurants.save, { ...saveSite, expectedOrgId: "org_3" }),
+  ).rejects.toThrow("Otro restaurante");
+  await expect(
+    owner.mutation(api.restaurants.save, { ...saveSite, profile: { ...profile, slug: "norte2" } }),
+  ).rejects.toThrow("reservado");
+  await owner.mutation(api.restaurants.save, saveSite);
+  expect(await t.query(api.restaurants.get, { slug })).toEqual({
+    ...profile,
+    domain: null,
+    payments: false,
+  });
+  expect(await t.query(api.menu.get, { slug })).toEqual(EMPTY_MENU);
+  const content = { ...EMPTY_MENU, planchas: DEFAULT_MENU.planchas };
+  await second.mutation(api.menu.save, { content, version: 0 });
+  await second.mutation(api.notices.save, { startDate: date, endDate: date, message: "Norte" });
+  expect(await t.query(api.menu.get, { slug })).toEqual(content);
+  expect(await t.query(api.notices.current, { slug, from: date })).toMatchObject([
+    { message: "Norte" },
+  ]);
+  expect(await t.query(api.menu.get, {})).toEqual(DEFAULT_MENU);
+  expect(await t.query(api.notices.current, { from: date })).toEqual([]);
+  await owner.mutation(api.restaurants.save, {
+    ...saveSite,
+    profile: { ...profile, published: false },
+  });
+  expect(await t.query(api.menu.get, { slug })).toEqual(EMPTY_MENU);
+  expect(await t.query(api.notices.current, { slug, from: date })).toEqual([]);
+});
+
+it("enforces each weekly schedule and closure, including Tuesdays, without changing Los Sabios", async () => {
+  const { t, owner, primary } = setup();
+  const p = structuredClone(profile);
+  const tue = "2026-12-22";
+  p.hours[2] = { lunch: { start: "12:15", end: "13:00" }, dinner: { start: "", end: "" } };
+  await owner.mutation(api.restaurants.save, { ...saveSite, profile: p });
+  const input = { ...booking, date: tue, time: "12:15" };
+  await expect(t.mutation(api.reservations.create, { ...input, time: "12:00" })).rejects.toThrow();
+  await expect(
+    t.mutation(api.reservations.create, { ...input, slug, time: "13:00" }),
+  ).rejects.toThrow("horario");
+  const { reservationId } = await t.mutation(api.reservations.create, { ...input, slug });
+  expect(await t.query(api.reservations.confirmation, { reservationId })).toBeNull();
+  expect(await t.query(api.reservations.confirmation, { reservationId, slug })).toEqual({
+    whatsappStatus: "not_configured",
+  });
+  expect((await primary.query(api.reservations.listForDay, { date: tue })).bookings).toEqual([]);
+  await owner.mutation(api.bookingClosures.save, {
+    from: tue,
+    to: tue,
+    services: ["lunch"],
+    reason: "private_event",
+  });
+  expect(await t.query(api.bookingClosures.listUpcoming, { from: tue, slug })).toHaveLength(1);
+  await expect(
+    t.mutation(api.reservations.create, { ...input, time: "12:45", slug }),
+  ).rejects.toThrow("horario");
+  const token = "c".repeat(43);
+  await t.run((ctx) => ctx.db.patch(reservationId, { cancelToken: token }));
+  await owner.mutation(api.restaurants.save, { ...saveSite, profile: { ...p, published: false } });
+  expect(await t.query(api.reservations.cancelLink, { token })).toMatchObject({
+    restaurant: { name: profile.name, whatsapp: profile.whatsapp },
+  });
+  await t.mutation(api.reservations.cancelWithLink, { token });
+  expect(await t.query(api.reservations.cancelLink, { token })).toMatchObject({
+    state: "cancelled",
+  });
+});
+
+const payment = { token: "private-token", secret: "private-signing", descriptor: "NORTE" };
+const whatsapp = {
+  key: "private-key",
+  secret: "private-y-signing",
+  enabled: true,
+  from: "+5491111111111",
+  language: "es_AR",
+  booking: "booking",
+  bookingNotes: "notes",
+  order: "",
+  orderNotes: "",
+};
+const savePayment = { expectedOrgId: "org_2", version: 0, input: { payment } };
+const saveWhatsApp = { expectedOrgId: "org_2", version: 0, input: { whatsapp } };
+
+it("keeps primary payment credentials and checks the restaurant on payment updates", async () => {
+  const { t, owner, primary } = setup();
+  vi.stubEnv("MERCADOPAGO_ACCESS_TOKEN", "original");
+  vi.stubEnv("MERCADOPAGO_WEBHOOK_SECRET", "original-signing");
+  expect((await t.run((ctx) => paymentFor(ctx, "org_1")))?.accessToken).toBe("original");
+  expect(await t.run((ctx) => paymentFor(ctx, "org_2"))).toBeNull();
+  const input = {
+    name: booking.name,
+    phone: booking.phone,
+    pickupTime: "15:00",
+    token: "a".repeat(43),
+    lines: [{ combo: "sushi" as const, quantity: 1, vegan: false }],
+  };
+  const original = await t.mutation(internal.christmasOrders.insert, input);
+  await owner.mutation(api.restaurants.save, saveSite);
+  const order = { ...input, slug, token: "b".repeat(43) };
+
+  await owner.mutation(api.restaurants.save, {
+    ...saveSite,
+    profile: { ...profile, christmas: true },
+  });
+  await expect(t.mutation(internal.christmasOrders.insert, order)).rejects.toThrow();
+  await owner.action(api.integrations.save, savePayment);
+  expect((await t.run((ctx) => paymentFor(ctx, "org_2")))?.accessToken).toBe(payment.token);
+  expect(await t.query(api.restaurants.get, { slug })).toEqual({
+    ...profile,
+    christmas: true,
+    domain: null,
+    payments: true,
+  });
+  const saved = await t.mutation(internal.christmasOrders.insert, order);
+  const domain = "norte.example";
+  await t.mutation(internal.restaurants.setDomain, { slug, domain });
+  const [row] = await owner.query(api.christmasOrders.list);
+  expect(row.paymentUrl).toBe("https://norte.example/navidad/pedido/" + saved.token);
+  expect(await t.query(internal.christmasOrders.load, { orderId: saved.orderId })).toMatchObject({
+    siteUrl: "https://norte.example",
+  });
+  expect(await t.query(api.christmasOrders.byToken, { token: saved.token, domain })).toMatchObject({
+    restaurant: { domain },
+  });
+  expect(await t.query(api.christmasOrders.byToken, { token: original.token, domain })).toBeNull();
+  expect((await primary.query(api.christmasOrders.list))[0].paymentUrl).toBe(
+    "https://lossabios.com.ar/navidad/pedido/" + original.token,
+  );
+  const event = {
+    externalReference: saved.orderId,
+    checkout: {
+      id: "ORDER1",
+      status: "processed",
+      statusDetail: "accredited",
+      amount: row.total,
+      currency: "ARS",
+      lastUpdated: Date.now(),
+    },
+  };
+  expect(
+    await t.mutation(internal.christmasOrders.applyCheckout, { ...event, orgId: "org_1" }),
+  ).toBe(false);
+  expect(
+    await t.mutation(internal.christmasOrders.applyCheckout, { ...event, orgId: "org_2" }),
+  ).toBe(true);
+  expect(await t.query(api.christmasOrders.byToken, { token: original.token })).toMatchObject({
+    restaurant: null,
+    paymentStatus: "unpaid",
+  });
+  expect(await t.query(api.christmasOrders.byToken, { token: saved.token })).toMatchObject({
+    restaurant: { slug, address: profile.address },
+    paymentStatus: "paid",
+  });
+  expect(await primary.query(api.christmasOrders.list)).toHaveLength(1);
+});
+
+it("requires dedicated WhatsApp credentials and scopes delivery updates to the sender", async () => {
+  const { t, owner } = setup();
+  await owner.mutation(api.restaurants.save, saveSite);
+  vi.stubEnv("YCLOUD_API_KEY", "original");
+  vi.stubEnv("WHATSAPP_FROM", "+5491100000000");
+  vi.stubEnv("WHATSAPP_SEND", "on");
+  expect(await t.run((ctx) => sendingFor(ctx, "org_1"))).toMatchObject({
+    kind: "on",
+    config: { apiKey: "original" },
+  });
+  expect(await t.run((ctx) => sendingFor(ctx, "org_2"))).toMatchObject({ kind: "off" });
+  await owner.action(api.integrations.save, saveWhatsApp);
+  expect(await t.run((ctx) => sendingFor(ctx, "org_2"))).toMatchObject({
+    kind: "on",
+    config: { apiKey: whatsapp.key, from: whatsapp.from, templateName: "booking" },
+  });
+  expect(await t.run((ctx) => sendingFor(ctx, "org_2", true))).toMatchObject({ kind: "off" });
+  const { reservationId } = await t.mutation(api.reservations.create, { ...booking, slug });
+  const update = { externalId: reservationId, messageId: "msg", status: "delivered" };
+  await t.mutation(internal.whatsapp.applyStatusUpdate, { ...update, orgId: "org_1" });
+  expect(await t.query(api.reservations.confirmation, { slug, reservationId })).toMatchObject({
+    whatsappStatus: "queued",
+  });
+  await t.mutation(internal.whatsapp.applyStatusUpdate, { ...update, orgId: "org_2" });
+  expect(await t.query(api.reservations.confirmation, { slug, reservationId })).toMatchObject({
+    whatsappStatus: "delivered",
+  });
+  vi.stubEnv("WHATSAPP_SEND", "off");
+  expect(await t.run((ctx) => sendingFor(ctx, "org_2"))).toMatchObject({ kind: "off" });
+});
+
+it("routes provider events to the restaurant's signing key even after it unpublishes", async () => {
+  const { t, owner } = setup();
+  await owner.mutation(api.restaurants.save, {
+    ...saveSite,
+    profile: { ...profile, published: false },
+  });
+  vi.stubEnv("YCLOUD_WEBHOOK_SECRET", "original");
+  vi.stubEnv("MERCADOPAGO_WEBHOOK_SECRET", "original");
+  for (const path of [
+    "/webhooks/ycloud?",
+    "/webhooks/mercadopago?type=order&data.id=ORD01234567&",
+  ]) {
+    const post = async (suffix: string) =>
+      (await t.fetch(path + suffix, { method: "POST", body: "{}" })).status;
+    expect(await post("restaurant=missing")).toBe(404);
+    expect(await post("restaurant=norte")).toBe(503);
+    expect(await post("")).toBe(401);
+    await owner.action(
+      api.integrations.save,
+      path.includes("ycloud") ? saveWhatsApp : { ...savePayment, version: 1 },
+    );
+    expect(await post("restaurant=norte")).toBe(401);
+  }
+});
+
+it("keeps existing Los Sabios data, photos and cancellation links without a profile or rewrite", async () => {
+  const { t, primary, owner } = setup();
+  const token = "z".repeat(43);
+  const content = structuredClone(DEFAULT_MENU);
+  content.beverages[0].flavors[0].image =
+    "https://ab12cd34.public.blob.vercel-storage.com/menu/production/earlier.webp";
+  await t.run(async (ctx) => {
+    await ctx.db.insert("menus", {
+      orgId: "org_1",
+      content,
+      version: 12,
+      updatedBy: "original",
+      updatedAt: Date.now(),
+    });
+    await ctx.db.insert("reservations", {
+      ...booking,
+      phone: "+5491128845383",
+      orgId: "org_1",
+      cancelToken: token,
+      status: "confirmed",
+      whatsapp: { status: "delivered", attempts: 1, updatedAt: Date.now() },
+    });
+  });
+  await owner.mutation(api.restaurants.save, saveSite);
+  expect(await primary.query(api.access.canUseAdmin)).toBe(true);
+  expect(await t.query(api.access.restaurantOrganization)).toBe("org_1");
+  expect(await t.query(api.menu.get, {})).toEqual(content);
+  expect(await primary.mutation(api.menu.save, { version: 12, content })).toBe(13);
+  expect(await t.query(api.reservations.cancelLink, { token })).toMatchObject({
+    restaurant: null,
+    state: "confirmed",
+  });
+  await t.mutation(api.reservations.cancelWithLink, { token });
+  expect((await primary.query(api.reservations.listForDay, { date })).bookings[0].status).toBe(
+    "cancelled",
+  );
+  expect((await owner.query(api.reservations.listForDay, { date })).bookings).toEqual([]);
+});
+
+it("validates public settings before publishing", async () => {
+  const { owner } = setup();
+  const hours = structuredClone(profile.hours);
+  hours[0].lunch.end = "18:00";
+  for (const invalid of [
+    { slug: "../otro" },
+    { logo: "http://example.org/logo.png" },
+    { whatsapp: "abc" },
+    { hours },
+    { hours: [] },
+    { color: "red" },
+  ]) {
+    await expect(
+      owner.mutation(api.restaurants.save, {
+        ...saveSite,
+        profile: { ...profile, ...invalid },
+      }),
+    ).rejects.toThrow();
+  }
+  await owner.mutation(api.restaurants.save, {
+    ...saveSite,
+    profile: { ...profile, logo: "https://example.org/logo.png" },
+  });
+});
+
+it("assigns exact custom domains separately from restaurant edits and publication", async () => {
+  const { t, owner, thirdOwner } = setup();
+  const domain = "norte.example";
+  await owner.mutation(api.restaurants.save, saveSite);
+  await thirdOwner.mutation(api.restaurants.save, {
+    profile: { ...profile, slug: "sur" },
+    expectedOrgId: "org_3",
+  });
+  for (const invalid of [
+    "lossabios.com.ar",
+    "WWW.LOSSABIOS.COM.AR.",
+    "localhost",
+    "127.0.0.1",
+    "preview.vercel.app",
+    "https://norte.example",
+    "*.example.org",
+    "norte.example/admin",
+    "norte.example:443",
+    "norte..example",
+    "norte@example.org",
+  ]) {
+    await expect(
+      t.mutation(internal.restaurants.setDomain, { slug, domain: invalid }),
+    ).rejects.toThrow("Invalid");
+  }
+  await t.mutation(internal.restaurants.setDomain, { slug, domain: " Norte.Example. " });
+  await expect(t.mutation(internal.restaurants.setDomain, { slug: "sur", domain })).rejects.toThrow(
+    "assigned",
+  );
+  expect(await owner.query(api.restaurants.forStaff)).toMatchObject({ domain });
+  expect(await owner.query(api.access.adminAccess)).toMatchObject({
+    site: "https://norte.example/",
+  });
+  expect(await t.query(api.restaurants.get, { domain })).toMatchObject({ slug, domain });
+  expect(await t.query(api.restaurants.get, { domain: "www.norte.example" })).toBeNull();
+  expect(await t.query(api.restaurants.get, { domain: "unregistered.example" })).toBeNull();
+  expect(await t.query(api.restaurants.get, { domain, slug: "sur" })).toBeNull();
+  expect(await t.query(api.restaurants.get, {})).toBeNull();
+  const { reservationId } = await t.mutation(api.reservations.create, { ...booking, slug });
+  const token = "n".repeat(43);
+  await t.run((ctx) => ctx.db.patch(reservationId, { cancelToken: token }));
+  await owner.mutation(api.restaurants.save, {
+    ...saveSite,
+    profile: { ...profile, published: false },
+  });
+  expect(await t.query(api.restaurants.get, { domain })).toBeNull();
+  expect(await t.query(api.reservations.cancelLink, { domain, token })).toMatchObject({
+    restaurant: { domain, slug: null },
+  });
+  expect(await t.query(api.reservations.cancelLink, { domain: "sur.example", token })).toBeNull();
+  expect(await t.query(api.reservations.cancelLink, { token })).toMatchObject({
+    restaurant: { domain },
+  });
+  await owner.mutation(api.restaurants.save, saveSite);
+  expect(await t.query(api.restaurants.get, { domain })).toMatchObject({ slug });
+  await t.mutation(internal.restaurants.setDomain, { slug, domain: null });
+  expect(await t.query(api.restaurants.get, { domain })).toBeNull();
+  expect(await owner.query(api.access.adminAccess)).toMatchObject({ site: "/r/norte" });
+  expect(await t.query(api.restaurants.get, { slug })).toMatchObject({ domain: null });
+});
+
+it("limits credential edits to the active owner, stores ciphertext and only returns setup status", async () => {
+  const { t, owner, thirdOwner, second } = setup();
+  await owner.mutation(api.restaurants.save, saveSite);
+  await expect(second.query(api.integrations.settings)).rejects.toThrow();
+  for (const client of [t, second, thirdOwner])
+    await expect(client.action(api.integrations.save, savePayment)).rejects.toThrow();
+  await owner.action(api.integrations.save, savePayment);
+  await expect(owner.action(api.integrations.save, saveWhatsApp)).rejects.toThrow("cambiaron");
+  await owner.action(api.integrations.save, { ...saveWhatsApp, version: 1 });
+  const ui = await owner.query(api.integrations.settings);
+  const storage = await t.query(internal.integrations.load, { orgId: "org_2" });
+  expect(ui).toMatchObject({
+    version: 2,
+    payments: true,
+    whatsapp: true,
+    orderWhatsapp: false,
+    webhooks: {
+      payment: "https://example.convex.site/webhooks/mercadopago?restaurant=norte",
+      whatsapp: "https://example.convex.site/webhooks/ycloud?restaurant=norte",
+    },
+  });
+  for (const value of [
+    ui,
+    storage,
+    await t.query(api.restaurants.get, { slug }),
+    await second.query(api.restaurants.forStaff),
+  ])
+    expect(JSON.stringify(value)).not.toContain("private-");
+  expect(await thirdOwner.query(api.integrations.settings)).toMatchObject({
+    payment: null,
+    messaging: null,
+  });
+  await owner.action(api.integrations.save, {
+    ...savePayment,
+    version: 2,
+    input: { payment: { ...payment, token: "", secret: "replaced" } },
+  });
+  expect(await t.run((ctx) => paymentFor(ctx, "org_2"))).toMatchObject({
+    accessToken: payment.token,
+  });
+  expect(await t.run((ctx) => webhookSecret(ctx, "org_2", "payment"))).toBe("replaced");
+  expect(await t.run((ctx) => webhookSecret(ctx, "org_2", "whatsapp"))).toBe(whatsapp.secret);
+});
+
+it("imports the original credentials once and keeps the original links without organization environment variables", async () => {
+  const { t, primary } = setup();
+  vi.stubEnv("MERCADOPAGO_ACCESS_TOKEN", "old-token");
+  vi.stubEnv("MERCADOPAGO_WEBHOOK_SECRET", "old-signing");
+  vi.stubEnv("YCLOUD_API_KEY", "old-key");
+  vi.stubEnv("YCLOUD_WEBHOOK_SECRET", "old-y-signing");
+  vi.stubEnv("WHATSAPP_FROM", "+5491100000000");
+  await t.action(internal.integrations.initialize, {});
+  for (const name of [
+    "MERCADOPAGO_ACCESS_TOKEN",
+    "MERCADOPAGO_WEBHOOK_SECRET",
+    "YCLOUD_API_KEY",
+    "YCLOUD_WEBHOOK_SECRET",
+    "WHATSAPP_FROM",
+    "RESTAURANT_ORG_ID",
+  ])
+    vi.stubEnv(name, undefined);
+  expect(await t.query(api.access.restaurantOrganization)).toBe("org_1");
+  expect(await primary.query(api.access.adminAccess)).toMatchObject({ isPrimary: true });
+  expect(await t.run((ctx) => paymentFor(ctx, "org_1"))).toMatchObject({
+    accessToken: "old-token",
+  });
+  expect(await t.run((ctx) => sendingFor(ctx, "org_1", true))).toMatchObject({
+    kind: "on",
+    config: {
+      apiKey: "old-key",
+      from: "+5491100000000",
+      templateName: "pedido_navidad_confirmado",
+    },
+  });
+  expect(await t.run((ctx) => webhookSecret(ctx, "org_1", "whatsapp"))).toBe("old-y-signing");
+  expect(await t.run((ctx) => webhookSecret(ctx, "org_1", "payment"))).toBe("old-signing");
+  expect((await primary.query(api.integrations.settings)).webhooks?.payment).toBe(
+    "https://example.convex.site/webhooks/mercadopago",
+  );
+  await primary.action(api.integrations.save, {
+    ...savePayment,
+    expectedOrgId: "org_1",
+    version: 1,
+  });
+  await t.action(internal.integrations.initialize, { primaryOrgId: "org_1" });
+  expect(await t.run((ctx) => paymentFor(ctx, "org_1"))).toMatchObject({
+    accessToken: payment.token,
+  });
+});
+
+it("supports a fresh installation and refuses incomplete provider setup", async () => {
+  const { t, primary, owner } = setup();
+  vi.stubEnv("RESTAURANT_ORG_ID", undefined);
+  await t.action(internal.integrations.initialize, { primaryOrgId: "org_1" });
+  await expect(
+    t.action(internal.integrations.initialize, { primaryOrgId: "org_2" }),
+  ).rejects.toThrow("assigned");
+  await primary.action(api.integrations.save, {
+    ...savePayment,
+    expectedOrgId: "org_1",
+    version: 1,
+  });
+  expect(await t.query(api.access.restaurantOrganization)).toBe("org_1");
+  await expect(owner.action(api.integrations.save, savePayment)).rejects.toThrow("sitio");
+  await owner.mutation(api.restaurants.save, saveSite);
+  await expect(
+    owner.action(api.integrations.save, {
+      ...savePayment,
+      input: { payment: { ...payment, secret: "" } },
+    }),
+  ).rejects.toThrow("credenciales");
+  await expect(
+    owner.action(api.integrations.save, {
+      ...saveWhatsApp,
+      input: { whatsapp: { ...whatsapp, bookingNotes: "" } },
+    }),
+  ).rejects.toThrow("plantillas");
+  vi.stubEnv("INTEGRATIONS_MASTER_KEY", undefined);
+  await expect(owner.action(api.integrations.save, savePayment)).rejects.toThrow("guardado");
+  expect(await primary.query(api.integrations.settings)).toMatchObject({
+    payments: false,
+    canSave: false,
+  });
+});
+
+it("keeps order templates independent and lets an owner pause sends while retaining credentials", async () => {
+  const { owner, t } = setup();
+  await owner.mutation(api.restaurants.save, saveSite);
+  const w = {
+    ...whatsapp,
+    booking: "",
+    bookingNotes: "",
+    order: "orders",
+    orderNotes: "order_notes",
+  };
+  await owner.action(api.integrations.save, { ...saveWhatsApp, input: { whatsapp: w } });
+  expect(await t.run((ctx) => sendingFor(ctx, "org_2"))).toMatchObject({ kind: "off" });
+  expect(await t.run((ctx) => sendingFor(ctx, "org_2", true))).toMatchObject({
+    kind: "on",
+    config: { apiKey: w.key, templateName: "orders", notesTemplateName: "order_notes" },
+  });
+  await owner.action(api.integrations.save, {
+    ...saveWhatsApp,
+    version: 1,
+    input: { whatsapp: { ...w, enabled: false, key: "", secret: "" } },
+  });
+  expect(await t.run((ctx) => sendingFor(ctx, "org_2", true))).toMatchObject({ kind: "off" });
+  expect(await t.run((ctx) => webhookSecret(ctx, "org_2", "whatsapp"))).toBe(w.secret);
+});

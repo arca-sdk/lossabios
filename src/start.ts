@@ -8,6 +8,7 @@ import {
   createMiddleware,
   createStart,
 } from "@tanstack/react-start";
+import { customHost } from "#/lib/site-host";
 import { isIsrPage } from "#/lib/isr";
 
 const csrfMiddleware = createCsrfMiddleware({
@@ -65,9 +66,7 @@ const clerk = clerkMiddleware({
     process.env.VERCEL_ENV === "preview" && process.env.VERCEL_BRANCH_URL
       ? `https://${process.env.VERCEL_BRANCH_URL}`
       : "",
-    process.env.NODE_ENV === "development"
-      ? `http://localhost:${devPort}`
-      : "",
+    process.env.NODE_ENV === "development" ? `http://localhost:${devPort}` : "",
     // A dev server opened from another machine through a proxy, e.g.
     // `tailscale serve` (DEV_PUBLIC_ORIGIN=https://<machine>.ts.net:8443).
     process.env.NODE_ENV === "development"
@@ -77,22 +76,39 @@ const clerk = clerkMiddleware({
 });
 
 /**
- * Clerk, except on the ISR pages. Vercel keeps what one of those renders and
- * serves it to everyone, and with Clerk it would depend on the visitor: for a
- * signed-in admin whose session token just expired Clerk answers with a
- * redirect to itself (the "handshake") instead of the page, and it adds its
- * headers, cookies among them, to the responses it lets through. Those pages
- * need no auth.
+ * Clerk is only needed for admin routes and their server functions. Public
+ * pages must not carry session cookies or trigger a sign-in handshake.
  */
-const clerkExceptIsrPages = createMiddleware({ type: "request" }).server(
-  (options) => {
-    if (options.handlerType === "router" && isIsrPage(options.pathname)) {
-      return options.next();
-    }
-    // `clerkMiddleware()` has no option to skip a path: run its handler.
-    return clerk.options.server!(options);
-  },
-);
+const adminClerk = createMiddleware({ type: "request" }).server((options) => {
+  const { request, pathname } = options;
+  const host = request.headers.get("host") ?? new URL(request.url).host;
+  const admin = pathname === "/admin" || pathname.startsWith("/admin/");
+  const devProxy =
+    process.env.NODE_ENV === "development" &&
+    process.env.DEV_PUBLIC_ORIGIN === `https://${host}`;
+  if (customHost(host) && !devProxy) {
+    // Staff authentication and server functions live on the shared domain.
+    // Never pass customer tokens or query strings to another hostname.
+    const redirectTo = (location: string) =>
+      new Response(null, {
+        status: 307,
+        headers: { location, "Cache-Control": "no-store" },
+      });
+    if (options.handlerType !== "router")
+      return new Response(null, { status: 404 });
+    if (admin) return redirectTo("https://lossabios.com.ar/admin");
+    if (pathname === "/menu" || pathname.startsWith("/r/"))
+      return redirectTo("/");
+    if (pathname === "/reserva" || pathname === "/navidad")
+      return redirectTo("/?vista=" + pathname.slice(1));
+    return options.next();
+  }
+  if (options.handlerType === "router" && !admin) {
+    return options.next();
+  }
+  // `clerkMiddleware()` has no option to skip a path: run its handler.
+  return clerk.options.server!(options);
+});
 
 /**
  * Global request middleware. Sentry's come first, so they see errors from
@@ -104,6 +120,6 @@ export const startInstance = createStart(() => ({
     sentryGlobalRequestMiddleware,
     cacheControlMiddleware,
     csrfMiddleware,
-    clerkExceptIsrPages,
+    adminClerk,
   ],
 }));

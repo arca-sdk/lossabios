@@ -31,18 +31,7 @@ export const DEFAULT_SITE_URL = "https://lossabios.com.ar";
 /** On the customer's card statement; issuers show about 10 characters. */
 const STATEMENT_DESCRIPTOR = "LOS SABIOS";
 
-export type MercadoPagoConfig = { accessToken: string; siteUrl: string };
-
-/**
- * `MERCADOPAGO_ACCESS_TOKEN` (the test or production credential of the
- * restaurant's Mercado Pago application), or null when it isn't set and
- * online payment is off.
- */
-export function readMercadoPagoConfig(): MercadoPagoConfig | null {
-  const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN?.trim();
-  if (!accessToken) return null;
-  return { accessToken, siteUrl: readSiteUrl() };
-}
+export type MercadoPagoConfig = { accessToken: string };
 
 /** The public site the order pages live on, without a trailing slash. */
 export function readSiteUrl(): string {
@@ -80,7 +69,7 @@ function amount(pesos: number): string {
  */
 export function checkoutRequest(
   order: { id: string; lines: readonly OrderLine[] },
-  options: { pageUrl: string; nowMs: number; expiresAtMs: number },
+  options: { pageUrl: string; nowMs: number; expiresAtMs: number; descriptor?: string },
 ) {
   const items = order.lines.map((line) => ({
     price: findCombo(line.combo)?.price ?? 0,
@@ -97,7 +86,7 @@ export function checkoutRequest(
     expiration_time: checkoutDuration(options.expiresAtMs - options.nowMs),
     items: items.map(({ price, ...item }) => ({ ...item, unit_price: amount(price) })),
     config: {
-      statement_descriptor: STATEMENT_DESCRIPTOR,
+      statement_descriptor: options.descriptor ?? STATEMENT_DESCRIPTOR,
       payment_method: { not_allowed_types: ["ticket"] },
       online: {
         success_url: options.pageUrl,

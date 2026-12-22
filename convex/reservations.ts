@@ -1,3 +1,6 @@
+import { byOrg, contact, publicOrg } from "./restaurants";
+import { availableTimes } from "./lib/restaurant";
+import { readiness } from "./lib/restaurantConfig";
 import { ConvexError, v } from "convex/values";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -61,6 +64,7 @@ function reject(error: CreateReservationError): never {
  */
 export const create = mutation({
   args: {
+    slug: v.optional(v.string()),
     name: v.string(),
     phone: v.string(),
     date: v.string(),
@@ -76,9 +80,9 @@ export const create = mutation({
     // Every booking belongs to the restaurant's organization, like every
     // other row. Without it the admin couldn't list the booking, so refuse
     // rather than save one nobody sees.
-    const orgId = restaurantOrgId();
+    const orgId = await publicOrg(ctx, args.slug);
     if (!orgId) {
-      console.error("RESTAURANT_ORG_ID is not set; refusing the booking.");
+      if (args.slug !== undefined) reject({ kind: "unavailable", message: "Este restaurante no está disponible." });
       reject({
         kind: "unavailable",
         message:
@@ -93,10 +97,15 @@ export const create = mutation({
       .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).eq("date", args.date))
       .unique();
 
+    const profile = args.slug === undefined ? null : (await byOrg(ctx, orgId))?.profile;
+    const timeError = profile
+      ? availableTimes(profile, args.date, clock, closure ?? undefined).includes(args.time)
+        ? undefined : "Elegí un horario disponible."
+      : validateTime(args.time, args.date, clock, closure ?? undefined);
     const checks: Array<[CreateReservationError["field"], string | undefined]> = [
       ["name", validateName(name)],
-      ["date", validateDate(args.date, clock)],
-      ["time", validateTime(args.time, args.date, clock, closure ?? undefined)],
+      ["date", validateDate(args.date, clock, !profile)],
+      ["time", timeError],
       ["people", validatePeople(args.people)],
       ["notes", validateNotes(notes, BOOKING_NOTES_MAX_LENGTH)],
     ];
@@ -112,7 +121,9 @@ export const create = mutation({
     const now = Date.now();
     const recentForPhone = await ctx.db
       .query("reservations")
-      .withIndex("by_phone", (q) => q.eq("phone", phone).gt("_creationTime", now - 24 * HOUR_MS))
+      .withIndex("by_org_and_phone", (q) =>
+        q.eq("orgId", orgId).eq("phone", phone).gt("_creationTime", now - 24 * HOUR_MS),
+      )
       .take(MAX_BOOKINGS_PER_PHONE_PER_DAY);
     if (recentForPhone.length >= MAX_BOOKINGS_PER_PHONE_PER_DAY) {
       reject({
@@ -123,7 +134,7 @@ export const create = mutation({
     }
     const recentOverall = await ctx.db
       .query("reservations")
-      .withIndex("by_creation_time", (q) => q.gt("_creationTime", now - HOUR_MS))
+      .withIndex("by_org", (q) => q.eq("orgId", orgId).gt("_creationTime", now - HOUR_MS))
       .take(MAX_BOOKINGS_PER_HOUR);
     if (recentOverall.length >= MAX_BOOKINGS_PER_HOUR) {
       reject({
@@ -136,14 +147,15 @@ export const create = mutation({
     // After the limits, so a repeat is limited exactly like a new booking.
     const original = await ctx.db
       .query("reservations")
-      .withIndex("by_phone_and_slot", (q) =>
-        q.eq("phone", phone).eq("date", args.date).eq("time", args.time),
+      .withIndex("by_org_phone_and_slot", (q) =>
+        q.eq("orgId", orgId).eq("phone", phone).eq("date", args.date).eq("time", args.time),
       )
       .filter((q) =>
         q.and(q.eq(q.field("status"), "confirmed"), q.eq(q.field("duplicateOf"), undefined)),
       )
       .first();
 
+    const send = (await readiness(ctx, orgId)).whatsapp;
     const reservationId = await ctx.db.insert("reservations", {
       orgId,
       name,
@@ -154,9 +166,9 @@ export const create = mutation({
       notes: notes || undefined,
       status: "confirmed",
       duplicateOf: original?._id,
-      whatsapp: { status: "queued", attempts: 0, updatedAt: now },
+      whatsapp: { status: send ? "queued" : "not_configured", attempts: 0, updatedAt: now },
     });
-    await ctx.scheduler.runAfter(0, internal.whatsapp.sendConfirmation, {
+    if (send) await ctx.scheduler.runAfter(0, internal.whatsapp.sendConfirmation, {
       reservationId,
     });
 
@@ -189,7 +201,7 @@ export const add = mutation({
 
     const checks: Array<[CreateReservationError["field"], string | undefined]> = [
       ["name", validateName(name)],
-      ["date", validateStaffDate(args.date, clock)],
+      ["date", validateStaffDate(args.date, clock, orgId === (await restaurantOrgId(ctx)))],
       ["time", validateStaffTime(args.time)],
       ["people", validateStaffPeople(args.people)],
       ["notes", validateNotes(notes, STAFF_BOOKING_NOTES_MAX_LENGTH)],
@@ -207,10 +219,10 @@ export const add = mutation({
     // grouped under it instead (see `create`).
     const existing = await ctx.db
       .query("reservations")
-      .withIndex("by_phone_and_slot", (q) =>
-        q.eq("phone", phone).eq("date", args.date).eq("time", args.time),
+      .withIndex("by_org_phone_and_slot", (q) =>
+        q.eq("orgId", orgId).eq("phone", phone).eq("date", args.date).eq("time", args.time),
       )
-      .filter((q) => q.and(q.eq(q.field("orgId"), orgId), q.eq(q.field("status"), "confirmed")))
+      .filter((q) => q.eq(q.field("status"), "confirmed"))
       .first();
     if (existing) {
       reject({
@@ -220,6 +232,13 @@ export const add = mutation({
       });
     }
 
+    if (
+      args.sendConfirmation &&
+      (!(await readiness(ctx, orgId)).whatsapp ||
+        (orgId !== (await restaurantOrgId(ctx)) && !(await byOrg(ctx, orgId))))
+    ) {
+      reject({ kind: "invalid", message: "Este restaurante no tiene WhatsApp automático." });
+    }
     const reservationId = await ctx.db.insert("reservations", {
       orgId,
       name,
@@ -251,10 +270,10 @@ export const add = mutation({
  * the stored booking is only ever sent to the customer's WhatsApp.
  */
 export const confirmation = query({
-  args: { reservationId: v.id("reservations") },
-  handler: async (ctx, { reservationId }) => {
+  args: { reservationId: v.id("reservations"), slug: v.optional(v.string()) },
+  handler: async (ctx, { reservationId, slug }) => {
     const reservation = await ctx.db.get(reservationId);
-    if (!reservation) return null;
+    if (!reservation || reservation.orgId !== await publicOrg(ctx, slug)) return null;
     return { whatsappStatus: reservation.whatsapp.status };
   },
 });
@@ -336,14 +355,18 @@ async function bookingWithRepeats(
   orgId: string,
 ): Promise<Doc<"reservations">[]> {
   const row = await ctx.db.get(id);
-  const reservation = row?.duplicateOf ? ((await ctx.db.get(row.duplicateOf)) ?? row) : row;
-  if (!reservation || reservation.orgId !== orgId) {
+  if (!row || row.orgId !== orgId) throw new Error("Esa reserva ya no existe.");
+  const reservation = row.duplicateOf ? ((await ctx.db.get(row.duplicateOf)) ?? row) : row;
+  if (reservation.orgId !== orgId) {
     throw new Error("Esa reserva ya no existe.");
   }
   const repeats = await ctx.db
     .query("reservations")
-    .withIndex("by_phone_and_slot", (q) =>
-      q.eq("phone", reservation.phone).eq("date", reservation.date).eq("time", reservation.time),
+    .withIndex("by_org_phone_and_slot", (q) =>
+      q.eq("orgId", orgId)
+        .eq("phone", reservation.phone)
+        .eq("date", reservation.date)
+        .eq("time", reservation.time),
     )
     .filter((q) => q.eq(q.field("duplicateOf"), reservation._id))
     .collect();
@@ -413,7 +436,7 @@ export const update = mutation({
 
     const checks: Array<[CreateReservationError["field"], string | undefined]> = [
       ["name", validateName(name)],
-      ["date", slotChanged ? validateStaffDate(args.date, clock) : undefined],
+      ["date", slotChanged ? validateStaffDate(args.date, clock, orgId === (await restaurantOrgId(ctx))) : undefined],
       ["time", slotChanged ? validateStaffTime(args.time) : undefined],
       ["people", validateStaffPeople(args.people)],
       ["notes", validateNotes(notes, STAFF_BOOKING_NOTES_MAX_LENGTH)],
@@ -432,10 +455,10 @@ export const update = mutation({
     if (slotChanged || phone !== reservation.phone) {
       const existing = await ctx.db
         .query("reservations")
-        .withIndex("by_phone_and_slot", (q) =>
-          q.eq("phone", phone).eq("date", args.date).eq("time", args.time),
+        .withIndex("by_org_phone_and_slot", (q) =>
+          q.eq("orgId", orgId).eq("phone", phone).eq("date", args.date).eq("time", args.time),
         )
-        .filter((q) => q.and(q.eq(q.field("orgId"), orgId), q.eq(q.field("status"), "confirmed")))
+        .filter((q) => q.eq(q.field("status"), "confirmed"))
         .first();
       if (existing) {
         reject({
@@ -503,16 +526,19 @@ async function rowForCancelToken(ctx: QueryCtx, token: string) {
  * including one whose booking the staff deleted.
  */
 export const cancelLink = query({
-  args: { token: v.string() },
-  handler: async (ctx, { token }) => {
+  args: { token: v.string(), domain: v.optional(v.string()) },
+  handler: async (ctx, { token, domain }) => {
     const row = await rowForCancelToken(ctx, token);
     if (!row) return null;
+    const restaurant = await contact(ctx, row.orgId);
+    if (restaurant === undefined || (domain !== undefined && restaurant?.domain !== domain)) return null;
     return {
       name: row.name,
       date: row.date,
       time: row.time,
       people: row.people,
       state: cancelLinkState(row, restaurantNow().date),
+      restaurant,
     };
   },
 });

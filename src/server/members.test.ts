@@ -7,6 +7,7 @@ import {
   listPendingMembers,
   normalizeEmail,
   removePendingMember,
+  restaurantsForUser,
   run,
   type MembersApi,
 } from "./members.ts";
@@ -103,7 +104,9 @@ function fakeClerk({
       }),
       createOrganizationMembership,
       getOrganizationMembershipList: vi.fn(async ({ userId }) => ({
-        data: userId.filter((id: string) => memberIds.has(id)),
+        data: userId
+          .filter((id: string) => memberIds.has(id))
+          .map(() => ({ organization: { name: "Centro" } })),
       })),
     },
   };
@@ -420,21 +423,21 @@ describe("checkMembership", () => {
     });
     await expect(
       run(clerk, checkMembership({ organizationId: ORG, userId: "user_nueva" })),
-    ).resolves.toBe(true);
+    ).resolves.toEqual({ id: ORG, name: "Centro" });
   });
 
   it("recognizes someone the owner added directly", async () => {
     const { clerk } = fakeClerk({ users: [nueva], members: ["user_nueva"] });
     await expect(
       run(clerk, checkMembership({ organizationId: ORG, userId: "user_nueva" })),
-    ).resolves.toBe(true);
+    ).resolves.toEqual({ id: ORG, name: "Centro" });
   });
 
   it("says no for someone neither pending nor added", async () => {
     const { clerk } = fakeClerk({ users: [nueva] });
     await expect(
       run(clerk, checkMembership({ organizationId: ORG, userId: "user_nueva" })),
-    ).resolves.toBe(false);
+    ).resolves.toBeNull();
   });
 
   it("lets a failure through instead of saying no", async () => {
@@ -446,4 +449,29 @@ describe("checkMembership", () => {
       run(clerk, checkMembership({ organizationId: ORG, userId: "user_nueva" })),
     ).rejects.toThrow("Failed to fetch");
   });
+});
+
+it("discovers Clerk memberships across pages and claims pending teams without exposing others", async () => {
+  const { clerk } = fakeClerk({ pending: { "ana@example.com": { addedAt: 1 } } });
+  const result = await restaurantsForUser({
+    users: {
+      ...clerk.users,
+      getOrganizationMembershipList: async ({ offset }) => ({
+        data: [{ organization: { id: "org_" + offset, name: "Restaurant " + offset } }],
+        totalCount: 2,
+      }),
+    },
+    organizations: {
+      ...clerk.organizations,
+      getOrganizationList: async () => ({
+        data: [
+          { id: "org_2", privateMetadata: { pendingMembers: { [ana.emailAddresses[0].emailAddress]: {} } } },
+          { id: "org_3", privateMetadata: { pendingMembers: { "other@example.com": {} } } },
+        ],
+        totalCount: 2,
+      }),
+    },
+  }, ana.id);
+  expect(result.restaurants.map((r) => r.id)).toEqual(["org_0", "org_1", "org_2"]);
+  expect(result.incomplete).toBe(false);
 });

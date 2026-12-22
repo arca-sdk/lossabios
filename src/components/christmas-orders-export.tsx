@@ -50,12 +50,12 @@ function hasMenu(order: Order, menu: ComboId) {
 }
 
 /** One row per matching order, even when it includes both versions. */
-function ordersCsv(orders: readonly Order[], menu?: ComboId) {
+function ordersCsv(orders: readonly Order[], includeVoucher: boolean, menu?: ComboId) {
   const variants = menu ? allVariants.filter(({ combo }) => combo === menu) : allVariants;
   const rows = [csvRow([
     "Pedido", "Hora de retiro", "Nombre", "WhatsApp",
     ...variants.map(lineName),
-    "Notas", "Voucher 2x1",
+    "Notas", ...(includeVoucher ? ["Voucher 2x1"] : []),
     ...(menu ? ["Subtotal del menú (ARS)", "Total del pedido (ARS)"] : ["Total (ARS)"]),
     "Medio de pago", "Estado del pago",
   ])];
@@ -72,7 +72,7 @@ function ordersCsv(orders: readonly Order[], menu?: ComboId) {
           order.lines.find((line) => line.combo === combo && line.vegan === vegan)?.quantity ?? 0,
         ),
         order.notes,
-        order.status === "active" && couponOffered(order._creationTime) ? "Sí" : "No",
+        ...(includeVoucher ? [order.status === "active" && couponOffered(order._creationTime) ? "Sí" : "No"] : []),
         ...(menu ? [menuSubtotal(order, menu)] : []),
         order.total,
         order.paymentMethod === "transfer" ? "Manual" : "Mercado Pago",
@@ -85,9 +85,15 @@ function ordersCsv(orders: readonly Order[], menu?: ComboId) {
   return "\uFEFF" + rows.join("\r\n") + "\r\n";
 }
 
-export function ChristmasOrdersExport({ orders }: { orders: readonly Order[] }) {
+export function ChristmasOrdersExport({
+  orders,
+  includeVoucher,
+}: {
+  orders: readonly Order[];
+  includeVoucher: boolean;
+}) {
   function download(menu?: ComboId) {
-    const file = new Blob([ordersCsv(orders, menu)], { type: "text/csv;charset=utf-8" });
+    const file = new Blob([ordersCsv(orders, includeVoucher, menu)], { type: "text/csv;charset=utf-8" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(file);
     const prefix = menu ? `pedidos-navidad-${fileNames[menu]}` : "pedidos-navidad";

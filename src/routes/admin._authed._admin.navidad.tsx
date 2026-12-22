@@ -109,6 +109,7 @@ const viewLinkClass =
 
 /** The Christmas take-away orders from /navidad, and those the staff add. */
 function ChristmasOrdersPage() {
+  const { isPrimary } = Route.useRouteContext();
   const kitchen = Route.useSearch().vista === "cocina";
   // Wait for Convex to have the Clerk token: asked before, `list` would
   // fail as signed out. "skip", not React Query's `enabled`: the Convex
@@ -174,6 +175,10 @@ function ChristmasOrdersPage() {
               Cantidades para preparar por horario de retiro. Los pedidos
               retirados ya están descontados.
             </p>
+          ) : !isPrimary ? (
+            <p className="mt-1 text-sm text-muted-foreground">
+              Acá aparecen los pedidos online y los que agrega el equipo.
+            </p>
           ) : (
             <p className="mt-1 text-sm text-muted-foreground">
               Los pedidos para llevar de la página{" "}
@@ -220,7 +225,7 @@ function ChristmasOrdersPage() {
           </Link>
         </nav>
         {!kitchen && (
-          <ChristmasOrdersExport orders={isError ? [] : orders ?? []} />
+          <ChristmasOrdersExport orders={isError ? [] : orders ?? []} includeVoucher={isPrimary} />
         )}
       </div>
 
@@ -298,6 +303,7 @@ function ChristmasOrdersPage() {
  * down, typed for the staff.
  */
 function AddedAlert({ order }: { order: AddedOrder }) {
+  const { isPrimary, address } = Route.useRouteContext();
   return (
     <Alert>
       <AlertTitle>Pedido #{order.number} agregado</AlertTitle>
@@ -312,7 +318,7 @@ function AddedAlert({ order }: { order: AddedOrder }) {
           revise.
         </p>
         <a
-          href={customerChatUrl(order.phone, addedOrderMessage(order))}
+          href={customerChatUrl(order.phone, addedOrderMessage(order, isPrimary ? undefined : address))}
           target="_blank"
           rel="noopener noreferrer"
           className={buttonVariants({ size: "sm" })}
@@ -476,6 +482,7 @@ function OrderRow({
   pickup: "grouped" | "time" | "day";
 }) {
   const grouped = pickup === "grouped";
+  const { isPrimary, address } = Route.useRouteContext();
   const [expanded, setExpanded] = useState(false);
   const showDetails = !grouped || expanded;
   const [editingPickup, setEditingPickup] = useState(false);
@@ -544,7 +551,7 @@ function OrderRow({
           )}
         </p>
         <div className="flex flex-wrap gap-1.5">
-          {active && couponOffered(order._creationTime) ? (
+          {isPrimary && active && couponOffered(order._creationTime) ? (
             <Badge className="border-[#c9a04e]/60 bg-[#fdf6df] text-[#8a1c1c]">
               <Gift aria-hidden />
               Voucher 2x1
@@ -745,7 +752,7 @@ function OrderRow({
             está escrito.
           </span>
           <a
-            href={customerChatUrl(order.phone, paymentReceivedMessage(order))}
+            href={customerChatUrl(order.phone, paymentReceivedMessage(order, isPrimary ? undefined : address))}
             target="_blank"
             rel="noopener noreferrer"
             className={buttonVariants({ size: "sm" })}
@@ -834,6 +841,7 @@ const CONFIRMATION_DETAILS: Record<WhatsappStatus, string> = {
  */
 function WhatsappLine({ order, compact }: { order: Order; compact: boolean }) {
   const message = order.whatsapp;
+  const { isPrimary, address } = Route.useRouteContext();
   if (!message) return null;
   const problem =
     message.status === "failed" || message.status === "not_configured";
@@ -858,7 +866,7 @@ function WhatsappLine({ order, compact }: { order: Order; compact: boolean }) {
         <div className="flex flex-wrap items-center gap-2 text-sm text-destructive">
           <span>El pedido está hecho igual: confirmáselo vos.</span>
           <a
-            href={customerChatUrl(order.phone, paymentReceivedMessage(order))}
+            href={customerChatUrl(order.phone, paymentReceivedMessage(order, isPrimary ? undefined : address))}
             target="_blank"
             rel="noopener noreferrer"
             // Through `cn`, like `Button`: the outline's border has to

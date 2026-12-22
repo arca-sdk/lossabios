@@ -225,6 +225,21 @@ export function isUploadedPhoto(image: string): boolean {
   );
 }
 
+/** Old single-restaurant uploads lack the organization folder. Only the
+ * public restaurant owns those. Reject encoded separators and nested paths. */
+export function ownsMenuPhoto(
+  image: string,
+  { orgId, isPrimary }: { orgId: string; isPrimary: boolean },
+): boolean {
+  if (!isUploadedPhoto(image)) return false;
+  const path = new URL(image).pathname.slice(1 + MENU_PHOTO_PREFIX.length);
+  const parts = path.split("/");
+  const filename = parts.pop() ?? "";
+  if (!/^[a-zA-Z0-9_-]+\.(webp|jpg)$/.test(filename)) return false;
+  if (parts.length <= 1) return isPrimary;
+  return parts.length === 2 && parts[1] === orgId;
+}
+
 /** The uploaded photos a menu shows, each once. */
 export function uploadedPhotos(menu: MenuContent): string[] {
   const photos = new Set<string>();
@@ -519,4 +534,18 @@ export const DEFAULT_MENU: MenuContent = {
       ],
     },
   ],
+};
+
+/** New teams start with a blank menu. Never copy the original restaurant's dishes. */
+export const EMPTY_MENU: MenuContent = {
+  buffet: {
+    mon: { lunch: closed, dinner: closed },
+    tue: { lunch: closed, dinner: closed },
+    wed: { lunch: closed, dinner: closed },
+    thu: { lunch: closed, dinner: closed },
+    fri: { lunch: closed, dinner: closed },
+    sat: { lunch: closed, dinner: closed },
+    sun: { lunch: closed, dinner: closed },
+  },
+  ramen: [], planchas: [], beverages: [], asianBeverages: [],
 };

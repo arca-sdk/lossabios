@@ -144,13 +144,13 @@ export function validateName(value: string): string | undefined {
   return undefined;
 }
 
-export function validateDate(value: string, clock: RestaurantClock): string | undefined {
+export function validateDate(value: string, clock: RestaurantClock, legacySchedule = true): string | undefined {
   if (!value) return "Elegí una fecha.";
   const weekday = weekdayOf(value);
   if (weekday === null || value < clock.date || value > addDays(clock.date, BOOKING_WINDOW_DAYS)) {
     return "Elegí una fecha disponible.";
   }
-  if (CLOSED_WEEKDAYS.has(weekday)) {
+  if (legacySchedule && CLOSED_WEEKDAYS.has(weekday)) {
     return "Los martes el restaurante está cerrado. Elegí otra fecha.";
   }
   return undefined;
@@ -205,14 +205,14 @@ export const STAFF_BOOKING_WINDOW_DAYS = 365;
 /** Keeps typos (400 instead of 40) out of the totals. */
 export const STAFF_MAX_PARTY_SIZE = 100;
 
-export function validateStaffDate(value: string, clock: RestaurantClock): string | undefined {
+export function validateStaffDate(value: string, clock: RestaurantClock, legacySchedule = true): string | undefined {
   if (!value) return "Elegí una fecha.";
   const weekday = weekdayOf(value);
   if (weekday === null || value < clock.date) return "Elegí una fecha de hoy en adelante.";
   if (value > addDays(clock.date, STAFF_BOOKING_WINDOW_DAYS)) {
     return "Elegí una fecha dentro del próximo año.";
   }
-  if (CLOSED_WEEKDAYS.has(weekday)) {
+  if (legacySchedule && CLOSED_WEEKDAYS.has(weekday)) {
     return "Los martes el restaurante está cerrado. Elegí otra fecha.";
   }
   return undefined;

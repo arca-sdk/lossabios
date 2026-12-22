@@ -1,3 +1,5 @@
+import { byOrg, contact, publicOrg } from "./restaurants";
+import { paymentFor, readiness } from "./lib/restaurantConfig";
 import { ConvexError, v } from "convex/values";
 import {
   internalMutation,
@@ -59,7 +61,6 @@ import {
   createCheckout,
   fetchCheckout,
   orderPageUrl,
-  readMercadoPagoConfig,
   readSiteUrl,
   refundCheckout,
 } from "./lib/mercadoPago";
@@ -119,6 +120,7 @@ function reject(error: ChristmasOrderError): never {
  */
 export const place = reportedAction("christmasOrders:place", {
   args: {
+    slug: v.optional(v.string()),
     requestId: v.optional(v.string()),
     name: v.string(),
     phone: v.string(),
@@ -128,10 +130,6 @@ export const place = reportedAction("christmasOrders:place", {
     notes: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<{ token: string; checkoutUrl?: string }> => {
-    if (!readMercadoPagoConfig()) {
-      await report(mercadoPagoOff("refusing the order"));
-      reject({ kind: "unavailable", message: ONLINE_PAYMENT_OFF });
-    }
     const order: { orderId: Id<"christmasOrders">; token: string; paymentMethod: string } =
       await ctx.runMutation(internal.christmasOrders.insert, { ...args, token: newOrderToken() });
     // Sent again after the staff marked it paid outside Mercado Pago: no checkout.
@@ -141,11 +139,11 @@ export const place = reportedAction("christmasOrders:place", {
   },
 });
 
-/** Without MERCADOPAGO_ACCESS_TOKEN nobody can pay online. */
+/** A restaurant needs its own access token for online payments. */
 function mercadoPagoOff(consequence: string): Report {
   return {
     level: "error",
-    message: `MERCADOPAGO_ACCESS_TOKEN is not set; ${consequence}`,
+    message: `Mercado Pago access token is missing; ${consequence}`,
     fingerprint: ["mercadopago-off"],
     tags: { area: "mercadopago" },
   };
@@ -153,6 +151,7 @@ function mercadoPagoOff(consequence: string): Report {
 
 export const insert = internalMutation({
   args: {
+    slug: v.optional(v.string()),
     token: v.string(),
     requestId: v.optional(v.string()),
     name: v.string(),
@@ -165,13 +164,10 @@ export const insert = internalMutation({
     ctx,
     args,
   ): Promise<{ orderId: Id<"christmasOrders">; token: string; paymentMethod: string }> => {
-    const orgId = restaurantOrgId();
-    if (!orgId) {
-      console.error("RESTAURANT_ORG_ID is not set; refusing the order.");
-      reject({
-        kind: "unavailable",
-        message: "No podemos tomar pedidos online en este momento. Escribinos por WhatsApp.",
-      });
+    const orgId = await publicOrg(ctx, args.slug);
+    if (!orgId || !(await readiness(ctx, orgId)).payments ||
+        (args.slug !== undefined && !(await byOrg(ctx, orgId))?.profile.christmas)) {
+      reject({ kind: "unavailable", message: ONLINE_PAYMENT_OFF });
     }
     const nowMs = Date.now();
     const name = args.name.replace(/\s+/g, " ").trim();
@@ -181,7 +177,7 @@ export const insert = internalMutation({
 
     // The same submission again: the order it saved (see `place`).
     if (requestId && phoneResult.ok) {
-      const saved = await savedByRequest(ctx, phoneResult.e164, requestId, nowMs);
+      const saved = await savedByRequest(ctx, orgId, phoneResult.e164, requestId, nowMs);
       if (saved) return { orderId: saved._id, token: saved.token, paymentMethod: saved.paymentMethod };
     }
 
@@ -205,7 +201,9 @@ export const insert = internalMutation({
 
     const recentForPhone = await ctx.db
       .query("christmasOrders")
-      .withIndex("by_phone", (q) => q.eq("phone", phone).gt("_creationTime", nowMs - 24 * HOUR_MS))
+      .withIndex("by_org_and_phone", (q) =>
+        q.eq("orgId", orgId).eq("phone", phone).gt("_creationTime", nowMs - 24 * HOUR_MS),
+      )
       .take(MAX_ORDERS_PER_PHONE_PER_DAY);
     if (recentForPhone.length >= MAX_ORDERS_PER_PHONE_PER_DAY) {
       reject({
@@ -215,7 +213,7 @@ export const insert = internalMutation({
     }
     const recentOverall = await ctx.db
       .query("christmasOrders")
-      .withIndex("by_creation_time", (q) => q.gt("_creationTime", nowMs - HOUR_MS))
+      .withIndex("by_org", (q) => q.eq("orgId", orgId).gt("_creationTime", nowMs - HOUR_MS))
       .take(MAX_ORDERS_PER_HOUR);
     if (recentOverall.length >= MAX_ORDERS_PER_HOUR) {
       reject({
@@ -253,13 +251,16 @@ export const insert = internalMutation({
  */
 async function savedByRequest(
   ctx: MutationCtx,
+  orgId: string,
   phone: string,
   requestId: string,
   nowMs: number,
 ): Promise<Doc<"christmasOrders"> | undefined> {
   const recent = await ctx.db
     .query("christmasOrders")
-    .withIndex("by_phone", (q) => q.eq("phone", phone).gt("_creationTime", nowMs - 24 * HOUR_MS))
+    .withIndex("by_org_and_phone", (q) =>
+      q.eq("orgId", orgId).eq("phone", phone).gt("_creationTime", nowMs - 24 * HOUR_MS),
+    )
     .collect();
   return recent.find((order) => order.requestId === requestId);
 }
@@ -331,7 +332,7 @@ export const insertByStaff = internalMutation({
     // An action's answer can be lost after it saved (the phone's connection
     // drops), and the staff then save again: the order it saved.
     if (requestId && phone.ok) {
-      const saved = await savedByRequest(ctx, phone.e164, requestId, nowMs);
+      const saved = await savedByRequest(ctx, orgId, phone.e164, requestId, nowMs);
       if (saved) return { number: saved.number, phone: saved.phone };
     }
 
@@ -397,13 +398,16 @@ async function orderForToken(ctx: QueryCtx, token: string) {
  * applied. Null for an unknown token.
  */
 export const byToken = query({
-  args: { token: v.string() },
-  handler: async (ctx, { token }) => {
+  args: { token: v.string(), domain: v.optional(v.string()) },
+  handler: async (ctx, { token, domain }) => {
     const order = await orderForToken(ctx, token);
     if (!order) return null;
+    const restaurant = await contact(ctx, order.orgId);
+    if (restaurant === undefined || (domain !== undefined && restaurant?.domain !== domain)) return null;
     // Never its number: numbers go up with every order, so a customer could
     // read how many orders the restaurant gets. Only /admin shows them.
     return {
+      restaurant,
       name: order.name,
       phone: formatWhatsappNumber(order.phone),
       lines: order.lines,
@@ -447,7 +451,7 @@ export const confirmReturn = reportedAction("christmasOrders:confirmReturn", {
     const order = await ctx.runQuery(internal.christmasOrders.loadByToken, { token });
     if (!order) return;
     const id = checkoutId && isCheckoutId(checkoutId) ? checkoutId : order.mercadoPago.checkoutId;
-    if (id) await syncMercadoPagoCheckout(ctx, id, order._id);
+    if (id) await syncMercadoPagoCheckout(ctx, id, order.orgId, order._id);
   },
 });
 
@@ -455,9 +459,17 @@ export const confirmReturn = reportedAction("christmasOrders:confirmReturn", {
  * Mercado Pago
  * ------------------------------------------------------------------------ */
 
+async function orderSiteUrl(ctx: QueryCtx, orgId: string) {
+  const domain = orgId === (await restaurantOrgId(ctx)) ? undefined : (await byOrg(ctx, orgId))?.domain;
+  return domain ? `https://${domain}` : readSiteUrl();
+}
+
 export const load = internalQuery({
   args: { orderId: v.id("christmasOrders") },
-  handler: (ctx, { orderId }) => ctx.db.get(orderId),
+  handler: async (ctx, { orderId }) => {
+    const order = await ctx.db.get(orderId);
+    return order && { ...order, siteUrl: await orderSiteUrl(ctx, order.orgId) };
+  },
 });
 
 export const loadByToken = internalQuery({
@@ -511,7 +523,7 @@ async function openCheckout(
   let order = await ctx.runQuery(internal.christmasOrders.load, { orderId });
   let refusal = checkoutRefusal(order, nowMs);
   if (!order || refusal) return refusal ?? unavailable;
-  const config = readMercadoPagoConfig();
+  const config = await paymentFor(ctx, order.orgId);
   if (!config) {
     await report(mercadoPagoOff("online payment is off"));
     return unavailable;
@@ -519,7 +531,7 @@ async function openCheckout(
 
   const openId = order.mercadoPago.checkoutId;
   if (openId) {
-    const synced = await syncMercadoPagoCheckout(ctx, openId, orderId);
+    const synced = await syncMercadoPagoCheckout(ctx, openId, order.orgId, orderId);
     if (synced === "error" || synced === "not_configured") return unavailable;
     // Mercado Pago doesn't have it (made with other credentials), or it
     // isn't this order's: nothing to reuse.
@@ -555,7 +567,7 @@ async function openCheckout(
       config,
       checkoutRequest(
         { id: orderId, lines: order.lines },
-        { pageUrl: orderPageUrl(config.siteUrl, order.token), nowMs, expiresAtMs },
+        { pageUrl: orderPageUrl(order.siteUrl, order.token), nowMs, expiresAtMs, descriptor: config.descriptor },
       ),
       crypto.randomUUID(),
     );
@@ -626,6 +638,7 @@ export const useMercadoPago = internalMutation({
     }
     if (checkoutId !== read.checkoutId) {
       await ctx.scheduler.runAfter(0, internal.christmasOrders.endCheckout, {
+        orgId: order.orgId,
         checkoutId,
         attempt: 1,
       });
@@ -657,9 +670,10 @@ export type SyncResult = "applied" | "ignored" | "not_found" | "not_configured" 
 export async function syncMercadoPagoCheckout(
   ctx: ActionCtx,
   checkoutId: string,
+  orgId: string,
   expectedOrderId?: Id<"christmasOrders">,
 ): Promise<SyncResult> {
-  const config = readMercadoPagoConfig();
+  const config = await paymentFor(ctx, orgId);
   if (!config) return "not_configured";
   const result = await fetchCheckout(config, checkoutId);
   if (result.kind === "not_found") return "not_found";
@@ -677,6 +691,7 @@ export async function syncMercadoPagoCheckout(
   }
   const { externalReference, ...checkout } = result.value;
   const applied = await ctx.runMutation(internal.christmasOrders.applyCheckout, {
+    orgId,
     externalReference: externalReference ?? "",
     expectedOrderId,
     checkout,
@@ -697,15 +712,16 @@ export async function syncMercadoPagoCheckout(
  */
 export const applyCheckout = internalMutation({
   args: {
+    orgId: v.string(),
     externalReference: v.string(),
     expectedOrderId: v.optional(v.id("christmasOrders")),
     checkout: mercadoPagoCheckoutValidator,
   },
-  handler: async (ctx, { externalReference, expectedOrderId, checkout }): Promise<boolean> => {
+  handler: async (ctx, { orgId, externalReference, expectedOrderId, checkout }): Promise<boolean> => {
     const orderId = ctx.db.normalizeId("christmasOrders", externalReference);
     if (!orderId || (expectedOrderId && orderId !== expectedOrderId)) return false;
     const order = await ctx.db.get(orderId);
-    if (!order) return false;
+    if (!order || order.orgId !== orgId) return false;
     const checkouts = withCheckout(order.mercadoPago.checkouts, checkout);
     if (!checkouts) return true; // Older than what we have.
     const onlineStatus = mercadoPagoStatus(checkouts, order.total);
@@ -739,6 +755,7 @@ async function withoutCheckout(
   const { checkoutId, checkouts } = order.mercadoPago;
   if (checkoutId) {
     await ctx.scheduler.runAfter(0, internal.christmasOrders.endCheckout, {
+      orgId: order.orgId,
       checkoutId,
       attempt: 1,
     });
@@ -757,9 +774,12 @@ const END_RETRY_DELAYS_MS = [30_000, 5 * 60_000];
  * staff return one.
  */
 export const endCheckout = reportedInternalAction("christmasOrders:endCheckout", {
-  args: { checkoutId: v.string(), attempt: v.number() },
-  handler: async (ctx, { checkoutId, attempt }) => {
-    const config = readMercadoPagoConfig();
+  // Jobs queued before the migration belong to the original restaurant.
+  args: { checkoutId: v.string(), attempt: v.number(), orgId: v.optional(v.string()) },
+  handler: async (ctx, { checkoutId, attempt, orgId: owner }) => {
+    const orgId = owner ?? await ctx.runQuery(internal.integrations.primary, {});
+    if (!orgId) return;
+    const config = await paymentFor(ctx, orgId);
     if (!config) {
       await report(mercadoPagoOff(`checkout ${checkoutId} stays open`));
       return;
@@ -770,7 +790,7 @@ export const endCheckout = reportedInternalAction("christmasOrders:endCheckout",
     if (result.kind === "in_use") {
       // The lookup can fail too. A later attempt gets "in use" again and
       // looks it up again.
-      retry = (await syncMercadoPagoCheckout(ctx, checkoutId)) === "error";
+      retry = (await syncMercadoPagoCheckout(ctx, checkoutId, orgId)) === "error";
     } else {
       console.error(
         `Ending Mercado Pago checkout ${checkoutId} failed (attempt ${attempt}): ${result.message}`,
@@ -790,7 +810,7 @@ export const endCheckout = reportedInternalAction("christmasOrders:endCheckout",
       await ctx.scheduler.runAfter(
         END_RETRY_DELAYS_MS[attempt - 1],
         internal.christmasOrders.endCheckout,
-        { checkoutId, attempt: attempt + 1 },
+        { orgId, checkoutId, attempt: attempt + 1 },
       );
     }
   },
@@ -837,7 +857,7 @@ export const list = query({
       .withIndex("by_org_and_number", (q) => q.eq("orgId", orgId))
       .order("desc")
       .collect();
-    const siteUrl = readSiteUrl();
+    const siteUrl = await orderSiteUrl(ctx, orgId);
     const nowMs = Date.now();
     return rows
       .filter((row) => row.deletedAt === undefined || !holdsNoMoney(row.paymentStatus))
@@ -1059,7 +1079,7 @@ export const refundPayment = mutation({
         message: "Este pedido no tiene un pago de Mercado Pago para devolver.",
       });
     }
-    if (!readMercadoPagoConfig()) {
+    if (!(await readiness(ctx, orgId)).payments) {
       throw new ConvexError({
         message: "Mercado Pago no está configurado acá. Devolvé el pago desde Mercado Pago.",
       });
@@ -1113,9 +1133,9 @@ export const sendRefund = reportedInternalAction("christmasOrders:sendRefund", {
         ...outcome,
       });
     try {
-      const config = readMercadoPagoConfig();
+      const config = await paymentFor(ctx, run.orgId);
       if (!config) {
-        await end({ error: "MERCADOPAGO_ACCESS_TOKEN is not set" });
+        await end({ error: "Mercado Pago access token is missing" });
         return;
       }
 
@@ -1139,7 +1159,7 @@ export const sendRefund = reportedInternalAction("christmasOrders:sendRefund", {
           // One that can't be retried is what the staff need to read.
           if (!failure || failure.retryable) failure = result;
         }
-        await syncMercadoPagoCheckout(ctx, checkoutId, orderId);
+        await syncMercadoPagoCheckout(ctx, checkoutId, run.orgId, orderId);
       }
 
       await end({
@@ -1167,6 +1187,7 @@ export const beginRefund = internalMutation({
     if (!order?.refund || !mayStartRefundRun(order, requestedAt, nowMs)) return null;
     await ctx.db.patch(orderId, { refund: { ...order.refund, runningSince: nowMs } });
     return {
+      orgId: order.orgId,
       number: order.number,
       startedAt: nowMs,
       checkoutIds: refundableCheckouts(order.mercadoPago.checkouts).map((c) => c.id),

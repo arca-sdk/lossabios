@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 
+import { PromoBanner } from "./promo-banner";
 import { ChristmasEffect } from "@/components/christmas-effects";
 
 /** Brand colours of the public booking pages. */
@@ -14,13 +15,7 @@ export const brandAccent = "text-[#7c6344]";
  * `lang` is for a page shown in a language other than the document's
  * Spanish, so a screen reader pronounces its labels in the right one.
  */
-export function BookingPageShell({
-  children,
-  lang,
-}: {
-  children: ReactNode;
-  lang?: string;
-}) {
+export function BookingPageShell({ children, lang }: { children: ReactNode; lang?: string }) {
   return (
     <div lang={lang} className="relative min-h-screen w-full scroll-smooth">
       {/*
@@ -53,9 +48,7 @@ export function BookingPageShell({
 
       <ChristmasEffect />
 
-      <div className="relative z-10 mx-auto max-w-2xl px-4 py-12 sm:px-6 sm:py-16">
-        {children}
-      </div>
+      <div className="relative z-10 mx-auto max-w-2xl px-4 py-12 sm:px-6 sm:py-16">{children}</div>
     </div>
   );
 }
@@ -66,5 +59,58 @@ export function BookingPageLogo() {
     <div className="mx-auto mb-6 flex size-20 items-center justify-center rounded-full bg-[#f0eada] shadow-md ring-1 ring-[#7c6344]/20 sm:size-24">
       <img src="/LOGOS6.svg" alt="Los Sabios" className="size-16 sm:size-20" />
     </div>
+  );
+}
+
+type Contact = {
+  domain: string | null;
+  name: string;
+  logo: string;
+  whatsapp: string;
+  slug: string | null;
+  address: string;
+};
+const ReceiptContact = createContext<Contact | null>(null);
+export function useReceiptContact() {
+  return useContext(ReceiptContact);
+}
+
+/** The opaque link resolves the owner. Stay neutral until it loads. */
+export function ReceiptPage({
+  restaurant,
+  children,
+}: {
+  restaurant: Contact | null | undefined;
+  children: ReactNode;
+}) {
+  if (restaurant === null)
+    return (
+      <>
+        <PromoBanner />
+        <BookingPageShell>{children}</BookingPageShell>
+      </>
+    );
+  return (
+    <ReceiptContact.Provider value={restaurant ?? null}>
+      <div className="min-h-dvh bg-stone-50 px-4 py-12">
+        <main className="mx-auto max-w-2xl">
+          {restaurant && (
+            <div className="mb-4 text-center">
+              {restaurant.logo && (
+                <img
+                  src={restaurant.logo}
+                  referrerPolicy="no-referrer"
+                  alt=""
+                  className="mx-auto mb-3 size-20 object-contain"
+                />
+              )}
+              <p className="text-lg font-semibold">{restaurant.name}</p>
+              <p className="text-sm text-stone-600">{restaurant.address}</p>
+            </div>
+          )}
+          {children}
+        </main>
+      </div>
+    </ReceiptContact.Provider>
   );
 }

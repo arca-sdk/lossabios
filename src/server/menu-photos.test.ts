@@ -9,6 +9,8 @@ import {
   unusedPhotos,
 } from "./menu-photos";
 
+const primary = { orgId: "org_1", isPrimary: true };
+const second = { orgId: "org_2", isPrimary: false };
 const STORE = "https://ab12cd34.public.blob.vercel-storage.com";
 const photo = (folder: string, name: string) => `${STORE}/menu/${folder}/${name}.webp`;
 
@@ -20,14 +22,18 @@ describe("a new photo", () => {
     expect(photoFolder(undefined)).toBe("menu/dev/");
     expect(photoFolder("development")).toBe("menu/dev/");
 
-    expect(newPhotoPathname("production", "image/jpeg", "abc")).toBe("menu/production/abc.jpg");
-    const a = newPhotoPathname(undefined, "image/webp");
-    expect(a).toMatch(/^menu\/dev\/[0-9a-f-]{36}\.webp$/);
-    expect(newPhotoPathname(undefined, "image/webp")).not.toBe(a);
+    expect(newPhotoPathname("production", "image/jpeg", primary.orgId, "abc")).toBe(
+      "menu/production/org_1/abc.jpg",
+    );
+    const a = newPhotoPathname(undefined, "image/webp", primary.orgId);
+    expect(a).toMatch(/^menu\/dev\/org_1\/[0-9a-f-]{36}\.webp$/);
+    expect(newPhotoPathname(undefined, "image/webp", primary.orgId)).not.toBe(a);
   });
 
   it("is a URL the menu takes, once Blob stores it", () => {
-    expect(isUploadedPhoto(`${STORE}/${newPhotoPathname("production", "image/webp")}`)).toBe(true);
+    expect(
+      isUploadedPhoto(`${STORE}/${newPhotoPathname("production", "image/webp", primary.orgId)}`),
+    ).toBe(true);
   });
 
   it("is WebP or JPEG, what the browser encodes it as", () => {
@@ -55,16 +61,26 @@ describe("deleting photos", () => {
           42,
         ],
         "production",
+        primary,
       ),
     ).toEqual([own]);
-    expect(deletablePhotos([photo("production", "a"), photo("dev", "b")], undefined)).toEqual([
-      photo("dev", "b"),
-    ]);
+    expect(
+      deletablePhotos([photo("production", "a"), photo("dev", "b")], undefined, primary),
+    ).toEqual([photo("dev", "b")]);
+  });
+
+  it("only deletes its own photos, including legacy uploads for the public restaurant", () => {
+    const legacy = photo("production", "old");
+    const first = photo("production/org_1", "a");
+    const other = photo("production/org_2", "b");
+    const urls = [legacy, first, other, photo("production/org_2", "%2Fother")];
+    expect(deletablePhotos(urls, "production", primary)).toEqual([legacy, first]);
+    expect(deletablePhotos(urls, "production", second)).toEqual([other]);
   });
 
   it("takes nothing from what isn't a list", () => {
-    expect(deletablePhotos(undefined, "production")).toEqual([]);
-    expect(deletablePhotos(photo("production", "a"), "production")).toEqual([]);
+    expect(deletablePhotos(undefined, "production", primary)).toEqual([]);
+    expect(deletablePhotos(photo("production", "a"), "production", primary)).toEqual([]);
   });
 
   it("never deletes a photo the saved menu shows", () => {
@@ -85,8 +101,8 @@ describe("deleting photos", () => {
 
     const saved = structuredClone(before);
     delete saved.beverages[0].flavors[1].image;
-    expect(unusedPhotos(deletablePhotos(sent, "production"), saved)).toEqual([removed]);
+    expect(unusedPhotos(deletablePhotos(sent, "production", primary), saved)).toEqual([removed]);
     // Not saved yet (or the save was refused): the menu still shows it.
-    expect(unusedPhotos(deletablePhotos(sent, "production"), before)).toEqual([]);
+    expect(unusedPhotos(deletablePhotos(sent, "production", primary), before)).toEqual([]);
   });
 });

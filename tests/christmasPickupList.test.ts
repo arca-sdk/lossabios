@@ -45,11 +45,12 @@ const order = {
 async function renderPickup(
   orders: Array<typeof order & { pickedUpAt?: number }>,
   path = "/admin/navidad",
+  isPrimary = true,
 ) {
   const client = new QueryClient();
   client.setQueryData(["orders"], orders);
   // Mount just the Christmas route, without the authenticated layouts.
-  const root = createRootRoute();
+  const root = createRootRoute({ beforeLoad: () => ({ isPrimary }) });
   Object.assign(Route.options, { getParentRoute: () => root, path: "/admin/navidad" });
   const router = createRouter({
     routeTree: root.addChildren([Route]),
@@ -339,4 +340,14 @@ it("preserves recorded totals and leaves an unknown mixed-order subtotal blank",
   expect(single).toContain('"Sí",120000,120000,');
   expect(mixed).toContain('15,"16:30","Ana"');
   expect(mixed).toContain('"No",,195000,');
+});
+
+it("keeps the public restaurant's voucher and ordering link off another restaurant's list", async () => {
+  await renderPickup([order], "/admin/navidad", false);
+  expect(screen.getByText(/#14 · Ana/)).toBeTruthy();
+  expect(screen.queryByText("Voucher 2x1")).toBeNull();
+  expect(screen.queryByRole("link", { name: "/navidad" })).toBeNull();
+  const csv = await downloadCsv("Todos los pedidos");
+  expect(csv).not.toContain("Voucher 2x1");
+  expect(csv).not.toContain('"Sí"');
 });

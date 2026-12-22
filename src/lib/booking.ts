@@ -18,8 +18,8 @@ export const CLOSED_WEEKDAYS = new Set<number>([2]);
 export const LUNCH_SLOTS = ["11:30", "12:00", "12:30", "13:00", "13:30", "14:00"];
 export const DINNER_SLOTS = ["19:30", "20:00", "20:30", "21:00", "21:30", "22:00"];
 
-export function buildWhatsappUrl(message: string): string {
-  return `https://api.whatsapp.com/send/?phone=${RESTAURANT_WHATSAPP}&text=${encodeURIComponent(message)}&type=phone_number&app_absent=0`;
+export function buildWhatsappUrl(message: string, number = RESTAURANT_WHATSAPP): string {
+  return `https://api.whatsapp.com/send/?phone=${number}&text=${encodeURIComponent(message)}&type=phone_number&app_absent=0`;
 }
 
 /* --------------------------------------------------------------------------

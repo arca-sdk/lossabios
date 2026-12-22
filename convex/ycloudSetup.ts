@@ -17,7 +17,9 @@ import {
   ORDER_TEMPLATES,
   orderTemplateComponents,
 } from "./lib/orderTemplates";
-import { readYCloudConfig, ycloudRequest, type YCloudConfig } from "./lib/ycloud";
+import { internal } from "./_generated/api";
+import { originalYCloud, webhookSecret } from "./lib/restaurantConfig";
+import { ycloudRequest, type YCloudConfig } from "./lib/ycloud";
 
 /** Convex exposes deployment env vars on `process.env`, without Node's types. */
 declare const process: { env: Record<string, string | undefined> };
@@ -72,10 +74,9 @@ const Endpoints = Schema.Struct({ items: Schema.Array(Endpoint) });
  *    booking confirmation and the Christmas orders' confirmation, each
  *    without and with notes. A rejected template whose
  *    text differs from the code is edited, which resubmits it for review.
- * 3. Registers this deployment's webhook URL and returns the command that
- *    stores its signing secret.
+ * 3. Registers this deployment's webhook URL and reports missing settings.
  *
- * Needs YCLOUD_API_KEY set on the deployment first.
+ * Reads the original restaurant’s saved configuration.
  */
 export const run = internalAction({
   args: {
@@ -83,10 +84,15 @@ export const run = internalAction({
     /** Public base URL for the webhook when it differs from CONVEX_SITE_URL. */
     webhookBaseUrl: v.optional(v.string()),
   },
-  handler: (_ctx, args) => Effect.runPromise(setup(args)),
+  handler: async (ctx, args):Promise<Record<string, unknown>> => {
+    const orgId = await ctx.runQuery(internal.integrations.primary, {});
+    const config = orgId && await originalYCloud(ctx, orgId);
+    if (!config) throw new Error("Configure YCloud in Integraciones first.");
+    return Effect.runPromise(setup(config, !!(await webhookSecret(ctx, orgId, "whatsapp")), args));
+  },
 });
 
-function setup({
+function setup(config: YCloudConfig, hasSecret: boolean, {
   skipWebhook,
   webhookBaseUrl,
 }: {
@@ -94,14 +100,6 @@ function setup({
   webhookBaseUrl?: string;
 }) {
   return Effect.gen(function* () {
-    const config = readYCloudConfig();
-    if (!config) {
-      return yield* Effect.fail(
-        new Error(
-          "YCLOUD_API_KEY is not set. Run: npx convex env set YCLOUD_API_KEY <key> (add --prod for production)",
-        ),
-      );
-    }
     const report: Record<string, unknown> = {};
     const nextSteps: string[] = [];
 
@@ -130,7 +128,7 @@ function setup({
       button: { text: CANCEL_BUTTON_TEXT, url: CANCEL_BUTTON_URL },
       source: "convex/lib/confirmationTemplate.ts",
       renameHint:
-        "submit a new name and point the deployment at it (YCLOUD_TEMPLATE_NAME or YCLOUD_NOTES_TEMPLATE_NAME)",
+        "submit a new name and save it in Integraciones",
     };
     const templates: WantedTemplate[] = [
       {
@@ -242,9 +240,9 @@ function setup({
       }
       // Never echo YCloud's `endpoint.secret`: this output stays in the
       // dashboard's run history, and the secret lets anyone forge webhooks.
-      if (!process.env.YCLOUD_WEBHOOK_SECRET) {
+      if (!hasSecret) {
         nextSteps.push(
-          "Copy the webhook signing secret from YCloud → Developers → Webhooks and run: npx convex env set YCLOUD_WEBHOOK_SECRET <secret>  (add --prod for production)",
+          "Copy the webhook signing secret from YCloud → Developers → Webhooks and save it in Integraciones.",
         );
       }
     }

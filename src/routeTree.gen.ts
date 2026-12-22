@@ -17,6 +17,7 @@ import { Route as ReservaRouteImport } from './routes/reserva'
 import { Route as AdminAuthedRouteImport } from './routes/admin._authed'
 import { Route as AdminBusinessRouteImport } from './routes/admin.business'
 import { Route as AdminNoAccessRouteImport } from './routes/admin.no-access'
+import { Route as RSlugRouteImport } from './routes/r.$slug'
 import { Route as AdminAuthedAdminRouteImport } from './routes/admin._authed._admin'
 import { Route as AdminSignInSplatRouteImport } from './routes/admin.sign-in.$'
 import { Route as AdminSignUpSplatRouteImport } from './routes/admin.sign-up.$'
@@ -25,8 +26,10 @@ import { Route as ReservaCancelarTokenRouteImport } from './routes/reserva_.canc
 import { Route as AdminAuthedAdminIndexRouteImport } from './routes/admin._authed._admin.index'
 import { Route as AdminAuthedAdminAvisosRouteImport } from './routes/admin._authed._admin.avisos'
 import { Route as AdminAuthedAdminCierresRouteImport } from './routes/admin._authed._admin.cierres'
+import { Route as AdminAuthedAdminIntegrationsRouteImport } from './routes/admin._authed._admin.integrations'
 import { Route as AdminAuthedAdminMenuRouteImport } from './routes/admin._authed._admin.menu'
 import { Route as AdminAuthedAdminNavidadRouteImport } from './routes/admin._authed._admin.navidad'
+import { Route as AdminAuthedAdminRestaurantRouteImport } from './routes/admin._authed._admin.restaurant'
 import { Route as AdminAuthedAdminMembersSplatRouteImport } from './routes/admin._authed._admin.members.$'
 
 const IndexRoute = IndexRouteImport.update({
@@ -68,6 +71,11 @@ const AdminNoAccessRoute = AdminNoAccessRouteImport.update({
   path: '/no-access',
   getParentRoute: () => AdminRoute,
 } as any)
+const RSlugRoute = RSlugRouteImport.update({
+  id: '/r/$slug',
+  path: '/r/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminAuthedAdminRoute = AdminAuthedAdminRouteImport.update({
   id: '/_admin',
   getParentRoute: () => AdminAuthedRoute,
@@ -107,6 +115,12 @@ const AdminAuthedAdminCierresRoute = AdminAuthedAdminCierresRouteImport.update({
   path: '/cierres',
   getParentRoute: () => AdminAuthedAdminRoute,
 } as any)
+const AdminAuthedAdminIntegrationsRoute =
+  AdminAuthedAdminIntegrationsRouteImport.update({
+    id: '/integrations',
+    path: '/integrations',
+    getParentRoute: () => AdminAuthedAdminRoute,
+  } as any)
 const AdminAuthedAdminMenuRoute = AdminAuthedAdminMenuRouteImport.update({
   id: '/menu',
   path: '/menu',
@@ -117,6 +131,12 @@ const AdminAuthedAdminNavidadRoute = AdminAuthedAdminNavidadRouteImport.update({
   path: '/navidad',
   getParentRoute: () => AdminAuthedAdminRoute,
 } as any)
+const AdminAuthedAdminRestaurantRoute =
+  AdminAuthedAdminRestaurantRouteImport.update({
+    id: '/restaurant',
+    path: '/restaurant',
+    getParentRoute: () => AdminAuthedAdminRoute,
+  } as any)
 const AdminAuthedAdminMembersSplatRoute =
   AdminAuthedAdminMembersSplatRouteImport.update({
     id: '/members/$',
@@ -132,14 +152,17 @@ export interface FileRoutesByFullPath {
   '/reserva': typeof ReservaRoute
   '/admin/business': typeof AdminBusinessRoute
   '/admin/no-access': typeof AdminNoAccessRoute
+  '/r/$slug': typeof RSlugRoute
   '/admin/sign-in/$': typeof AdminSignInSplatRoute
   '/admin/sign-up/$': typeof AdminSignUpSplatRoute
   '/navidad/pedido/$token': typeof NavidadPedidoTokenRoute
   '/reserva/cancelar/$token': typeof ReservaCancelarTokenRoute
   '/admin/avisos': typeof AdminAuthedAdminAvisosRoute
   '/admin/cierres': typeof AdminAuthedAdminCierresRoute
+  '/admin/integrations': typeof AdminAuthedAdminIntegrationsRoute
   '/admin/menu': typeof AdminAuthedAdminMenuRoute
   '/admin/navidad': typeof AdminAuthedAdminNavidadRoute
+  '/admin/restaurant': typeof AdminAuthedAdminRestaurantRoute
   '/admin/': typeof AdminAuthedAdminIndexRoute
   '/admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
 }
@@ -151,14 +174,17 @@ export interface FileRoutesByTo {
   '/reserva': typeof ReservaRoute
   '/admin/business': typeof AdminBusinessRoute
   '/admin/no-access': typeof AdminNoAccessRoute
+  '/r/$slug': typeof RSlugRoute
   '/admin/sign-in/$': typeof AdminSignInSplatRoute
   '/admin/sign-up/$': typeof AdminSignUpSplatRoute
   '/navidad/pedido/$token': typeof NavidadPedidoTokenRoute
   '/reserva/cancelar/$token': typeof ReservaCancelarTokenRoute
   '/admin/avisos': typeof AdminAuthedAdminAvisosRoute
   '/admin/cierres': typeof AdminAuthedAdminCierresRoute
+  '/admin/integrations': typeof AdminAuthedAdminIntegrationsRoute
   '/admin/menu': typeof AdminAuthedAdminMenuRoute
   '/admin/navidad': typeof AdminAuthedAdminNavidadRoute
+  '/admin/restaurant': typeof AdminAuthedAdminRestaurantRoute
   '/admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
 }
 export interface FileRoutesById {
@@ -171,6 +197,7 @@ export interface FileRoutesById {
   '/admin/_authed': typeof AdminAuthedRouteWithChildren
   '/admin/business': typeof AdminBusinessRoute
   '/admin/no-access': typeof AdminNoAccessRoute
+  '/r/$slug': typeof RSlugRoute
   '/admin/_authed/_admin': typeof AdminAuthedAdminRouteWithChildren
   '/admin/sign-in/$': typeof AdminSignInSplatRoute
   '/admin/sign-up/$': typeof AdminSignUpSplatRoute
@@ -178,8 +205,10 @@ export interface FileRoutesById {
   '/reserva_/cancelar/$token': typeof ReservaCancelarTokenRoute
   '/admin/_authed/_admin/avisos': typeof AdminAuthedAdminAvisosRoute
   '/admin/_authed/_admin/cierres': typeof AdminAuthedAdminCierresRoute
+  '/admin/_authed/_admin/integrations': typeof AdminAuthedAdminIntegrationsRoute
   '/admin/_authed/_admin/menu': typeof AdminAuthedAdminMenuRoute
   '/admin/_authed/_admin/navidad': typeof AdminAuthedAdminNavidadRoute
+  '/admin/_authed/_admin/restaurant': typeof AdminAuthedAdminRestaurantRoute
   '/admin/_authed/_admin/': typeof AdminAuthedAdminIndexRoute
   '/admin/_authed/_admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
 }
@@ -193,14 +222,17 @@ export interface FileRouteTypes {
     | '/reserva'
     | '/admin/business'
     | '/admin/no-access'
+    | '/r/$slug'
     | '/admin/sign-in/$'
     | '/admin/sign-up/$'
     | '/navidad/pedido/$token'
     | '/reserva/cancelar/$token'
     | '/admin/avisos'
     | '/admin/cierres'
+    | '/admin/integrations'
     | '/admin/menu'
     | '/admin/navidad'
+    | '/admin/restaurant'
     | '/admin/'
     | '/admin/members/$'
   fileRoutesByTo: FileRoutesByTo
@@ -212,14 +244,17 @@ export interface FileRouteTypes {
     | '/reserva'
     | '/admin/business'
     | '/admin/no-access'
+    | '/r/$slug'
     | '/admin/sign-in/$'
     | '/admin/sign-up/$'
     | '/navidad/pedido/$token'
     | '/reserva/cancelar/$token'
     | '/admin/avisos'
     | '/admin/cierres'
+    | '/admin/integrations'
     | '/admin/menu'
     | '/admin/navidad'
+    | '/admin/restaurant'
     | '/admin/members/$'
   id:
     | '__root__'
@@ -231,6 +266,7 @@ export interface FileRouteTypes {
     | '/admin/_authed'
     | '/admin/business'
     | '/admin/no-access'
+    | '/r/$slug'
     | '/admin/_authed/_admin'
     | '/admin/sign-in/$'
     | '/admin/sign-up/$'
@@ -238,8 +274,10 @@ export interface FileRouteTypes {
     | '/reserva_/cancelar/$token'
     | '/admin/_authed/_admin/avisos'
     | '/admin/_authed/_admin/cierres'
+    | '/admin/_authed/_admin/integrations'
     | '/admin/_authed/_admin/menu'
     | '/admin/_authed/_admin/navidad'
+    | '/admin/_authed/_admin/restaurant'
     | '/admin/_authed/_admin/'
     | '/admin/_authed/_admin/members/$'
   fileRoutesById: FileRoutesById
@@ -250,6 +288,7 @@ export interface RootRouteChildren {
   MenuRoute: typeof MenuRoute
   NavidadRoute: typeof NavidadRoute
   ReservaRoute: typeof ReservaRoute
+  RSlugRoute: typeof RSlugRoute
   NavidadPedidoTokenRoute: typeof NavidadPedidoTokenRoute
   ReservaCancelarTokenRoute: typeof ReservaCancelarTokenRoute
 }
@@ -312,6 +351,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminNoAccessRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/r/$slug': {
+      id: '/r/$slug'
+      path: '/r/$slug'
+      fullPath: '/r/$slug'
+      preLoaderRoute: typeof RSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/_authed/_admin': {
       id: '/admin/_authed/_admin'
       path: ''
@@ -368,6 +414,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminAuthedAdminCierresRouteImport
       parentRoute: typeof AdminAuthedAdminRoute
     }
+    '/admin/_authed/_admin/integrations': {
+      id: '/admin/_authed/_admin/integrations'
+      path: '/integrations'
+      fullPath: '/admin/integrations'
+      preLoaderRoute: typeof AdminAuthedAdminIntegrationsRouteImport
+      parentRoute: typeof AdminAuthedAdminRoute
+    }
     '/admin/_authed/_admin/menu': {
       id: '/admin/_authed/_admin/menu'
       path: '/menu'
@@ -380,6 +433,13 @@ declare module '@tanstack/react-router' {
       path: '/navidad'
       fullPath: '/admin/navidad'
       preLoaderRoute: typeof AdminAuthedAdminNavidadRouteImport
+      parentRoute: typeof AdminAuthedAdminRoute
+    }
+    '/admin/_authed/_admin/restaurant': {
+      id: '/admin/_authed/_admin/restaurant'
+      path: '/restaurant'
+      fullPath: '/admin/restaurant'
+      preLoaderRoute: typeof AdminAuthedAdminRestaurantRouteImport
       parentRoute: typeof AdminAuthedAdminRoute
     }
     '/admin/_authed/_admin/members/$': {
@@ -395,8 +455,10 @@ declare module '@tanstack/react-router' {
 interface AdminAuthedAdminRouteChildren {
   AdminAuthedAdminAvisosRoute: typeof AdminAuthedAdminAvisosRoute
   AdminAuthedAdminCierresRoute: typeof AdminAuthedAdminCierresRoute
+  AdminAuthedAdminIntegrationsRoute: typeof AdminAuthedAdminIntegrationsRoute
   AdminAuthedAdminMenuRoute: typeof AdminAuthedAdminMenuRoute
   AdminAuthedAdminNavidadRoute: typeof AdminAuthedAdminNavidadRoute
+  AdminAuthedAdminRestaurantRoute: typeof AdminAuthedAdminRestaurantRoute
   AdminAuthedAdminIndexRoute: typeof AdminAuthedAdminIndexRoute
   AdminAuthedAdminMembersSplatRoute: typeof AdminAuthedAdminMembersSplatRoute
 }
@@ -404,8 +466,10 @@ interface AdminAuthedAdminRouteChildren {
 const AdminAuthedAdminRouteChildren: AdminAuthedAdminRouteChildren = {
   AdminAuthedAdminAvisosRoute: AdminAuthedAdminAvisosRoute,
   AdminAuthedAdminCierresRoute: AdminAuthedAdminCierresRoute,
+  AdminAuthedAdminIntegrationsRoute: AdminAuthedAdminIntegrationsRoute,
   AdminAuthedAdminMenuRoute: AdminAuthedAdminMenuRoute,
   AdminAuthedAdminNavidadRoute: AdminAuthedAdminNavidadRoute,
+  AdminAuthedAdminRestaurantRoute: AdminAuthedAdminRestaurantRoute,
   AdminAuthedAdminIndexRoute: AdminAuthedAdminIndexRoute,
   AdminAuthedAdminMembersSplatRoute: AdminAuthedAdminMembersSplatRoute,
 }
@@ -449,6 +513,7 @@ const rootRouteChildren: RootRouteChildren = {
   MenuRoute: MenuRoute,
   NavidadRoute: NavidadRoute,
   ReservaRoute: ReservaRoute,
+  RSlugRoute: RSlugRoute,
   NavidadPedidoTokenRoute: NavidadPedidoTokenRoute,
   ReservaCancelarTokenRoute: ReservaCancelarTokenRoute,
 }

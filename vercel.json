@@ -3,7 +3,46 @@
   "redirects": [
     {
       "source": "/",
-      "destination": "/menu"
+      "destination": "/menu",
+      "has": [
+        {
+          "type": "host",
+          "value": "^(?:www\\.)?lossabios\\.com\\.ar$"
+        }
+      ]
+    },
+    {
+      "source": "/menu(-isr)?(/)?",
+      "destination": "/",
+      "permanent": false,
+      "missing": [
+        {
+          "type": "host",
+          "value": "^(?:(?:www\\.)?lossabios\\.com\\.ar|(?:[a-zA-Z0-9-]+\\.)+vercel\\.app)$"
+        }
+      ]
+    },
+    {
+      "source": "/reserva(/|/index\\.html)?",
+      "destination": "/?vista=reserva",
+      "permanent": false,
+      "missing": [
+        {
+          "type": "host",
+          "value": "^(?:(?:www\\.)?lossabios\\.com\\.ar|(?:[a-zA-Z0-9-]+\\.)+vercel\\.app)$"
+        }
+      ]
+    },
+    {
+      "source": "/navidad(/|/index\\.html)?",
+      "destination": "/?vista=navidad",
+      "permanent": false,
+      "missing": [
+        {
+          "type": "host",
+          "value": "^(?:(?:www\\.)?lossabios\\.com\\.ar|(?:[a-zA-Z0-9-]+\\.)+vercel\\.app)$"
+        }
+      ]
     }
   ]
 }

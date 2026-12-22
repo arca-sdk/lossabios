@@ -133,7 +133,9 @@ export function typedOrderMessage(
   return `¡Hola! Quería hacer un pedido navideño: ${summary}.${when} ${problem}`;
 }
 
-const RESTAURANT_ADDRESS = "Av. Corrientes 3733";
+function pickupSummary(pickup: Pickup, address: string | null) {
+  return formatPickup(pickup) + (address ? ` en ${address}` : "");
+}
 
 /**
  * What the staff send in the customer's chat when a payment outside Mercado
@@ -144,8 +146,8 @@ const RESTAURANT_ADDRESS = "Av. Corrientes 3733";
 export function paymentReceivedMessage(order: {
   name: string;
   pickup: Pickup;
-}): string {
-  return `¡Hola ${firstName(order.name)}! Recibimos tu pago: tu pedido navideño está confirmado. Te esperamos el ${formatPickup(order.pickup)} en ${RESTAURANT_ADDRESS}. ¡Gracias!`;
+}, address: string | null = "Av. Corrientes 3733"): string {
+  return `¡Hola ${firstName(order.name)}! Recibimos tu pago: tu pedido navideño está confirmado. Te esperamos el ${pickupSummary(order.pickup, address)}. ¡Gracias!`;
 }
 
 /**
@@ -159,10 +161,10 @@ export function addedOrderMessage(order: {
   total: number;
   pickup: Pickup;
   paid: boolean;
-}): string {
+}, address: string | null = "Av. Corrientes 3733"): string {
   const summary = order.lines.map(formatLine).join(", ");
   const head = `¡Hola ${firstName(order.name)}! Anotamos tu pedido navideño: ${summary}. Total: ${formatPrice(order.total)}.`;
-  const pickup = `${formatPickup(order.pickup)} en ${RESTAURANT_ADDRESS}`;
+  const pickup = pickupSummary(order.pickup, address);
   return order.paid
     ? `${head} Recibimos tu pago: está confirmado. Te esperamos el ${pickup}. ¡Gracias!`
     : `${head} Queda confirmado cuando recibamos el pago. Lo retirás el ${pickup}. ¡Gracias!`;
