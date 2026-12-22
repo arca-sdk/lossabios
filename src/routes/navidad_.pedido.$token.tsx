@@ -19,6 +19,7 @@ import {
   XCircle,
 } from "lucide-react";
 
+import { FeedbackLink } from "@/components/promos/feedback-promo";
 import { api } from "../../convex/_generated/api";
 import { formatLine, formatPrice } from "../../convex/lib/christmasMenu";
 import { isCheckoutId } from "../../convex/lib/christmasPayments";
@@ -242,6 +243,9 @@ function OrderView({
         chat={chat}
       />
       <OrderDetails order={order} />
+      {order.status === "active" && (order.pickedUp || order.paymentStatus === "paid") && (
+        <FeedbackLink source="pedido" />
+      )}
       {/* The status above already offers the chat when it's the next step. */}
       {!(order.paymentMethod === "transfer" && isUnpaid(order)) &&
         order.status === "active" && (

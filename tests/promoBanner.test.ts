@@ -90,3 +90,21 @@ it("expires the second row at restaurant midnight, then the Christmas offer", ()
   act(() => vi.advanceTimersByTime(86_400_000));
   expect(screen.queryByRole("region")).toBeNull();
 });
+
+it("invites menu visitors from Christmas pickup through January, without interrupting orders", () => {
+  notices = [];
+  vi.setSystemTime(new Date("2026-12-23T23:59:59-03:00"));
+  const view = render(createElement(PromoBanner));
+  expect(screen.queryByRole("link")).toBeNull();
+  act(() => vi.advanceTimersByTime(1000));
+  expect(screen.getByRole("link").getAttribute("href")).toBe("/opinion");
+  pathname = "/navidad/pedido/123";
+  view.rerender(createElement(PromoBanner));
+  expect(screen.queryByRole("link")).toBeNull();
+  pathname = "/menu";
+  vi.setSystemTime(new Date("2027-01-31T23:59:59-03:00"));
+  view.rerender(createElement(PromoBanner));
+  expect(screen.getByRole("link")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(1000));
+  expect(screen.queryByRole("link")).toBeNull();
+});

@@ -1,8 +1,8 @@
 # Los Sabios
 
 The website and staff tools for Los Sabios, a restaurant in Buenos Aires.
-Guests can browse the menu, reserve a table and order Christmas take-away.
-Staff manage the menu, bookings, closures and orders in `/admin`.
+Guests can browse the menu, reserve a table, order Christmas take-away and share feedback.
+Staff manage the menu, bookings, closures, orders and feedback in `/admin`.
 
 Built with TanStack Start, React, Tailwind CSS, Convex and Clerk.
 
@@ -24,6 +24,7 @@ for a production build.
 
 - [Reservations and WhatsApp](#reservations-with-whatsapp-confirmation)
 - [Menu and notices](#the-menu-and-the-notices)
+- [Guest feedback](#guest-feedback)
 - [Christmas orders](#christmas-take-away-orders) and [Mercado Pago](#setting-up-mercado-pago)
 - [Deployment](#deploy-vercel) and [monitoring](#monitoring)
 - [License and credits](#license-and-credits)
@@ -300,6 +301,37 @@ cookies), so the prerendered pages don't hold notices: each page asks
 | `convex/notices.ts` | `current` (public), and the admin's `list` / `save` / `remove`. |
 | `src/routes/admin._authed._admin.avisos.tsx` | /admin/avisos. |
 | `src/components/promo-banner.tsx` | Shows promos and live staff notices together. |
+
+## Guest feedback
+
+On `/opinion`, guests choose pickup, delivery, both or neither and can add
+an optional note. They can also leave a separate suggestion. Both forms
+are available in Spanish and Traditional Chinese without an account or contact details.
+The menu link stays up year-round. The dismissible menu banner runs from
+December 24, 2026 through January 31, 2027 in Buenos Aires. Christmas guests
+also see an invitation on the closed menu and on paid or picked-up orders.
+
+Use these materials after the site and Convex changes are deployed.
+
+- [Christmas order inserts](docs/opinion/pedido.pdf) print eight per A4 sheet.
+- [Table cards](docs/opinion/mesa.pdf) print four per A4 sheet and open the suggestion form.
+- Add a link sticker to the [Instagram story](docs/opinion/instagram.png) pointing to
+  `https://lossabios.com.ar/opinion?origen=instagram`.
+
+The links tag the invitation source, without an order number or private token.
+The source is self-reported and does not verify a purchase. In
+`/admin/opiniones`, staff can filter by date, source, category and review status.
+Counts reflect the loaded results. Use **Cargar más respuestas** or narrow the
+date range for longer periods. One idea can count toward several categories.
+
+After a successful submission guests may separately consent to **one** WhatsApp
+message when online orders launch. The phone number, consent version, language
+and signup time live in `launchSignups`, with no feedback reference. Duplicate
+numbers are ignored. Restaurant owners can open **Lista de WhatsApp** in
+`/admin/opiniones` and use **Dar de baja** to remove a number on request.
+The dashboard loads numbers only when an owner opens the list.
+Signing up sends nothing. No messages are scheduled
+and no existing booking or order numbers are imported.
 
 ## Christmas take-away orders
 

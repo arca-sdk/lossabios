@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminRouteImport } from './routes/admin'
 import { Route as MenuRouteImport } from './routes/menu'
 import { Route as NavidadRouteImport } from './routes/navidad'
+import { Route as OpinionRouteImport } from './routes/opinion'
 import { Route as ReservaRouteImport } from './routes/reserva'
 import { Route as AdminAuthedRouteImport } from './routes/admin._authed'
 import { Route as AdminBusinessRouteImport } from './routes/admin.business'
@@ -27,6 +28,7 @@ import { Route as AdminAuthedAdminAvisosRouteImport } from './routes/admin._auth
 import { Route as AdminAuthedAdminCierresRouteImport } from './routes/admin._authed._admin.cierres'
 import { Route as AdminAuthedAdminMenuRouteImport } from './routes/admin._authed._admin.menu'
 import { Route as AdminAuthedAdminNavidadRouteImport } from './routes/admin._authed._admin.navidad'
+import { Route as AdminAuthedAdminOpinionesRouteImport } from './routes/admin._authed._admin.opiniones'
 import { Route as AdminAuthedAdminMembersSplatRouteImport } from './routes/admin._authed._admin.members.$'
 
 const IndexRoute = IndexRouteImport.update({
@@ -47,6 +49,11 @@ const MenuRoute = MenuRouteImport.update({
 const NavidadRoute = NavidadRouteImport.update({
   id: '/navidad',
   path: '/navidad',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OpinionRoute = OpinionRouteImport.update({
+  id: '/opinion',
+  path: '/opinion',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ReservaRoute = ReservaRouteImport.update({
@@ -117,6 +124,12 @@ const AdminAuthedAdminNavidadRoute = AdminAuthedAdminNavidadRouteImport.update({
   path: '/navidad',
   getParentRoute: () => AdminAuthedAdminRoute,
 } as any)
+const AdminAuthedAdminOpinionesRoute =
+  AdminAuthedAdminOpinionesRouteImport.update({
+    id: '/opiniones',
+    path: '/opiniones',
+    getParentRoute: () => AdminAuthedAdminRoute,
+  } as any)
 const AdminAuthedAdminMembersSplatRoute =
   AdminAuthedAdminMembersSplatRouteImport.update({
     id: '/members/$',
@@ -129,6 +142,7 @@ export interface FileRoutesByFullPath {
   '/admin': typeof AdminRouteWithChildren
   '/menu': typeof MenuRoute
   '/navidad': typeof NavidadRoute
+  '/opinion': typeof OpinionRoute
   '/reserva': typeof ReservaRoute
   '/admin/business': typeof AdminBusinessRoute
   '/admin/no-access': typeof AdminNoAccessRoute
@@ -140,6 +154,7 @@ export interface FileRoutesByFullPath {
   '/admin/cierres': typeof AdminAuthedAdminCierresRoute
   '/admin/menu': typeof AdminAuthedAdminMenuRoute
   '/admin/navidad': typeof AdminAuthedAdminNavidadRoute
+  '/admin/opiniones': typeof AdminAuthedAdminOpinionesRoute
   '/admin/': typeof AdminAuthedAdminIndexRoute
   '/admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
 }
@@ -148,6 +163,7 @@ export interface FileRoutesByTo {
   '/admin': typeof AdminAuthedAdminIndexRoute
   '/menu': typeof MenuRoute
   '/navidad': typeof NavidadRoute
+  '/opinion': typeof OpinionRoute
   '/reserva': typeof ReservaRoute
   '/admin/business': typeof AdminBusinessRoute
   '/admin/no-access': typeof AdminNoAccessRoute
@@ -159,6 +175,7 @@ export interface FileRoutesByTo {
   '/admin/cierres': typeof AdminAuthedAdminCierresRoute
   '/admin/menu': typeof AdminAuthedAdminMenuRoute
   '/admin/navidad': typeof AdminAuthedAdminNavidadRoute
+  '/admin/opiniones': typeof AdminAuthedAdminOpinionesRoute
   '/admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
 }
 export interface FileRoutesById {
@@ -167,6 +184,7 @@ export interface FileRoutesById {
   '/admin': typeof AdminRouteWithChildren
   '/menu': typeof MenuRoute
   '/navidad': typeof NavidadRoute
+  '/opinion': typeof OpinionRoute
   '/reserva': typeof ReservaRoute
   '/admin/_authed': typeof AdminAuthedRouteWithChildren
   '/admin/business': typeof AdminBusinessRoute
@@ -180,6 +198,7 @@ export interface FileRoutesById {
   '/admin/_authed/_admin/cierres': typeof AdminAuthedAdminCierresRoute
   '/admin/_authed/_admin/menu': typeof AdminAuthedAdminMenuRoute
   '/admin/_authed/_admin/navidad': typeof AdminAuthedAdminNavidadRoute
+  '/admin/_authed/_admin/opiniones': typeof AdminAuthedAdminOpinionesRoute
   '/admin/_authed/_admin/': typeof AdminAuthedAdminIndexRoute
   '/admin/_authed/_admin/members/$': typeof AdminAuthedAdminMembersSplatRoute
 }
@@ -190,6 +209,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/menu'
     | '/navidad'
+    | '/opinion'
     | '/reserva'
     | '/admin/business'
     | '/admin/no-access'
@@ -201,6 +221,7 @@ export interface FileRouteTypes {
     | '/admin/cierres'
     | '/admin/menu'
     | '/admin/navidad'
+    | '/admin/opiniones'
     | '/admin/'
     | '/admin/members/$'
   fileRoutesByTo: FileRoutesByTo
@@ -209,6 +230,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/menu'
     | '/navidad'
+    | '/opinion'
     | '/reserva'
     | '/admin/business'
     | '/admin/no-access'
@@ -220,6 +242,7 @@ export interface FileRouteTypes {
     | '/admin/cierres'
     | '/admin/menu'
     | '/admin/navidad'
+    | '/admin/opiniones'
     | '/admin/members/$'
   id:
     | '__root__'
@@ -227,6 +250,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/menu'
     | '/navidad'
+    | '/opinion'
     | '/reserva'
     | '/admin/_authed'
     | '/admin/business'
@@ -240,6 +264,7 @@ export interface FileRouteTypes {
     | '/admin/_authed/_admin/cierres'
     | '/admin/_authed/_admin/menu'
     | '/admin/_authed/_admin/navidad'
+    | '/admin/_authed/_admin/opiniones'
     | '/admin/_authed/_admin/'
     | '/admin/_authed/_admin/members/$'
   fileRoutesById: FileRoutesById
@@ -249,6 +274,7 @@ export interface RootRouteChildren {
   AdminRoute: typeof AdminRouteWithChildren
   MenuRoute: typeof MenuRoute
   NavidadRoute: typeof NavidadRoute
+  OpinionRoute: typeof OpinionRoute
   ReservaRoute: typeof ReservaRoute
   NavidadPedidoTokenRoute: typeof NavidadPedidoTokenRoute
   ReservaCancelarTokenRoute: typeof ReservaCancelarTokenRoute
@@ -282,6 +308,13 @@ declare module '@tanstack/react-router' {
       path: '/navidad'
       fullPath: '/navidad'
       preLoaderRoute: typeof NavidadRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/opinion': {
+      id: '/opinion'
+      path: '/opinion'
+      fullPath: '/opinion'
+      preLoaderRoute: typeof OpinionRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reserva': {
@@ -382,6 +415,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminAuthedAdminNavidadRouteImport
       parentRoute: typeof AdminAuthedAdminRoute
     }
+    '/admin/_authed/_admin/opiniones': {
+      id: '/admin/_authed/_admin/opiniones'
+      path: '/opiniones'
+      fullPath: '/admin/opiniones'
+      preLoaderRoute: typeof AdminAuthedAdminOpinionesRouteImport
+      parentRoute: typeof AdminAuthedAdminRoute
+    }
     '/admin/_authed/_admin/members/$': {
       id: '/admin/_authed/_admin/members/$'
       path: '/members/$'
@@ -397,6 +437,7 @@ interface AdminAuthedAdminRouteChildren {
   AdminAuthedAdminCierresRoute: typeof AdminAuthedAdminCierresRoute
   AdminAuthedAdminMenuRoute: typeof AdminAuthedAdminMenuRoute
   AdminAuthedAdminNavidadRoute: typeof AdminAuthedAdminNavidadRoute
+  AdminAuthedAdminOpinionesRoute: typeof AdminAuthedAdminOpinionesRoute
   AdminAuthedAdminIndexRoute: typeof AdminAuthedAdminIndexRoute
   AdminAuthedAdminMembersSplatRoute: typeof AdminAuthedAdminMembersSplatRoute
 }
@@ -406,6 +447,7 @@ const AdminAuthedAdminRouteChildren: AdminAuthedAdminRouteChildren = {
   AdminAuthedAdminCierresRoute: AdminAuthedAdminCierresRoute,
   AdminAuthedAdminMenuRoute: AdminAuthedAdminMenuRoute,
   AdminAuthedAdminNavidadRoute: AdminAuthedAdminNavidadRoute,
+  AdminAuthedAdminOpinionesRoute: AdminAuthedAdminOpinionesRoute,
   AdminAuthedAdminIndexRoute: AdminAuthedAdminIndexRoute,
   AdminAuthedAdminMembersSplatRoute: AdminAuthedAdminMembersSplatRoute,
 }
@@ -448,6 +490,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminRoute: AdminRouteWithChildren,
   MenuRoute: MenuRoute,
   NavidadRoute: NavidadRoute,
+  OpinionRoute: OpinionRoute,
   ReservaRoute: ReservaRoute,
   NavidadPedidoTokenRoute: NavidadPedidoTokenRoute,
   ReservaCancelarTokenRoute: ReservaCancelarTokenRoute,

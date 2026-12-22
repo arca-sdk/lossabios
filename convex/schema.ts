@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { feedbackFields, statusValidator } from "./lib/feedback";
 import { menuContentValidator } from "./lib/menu";
 
 /** The two services a day can be booked for (see `src/lib/booking.ts`). */
@@ -129,6 +130,27 @@ export const whatsappSendValidator = v.object({
 });
 
 export default defineSchema({
+  feedback: defineTable({
+    orgId: v.string(),
+    requestId: v.string(),
+    date: v.string(),
+    status: statusValidator,
+    ...feedbackFields,
+  })
+    .index("by_org", ["orgId"])
+    .index("by_org_date", ["orgId", "date"])
+    .index("by_org_request", ["orgId", "requestId"]),
+
+  // Consent is for one online ordering launch notice. No feedback or order identifier.
+  launchSignups: defineTable({
+    orgId: v.string(),
+    phone: v.string(),
+    consent: v.literal("online-orders-launch-v1"),
+    language: v.union(v.literal("es"), v.literal("zh")),
+  })
+    .index("by_org", ["orgId"])
+    .index("by_org_phone", ["orgId", "phone"]),
+
   /**
    * The menu /menu shows, as the staff last saved it in /admin/menu
    * (`menu.ts`). One row per restaurant; until the first save there is none,
