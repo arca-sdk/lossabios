@@ -357,11 +357,17 @@ paid message per order:
 The **Cocina** view at `/admin/navidad?vista=cocina` breaks down each day's
 **Para preparar** totals by pickup time, combo and version. Marking an order as
 picked up removes its quantities from the table. **Pedidos** shows the
-individual orders and pickup controls. **Exportar CSV** downloads one row
-per listed order, sorted by pickup, with customer details, quantities for
-each menu version, notes, vouchers and payment details. The file includes
-unpaid and cancelled orders. Filter by **Estado** before totaling quantities
-and by **Origen** to separate web orders from those added by staff.
+individual orders and pickup controls. Under **Exportar CSV**, choose
+**Todos los pedidos** or a single menu. Each file has one row per matching
+order, sorted by pickup, with pickup time, customer details, quantities by
+version, notes, vouchers, totals, payment method and payment status. The
+exports include unpaid, cancelled and collected orders. Check **Pedidos**
+for the pickup date and order status before using the file for preparation.
+
+A mixed order appears in each applicable menu file. Sum **Subtotal del menú
+(ARS)** for that menu alone. **Total del pedido (ARS)** covers the whole
+order. If current prices no longer match a mixed order's recorded total,
+the menu subtotal is blank.
 
 Customers pay on the page with Mercado Pago only. One who didn't finish
 paying is listed in their pickup day's card, in a block above the pickup

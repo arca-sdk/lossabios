@@ -1,39 +1,32 @@
 import type { FunctionReturnType } from "convex/server";
-import { Download } from "lucide-react";
+import { ChevronDown, Download } from "lucide-react";
 
-import { CONFIRMATION_MARKS } from "@/components/confirmation-mark";
 import { Button } from "@/components/ui/button";
-import { groupByPickup, orderStage, paymentLabel } from "@/lib/christmas-orders";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { groupByPickup, paymentLabel } from "@/lib/christmas-orders";
 import type { api } from "../../convex/_generated/api";
-import { COMBOS, lineName } from "../../convex/lib/christmasMenu";
+import { COMBOS, formatPrice, lineName, orderTotal, type ComboId } from "../../convex/lib/christmasMenu";
 import { couponOffered } from "../../convex/lib/christmasPickup";
-import { RESTAURANT_UTC_OFFSET_MINUTES, restaurantNow } from "../../convex/lib/reservationRules";
+import { restaurantNow } from "../../convex/lib/reservationRules";
 
 type Order = FunctionReturnType<typeof api.christmasOrders.list>[number];
 
-const variants = COMBOS.flatMap(({ id: combo }) => [
+const fileNames: Record<ComboId, string> = {
+  sushi: "sushi",
+  chino: "taiwanes",
+  bombay: "sabia-picada",
+};
+
+const allVariants = COMBOS.flatMap(({ id: combo }) => [
   { combo, vegan: false },
   { combo, vegan: true },
 ]);
-
-const refunds = { requested: "Solicitada", accepted: "Aceptada", failed: "Fallida" };
-
-function statusLabel(order: Order) {
-  switch (orderStage(order)) {
-    case "cancelled":
-      return "Cancelado";
-    case "checkout":
-      return "Sin pagar en Mercado Pago";
-    case "active":
-      return order.pickedUpAt === undefined ? "Para preparar" : "Entregado";
-  }
-}
-
-function localTime(ms?: number) {
-  if (ms === undefined) return "";
-  const local = new Date(ms + RESTAURANT_UTC_OFFSET_MINUTES * 60_000);
-  return local.toISOString().slice(0, 16).replace("T", " ");
-}
 
 function csvRow(values: Array<string | number | undefined>) {
   return values.map((value) => {
@@ -45,23 +38,33 @@ function csvRow(values: Array<string | number | undefined>) {
   }).join(",");
 }
 
-/** One row per order, so totals can be summed even for mixed orders. */
-function ordersCsv(orders: readonly Order[]) {
+/** Only the order total is stored. Don't guess the split if prices changed. */
+function menuSubtotal(order: Order, menu: ComboId) {
+  const lines = order.lines.filter((line) => line.combo === menu);
+  if (lines.length === order.lines.length) return order.total;
+  if (orderTotal(order.lines) === order.total) return orderTotal(lines);
+}
+
+function hasMenu(order: Order, menu: ComboId) {
+  return order.lines.some((line) => line.combo === menu);
+}
+
+/** One row per matching order, even when it includes both versions. */
+function ordersCsv(orders: readonly Order[], menu?: ComboId) {
+  const variants = menu ? allVariants.filter(({ combo }) => combo === menu) : allVariants;
   const rows = [csvRow([
-    "Pedido", "Estado", "Fecha de retiro", "Hora de retiro", "Nombre", "WhatsApp",
+    "Pedido", "Hora de retiro", "Nombre", "WhatsApp",
     ...variants.map(lineName),
-    "Notas", "Voucher 2x1", "Total (ARS)", "Medio de pago", "Estado del pago",
-    "Pagos recibidos", "Solicitud de devolución", "Confirmación por WhatsApp",
-    "Origen", "Creado", "Pago manual recibido", "Entregado", "Cancelado",
+    "Notas", "Voucher 2x1",
+    ...(menu ? ["Subtotal del menú (ARS)", "Total del pedido (ARS)"] : ["Total (ARS)"]),
+    "Medio de pago", "Estado del pago",
   ])];
 
   for (const day of groupByPickup(orders)) {
     for (const order of day.orders) {
-      const confirmation = order.whatsapp?.status;
+      if (menu && !hasMenu(order, menu)) continue;
       rows.push(csvRow([
         order.number,
-        statusLabel(order),
-        order.pickup.date,
         order.pickup.time,
         order.name,
         order.phone,
@@ -70,17 +73,10 @@ function ordersCsv(orders: readonly Order[]) {
         ),
         order.notes,
         order.status === "active" && couponOffered(order._creationTime) ? "Sí" : "No",
+        ...(menu ? [menuSubtotal(order, menu)] : []),
         order.total,
         order.paymentMethod === "transfer" ? "Manual" : "Mercado Pago",
         paymentLabel(order.paymentMethod, order.paymentStatus),
-        order.timesPaid,
-        order.refund && refunds[order.refund.status],
-        confirmation === "skipped" ? "No se envió" : confirmation && CONFIRMATION_MARKS[confirmation].label,
-        order.addedByStaff ? "Equipo" : "/navidad",
-        localTime(order._creationTime),
-        localTime(order.transferPaidAt),
-        localTime(order.pickedUpAt),
-        localTime(order.cancelledAt),
       ]));
     }
   }
@@ -90,19 +86,40 @@ function ordersCsv(orders: readonly Order[]) {
 }
 
 export function ChristmasOrdersExport({ orders }: { orders: readonly Order[] }) {
-  function download() {
-    const file = new Blob([ordersCsv(orders)], { type: "text/csv;charset=utf-8" });
+  function download(menu?: ComboId) {
+    const file = new Blob([ordersCsv(orders, menu)], { type: "text/csv;charset=utf-8" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(file);
-    link.download = `pedidos-navidad-${restaurantNow().date}.csv`;
+    const prefix = menu ? `pedidos-navidad-${fileNames[menu]}` : "pedidos-navidad";
+    link.download = `${prefix}-${restaurantNow().date}.csv`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
 
   return (
-    <Button type="button" variant="outline" disabled={!orders.length} onClick={download}>
-      <Download aria-hidden />
-      Exportar CSV
-    </Button>
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        disabled={!orders.length}
+        render={<Button type="button" variant="outline" />}
+      >
+        <Download aria-hidden />
+        Exportar CSV
+        <ChevronDown aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-auto max-w-[calc(100vw-2rem)] [&_[role=menuitem]]:py-2">
+        <DropdownMenuItem onClick={() => download()}>Todos los pedidos</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        {COMBOS.map(({ id, name, price }) => (
+          <DropdownMenuItem
+            key={id}
+            disabled={!orders.some((order) => hasMenu(order, id))}
+            onClick={() => download(id)}
+          >
+            {name}
+            <span className="ml-auto pl-3 text-muted-foreground">{formatPrice(price)}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
