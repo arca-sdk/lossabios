@@ -357,7 +357,11 @@ paid message per order:
 The **Cocina** view at `/admin/navidad?vista=cocina` breaks down each day's
 **Para preparar** totals by pickup time, combo and version. Marking an order as
 picked up removes its quantities from the table. **Pedidos** shows the
-individual orders and pickup controls.
+individual orders and pickup controls. **Exportar CSV** downloads one row
+per listed order, sorted by pickup, with customer details, quantities for
+each menu version, notes, vouchers and payment details. The file includes
+unpaid and cancelled orders. Filter by **Estado** before totaling quantities
+and by **Origen** to separate web orders from those added by staff.
 
 Customers pay on the page with Mercado Pago only. One who didn't finish
 paying is listed in their pickup day's card, in a block above the pickup

@@ -122,6 +122,7 @@ it("switches to quantities by pickup time and updates them as orders are picked 
 
 it("links the kitchen reminder to the notes in Pedidos", async () => {
   await renderPickup([order], "/admin/navidad?vista=cocina");
+  expect(screen.queryByRole("button", { name: "Exportar CSV" })).toBeNull();
   const reminder = screen.getByRole("note");
   expect(reminder.textContent).toContain("Algunos clientes pidieron cambios");
   fireEvent.click(within(reminder).getByRole("link", { name: /revisá las notas/ }));
@@ -189,5 +190,76 @@ it("shows the full menu names and vegan versions for each pickup and day", async
       "2 × Sabia picada navideña",
       "1 × Sabia picada navideña (versión vegana)",
     ]);
+  }
+});
+
+it("disables the CSV export when there are no orders", async () => {
+  await renderPickup([]);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Exportar CSV" }).disabled).toBe(true);
+});
+
+it("downloads all orders by pickup with one row per order and quantities by version", async () => {
+  const mixed = {
+    ...order,
+    name: 'Gómez, "Ana"',
+    phone: "+5491112345678",
+    notes: "Sin sal\n不要加鹽",
+    lines: [
+      ...order.lines,
+      { combo: "chino", quantity: 1, vegan: true },
+    ],
+    total: 400000,
+    timesPaid: 1,
+    addedByStaff: true,
+    paymentMethod: "transfer",
+    pickedUpAt: Date.parse("2026-12-24T19:35:00Z"),
+  };
+  const unpaid = {
+    ...order,
+    _id: "unpaid",
+    number: 15,
+    pickup: { ...order.pickup, time: "15:00" },
+    paymentStatus: "unpaid",
+    paymentUrl: "https://example.com/private-link",
+    name: "=1+1",
+    notes: " @contacto",
+  };
+  await renderPickup([mixed, unpaid, { ...order, _id: "cancelled", number: 16, status: "cancelled" }]);
+
+  const createUrl = vi.fn((_file: Blob) => "blob:orders");
+  const revokeUrl = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = createUrl;
+    static revokeObjectURL = revokeUrl;
+  });
+  vi.useFakeTimers();
+  try {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    expect(click.mock.contexts[0]).toMatchObject({
+      download: expect.stringMatching(/^pedidos-navidad-\d{4}-\d{2}-\d{2}\.csv$/),
+      href: "blob:orders",
+    });
+    const file = createUrl.mock.calls[0][0];
+    expect(file.type).toBe("text/csv;charset=utf-8");
+    const csv = await file.text();
+    expect(csv).not.toContain("private-link");
+    const [header, first, second, third, end] = csv.split("\r\n");
+    expect(header).toContain("Menú navideño taiwanés (versión vegana)");
+    expect(first).toContain(`15,"Sin pagar en Mercado Pago","2026-12-24","15:00","'=1+1"`);
+    expect(first).toContain(`"' @contacto"`);
+    expect(second).toContain(`14,"Entregado","2026-12-24","16:30","Gómez, ""Ana""","'+5491112345678",2,0,0,1,0,0`);
+    expect(second).toContain('"Sin sal\n不要加鹽","Sí",400000,"Manual","Pago manual recibido",1');
+    expect(second).toContain('"Equipo","2026-12-09 21:00"');
+    expect(second).toContain('"2026-12-24 16:35"');
+    expect(third).toContain('16,"Cancelado"');
+    expect(third).toContain('"No",150000');
+    expect(third).toContain('"/navidad"');
+    expect(end).toBe("");
+    vi.advanceTimersByTime(1000);
+    expect(revokeUrl).toHaveBeenCalledWith("blob:orders");
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   }
 });
