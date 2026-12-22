@@ -94,6 +94,24 @@ it("keeps closures, booking limits, repeats and cancellation within a restaurant
   expect(bookings.every((b) => b.status === "confirmed" && !b.repeats.length)).toBe(true);
 });
 
+it("allows phone-free staff bookings and checks duplicate numbers within each restaurant", async () => {
+  const { primary, second } = setup();
+  const staffBooking = { ...booking, sendConfirmation: false };
+  await primary.mutation(api.reservations.add, staffBooking);
+  const { reservationId } = await second.mutation(api.reservations.add, {
+    ...booking,
+    phone: "",
+    sendConfirmation: true,
+  });
+  expect((await second.query(api.reservations.listForDay, { date })).bookings).toMatchObject([
+    { _id: reservationId, whatsappStatus: "skipped" },
+  ]);
+  await second.mutation(api.reservations.update, { ...booking, id: reservationId });
+  await expect(second.mutation(api.reservations.add, staffBooking)).rejects.toThrow(
+    "Este número ya tiene una reserva",
+  );
+});
+
 it("keeps order retries and numbers local even with the same phone and request ID", async () => {
   const { primary, second } = setup();
   const order = {

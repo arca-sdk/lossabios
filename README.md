@@ -111,11 +111,12 @@ under it. Any of the links cancels the whole booking.
 Bookings taken over the phone or WhatsApp are added with **Agregar reserva**
 (`reservations.add`). The staff already talked to the customer, so the online
 limits don't apply: they can book a service closed in **Cierres**, fewer than
-4 people (up to 100) and up to a year ahead. Past slots and Tuesdays are still
-refused, and so is a second booking for the same number, day and time. The
-WhatsApp confirmation is optional (ticked by default). It never repeats the
-notes, which are for the staff. The admin marks these bookings as added by
-the staff.
+4 people (up to 100) and up to a year ahead. Past slots are refused, as are
+Tuesdays at Los Sabios. The WhatsApp number is optional. Entering one prevents
+duplicate bookings at the same restaurant, day and time. Restaurants with
+WhatsApp enabled also show an unchecked box to send a confirmation.
+The confirmation never includes staff notes. The admin marks
+these bookings as added by the staff.
 
 ### Local development
 

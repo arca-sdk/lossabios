@@ -202,8 +202,8 @@ export default defineSchema({
     /** The restaurant's Clerk organization. */
     orgId: v.string(),
     name: v.string(),
-    /** WhatsApp number in E.164, e.g. "+5491128845383". */
-    phone: v.string(),
+    /** WhatsApp number in E.164. Staff can add a booking without one. */
+    phone: v.optional(v.string()),
     /** Restaurant-local date, `YYYY-MM-DD`. */
     date: v.string(),
     /** Slot start, `HH:MM`. */
