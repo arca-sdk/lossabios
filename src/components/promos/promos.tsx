@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 
 import {
-  COUPON_BEFORE_DATE,
+  COUPON_LAST_DATE,
   ORDERS_LAST_DATE,
 } from "../../../convex/lib/christmasPickup";
+import { addDays } from "../../../convex/lib/reservationRules";
 import type { Doc } from "../../../convex/_generated/dataModel";
 import { endOfDay, endOfToday, startOfDay } from "../../lib/restaurant-day";
 import { NavidadPromo } from "./navidad-promo";
@@ -53,14 +54,14 @@ export const PROMOS: Promo[] = [
   {
     id: "navidad_2026_cupon_v2",
     dismissUntil: endOfToday,
-    endsAt: new Date(startOfDay(COUPON_BEFORE_DATE).getTime() - 1),
+    endsAt: endOfDay(COUPON_LAST_DATE),
     hiddenOn: onChristmasPages,
     render: (onDismiss) => <NavidadPromo coupon onDismiss={onDismiss} />,
   },
   {
     id: "navidad_2026_ultimos_dias",
     dismissUntil: endOfToday,
-    startsAt: startOfDay(COUPON_BEFORE_DATE),
+    startsAt: startOfDay(addDays(COUPON_LAST_DATE, 1)),
     endsAt: endOfDay(ORDERS_LAST_DATE),
     hiddenOn: onChristmasPages,
     render: (onDismiss) => (

@@ -13,7 +13,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import { ConvexError } from "convex/values";
 import type { FunctionReturnType } from "convex/server";
-import { Ban, ChefHat, ChevronDown, ClipboardList, Clock, Ellipsis, Plus } from "lucide-react";
+import { Ban, ChefHat, ChevronDown, ClipboardList, Clock, Ellipsis, Gift, Plus } from "lucide-react";
 
 import { ChristmasKitchen } from "@/components/christmas-kitchen";
 import {
@@ -59,7 +59,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatLine, formatPrice } from "../../convex/lib/christmasMenu";
-import type { Pickup } from "../../convex/lib/christmasPickup";
+import { couponOffered, type Pickup } from "../../convex/lib/christmasPickup";
 import {
   canChangePaymentMethod,
   holdsNoMoney,
@@ -538,6 +538,12 @@ function OrderRow({
           )}
         </p>
         <div className="flex flex-wrap gap-1.5">
+          {active && couponOffered(order._creationTime) ? (
+            <Badge className="border-[#c9a04e]/60 bg-[#fdf6df] text-[#8a1c1c]">
+              <Gift aria-hidden />
+              Voucher 2x1
+            </Badge>
+          ) : null}
           {pickedUp ? <Badge className={toneClass.ok}>Entregado</Badge> : null}
           <Badge className={toneClass[PAYMENT_TONES[order.paymentStatus]]}>
             {paymentLabel(order.paymentMethod, order.paymentStatus)}

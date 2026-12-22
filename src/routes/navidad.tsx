@@ -40,7 +40,7 @@ import {
   type OrderLine,
 } from "../../convex/lib/christmasMenu";
 import {
-  COUPON_BEFORE_DATE,
+  COUPON_LAST_DATE,
   ORDERS_LAST_DATE,
   PICKUP_DATE,
   PICKUP_HOURS,
@@ -383,11 +383,11 @@ function CouponNotice() {
       <Gift className="size-6 shrink-0" aria-hidden="true" />
       <strong className="font-bold">
         <Es>
-          Pedí antes del {formatDayMonth(COUPON_BEFORE_DATE)} y llevate un
+          Pedí hasta el {formatDayMonth(COUPON_LAST_DATE)} inclusive y llevate un
           voucher 2x1.
         </Es>
         <Zh>
-          {formatDateZh(COUPON_BEFORE_DATE)}前預訂，贈送一張 2x1 優惠餐券。
+          {formatDateZh(COUPON_LAST_DATE)}（含）前預訂，贈送一張 2x1 優惠餐券。
         </Zh>
       </strong>
     </p>

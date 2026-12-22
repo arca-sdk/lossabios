@@ -37,6 +37,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("switches from the 2x1 offer to the order deadline as December 14 starts", () => {
+  vi.setSystemTime(new Date("2026-12-13T23:59:59.999-03:00"));
+  render(createElement(PromoBanner));
+  expect(screen.getByRole("link").textContent).toContain("hasta el 13/12 inclusive");
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.getByRole("link").textContent).toContain("pedidos hasta el");
+  expect(screen.queryByText(/2x1/)).toBeNull();
+});
+
 it("shows Navidad immediately and adds live notices below it", () => {
   notices = undefined;
   const view = render(createElement(PromoBanner));

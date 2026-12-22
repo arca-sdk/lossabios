@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowRight, Gift } from "lucide-react";
 
 import {
-  COUPON_BEFORE_DATE,
+  COUPON_LAST_DATE,
   ORDERS_LAST_DATE,
 } from "../../../convex/lib/christmasPickup";
 import { formatLongDate } from "../../../convex/lib/reservationRules";
@@ -30,7 +30,7 @@ type Props = {
  * Chinese, as the visitor reads (`lib/lang.ts`).
  */
 export function NavidadPromo({ coupon, onDismiss }: Props) {
-  const couponDay = formatDayMonth(COUPON_BEFORE_DATE);
+  const couponDay = formatDayMonth(COUPON_LAST_DATE);
   const zh = useLang() === "zh";
   return (
     <PromoRow
@@ -58,7 +58,7 @@ export function NavidadPromo({ coupon, onDismiss }: Props) {
               {coupon ? (
                 <>
                   <span className="hidden sm:inline">
-                    : pedí antes del {couponDay} y llevate un{" "}
+                    {" · "}Pedí hasta el {couponDay} inclusive y llevate un{" "}
                   </span>
                   <span className="sm:hidden"> · </span>
                   <strong className="font-bold text-[#f5d98a]">
@@ -66,7 +66,7 @@ export function NavidadPromo({ coupon, onDismiss }: Props) {
                   </strong>
                   <span className="sm:hidden">
                     {" "}
-                    pidiendo antes del {couponDay}
+                    pidiendo hasta el {couponDay} inclusive
                   </span>
                 </>
               ) : (
@@ -82,7 +82,7 @@ export function NavidadPromo({ coupon, onDismiss }: Props) {
               聖誕外帶套餐 ·{" "}
               <strong className="font-bold text-[#f5d98a]">
                 {coupon
-                  ? `${formatDateZh(COUPON_BEFORE_DATE)}前預訂，贈送 2x1 優惠券`
+                  ? `${formatDateZh(COUPON_LAST_DATE)}（含）前預訂，贈送 2x1 優惠券`
                   : `預訂至 ${formatLongDateZh(ORDERS_LAST_DATE)}`}
               </strong>
             </Zh>
