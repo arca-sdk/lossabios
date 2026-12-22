@@ -3,10 +3,12 @@ import type { ReactNode } from "react";
 import {
   COUPON_LAST_DATE,
   ORDERS_LAST_DATE,
+  PICKUP_DATE,
 } from "../../../convex/lib/christmasPickup";
 import { addDays } from "../../../convex/lib/reservationRules";
 import type { Doc } from "../../../convex/_generated/dataModel";
 import { endOfDay, endOfToday, startOfDay } from "../../lib/restaurant-day";
+import { FeedbackPromo } from "./feedback-promo";
 import { NavidadPromo } from "./navidad-promo";
 import { NoticePromo } from "./notice-promo";
 
@@ -67,6 +69,14 @@ export const PROMOS: Promo[] = [
     render: (onDismiss) => (
       <NavidadPromo coupon={false} onDismiss={onDismiss} />
     ),
+  },
+  {
+    id: "opinion_pedidos_2026",
+    startsAt: startOfDay(PICKUP_DATE),
+    endsAt: endOfDay("2027-01-31"),
+    dismissUntil: () => endOfDay("2027-01-31"),
+    hiddenOn: (path) => path !== "/menu",
+    render: (onDismiss) => <FeedbackPromo onDismiss={onDismiss} />,
   },
 ];
 

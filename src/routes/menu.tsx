@@ -14,6 +14,7 @@ import {
   UtensilsCrossed,
 } from "lucide-react";
 
+import { FeedbackLink } from "@/components/promos/feedback-promo";
 import { api } from "../../convex/_generated/api";
 import {
   WEEKDAY_KEYS,
@@ -656,6 +657,7 @@ function Menu() {
             Reservar una mesa
           </Link>
           <NavidadLink className="mt-4" />
+          <FeedbackLink source="menu" />
         </header>
 
         {/* ----- Section navigation ----- */}

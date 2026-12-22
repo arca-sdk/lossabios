@@ -27,6 +27,7 @@ import {
   User,
 } from "lucide-react";
 
+import { FeedbackLink } from "@/components/promos/feedback-promo";
 import { api } from "../../convex/_generated/api";
 import type { ChristmasOrderError } from "../../convex/christmasOrders";
 import {
@@ -419,6 +420,7 @@ function OrdersClosed() {
             。
           </Zh>
         </p>
+        <FeedbackLink source="navidad" />
       </CardContent>
     </Card>
   );

@@ -15,6 +15,7 @@ const navLinks = [
   { to: "/admin/navidad", label: "Navidad" },
   { to: "/admin/menu", label: "Menú" },
   { to: "/admin/avisos", label: "Avisos" },
+  { to: "/admin/opiniones", label: "Opiniones" },
 ] as const;
 
 /** Where the owner adds and removes the staff; only admins see it. */
