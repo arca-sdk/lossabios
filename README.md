@@ -326,15 +326,15 @@ one language at a time. Which one is decided in this order: `?lang=zh` or
 page, the browser's languages, and Spanish (`src/lib/lang.ts`). The order's
 page and the rest of the site are in Spanish only.
 
-An order placed before 13/12 gets a 2x1 voucher as a gift. A banner on the
+An order placed through 13/12 gets a 2x1 voucher as a gift. A banner on the
 other public pages and a notice on `/navidad` announce it until the end of
-12/12 (`src/components/promos/`); from then until orders close the banner
+13/12 (`src/components/promos/`); from then until orders close the banner
 gives the last day to order. Closing the banner hides it for the rest of the
 day only, and `/menu` keeps a link to `/navidad` until orders close
 (`NavidadLink`; a script in the page's head hides it after that,
-`src/lib/christmas-season.ts`). The site only announces the voucher: an order
-doesn't record it, so the staff tell by the day it was placed, which
-/admin/navidad shows on each order.
+`src/lib/christmas-season.ts`). In `/admin/navidad`, active orders placed
+before the cutoff show a **Voucher 2x1** badge beside the payment status,
+even with the details closed.
 
 ```
 form ──► christmasOrders.place (action: validate, save, open the checkout)

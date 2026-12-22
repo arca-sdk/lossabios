@@ -21,6 +21,13 @@ function renderAt(time: string) {
   return renderToStaticMarkup(createElement(Route.options.component as ComponentType));
 }
 
+it("advertises the voucher through December 13 in both languages", () => {
+  const lastDay = renderAt("2026-12-13T23:59:59.999-03:00");
+  expect(lastDay).toContain("hasta el 13/12 inclusive");
+  expect(lastDay).toContain("12月13日（含）");
+  expect(renderAt("2026-12-14T00:00:00-03:00")).not.toContain("2x1");
+});
+
 it("removes both languages' ordering instructions with the form at midnight", () => {
   const open = renderAt("2026-12-21T23:59:59.999-03:00");
   const closed = renderAt("2026-12-22T00:00:00-03:00");

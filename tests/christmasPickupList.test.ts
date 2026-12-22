@@ -72,6 +72,19 @@ it.each([
   expect(screen.getByText(label)).toBeTruthy();
 });
 
+it("marks only active orders placed before the local 2x1 cutoff with details closed", async () => {
+  const cutoff = Date.parse("2026-12-14T00:00:00-03:00");
+  await renderPickup([
+    { ...order, _creationTime: cutoff - 1 },
+    { ...order, _id: "late", number: 15, name: "Luis", _creationTime: cutoff },
+    { ...order, _id: "cancelled", number: 16, name: "Eva", status: "cancelled" },
+  ]);
+
+  const row = within(screen.getByText("Voucher 2x1").closest("li")!);
+  expect(row.getByText(/#14 · Ana/)).toBeTruthy();
+  expect(row.getByRole("button", { name: "Detalles", expanded: false })).toBeTruthy();
+});
+
 it("shows the agreed time, total and pickup notes even with order details closed", async () => {
   await renderPickup([order]);
   expect(screen.getByText("16:30").closest("h2")).toBeTruthy();

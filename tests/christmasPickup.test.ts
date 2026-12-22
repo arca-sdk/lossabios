@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  COUPON_BEFORE_DATE,
+  COUPON_LAST_DATE,
   ORDERS_LAST_DATE,
   PICKUP_DATE,
   PICKUP_SLOTS,
@@ -37,17 +37,16 @@ describe("ordersOpen", () => {
 });
 
 describe("couponOffered", () => {
-  it("is for orders before the 13th, in Argentina time", () => {
-    expect(COUPON_BEFORE_DATE).toBe("2026-12-13");
+  it("includes all of December 13 in Argentina time", () => {
+    expect(COUPON_LAST_DATE).toBe("2026-12-13");
     expect(couponOffered(FRIDAY_7PM)).toBe(true);
-    // 12/12 at 23:59 in Buenos Aires, which is already the 13th in UTC.
-    expect(couponOffered(Date.UTC(2026, 11, 13, 2, 59))).toBe(true);
-    // 13/12 at 00:00.
-    expect(couponOffered(Date.UTC(2026, 11, 13, 3, 0))).toBe(false);
+    expect(couponOffered(Date.parse("2026-12-13T00:00:00-03:00"))).toBe(true);
+    expect(couponOffered(Date.parse("2026-12-13T23:59:59.999-03:00"))).toBe(true);
+    expect(couponOffered(Date.parse("2026-12-14T00:00:00-03:00"))).toBe(false);
   });
 
   it("ends while orders are still taken", () => {
-    expect(COUPON_BEFORE_DATE <= ORDERS_LAST_DATE).toBe(true);
+    expect(COUPON_LAST_DATE <= ORDERS_LAST_DATE).toBe(true);
   });
 });
 
