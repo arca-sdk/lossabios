@@ -59,6 +59,7 @@ async function openPicker(
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   sessionStorage.clear();
   window.history.replaceState(null, "", "/");
   vi.restoreAllMocks();
@@ -156,11 +157,49 @@ it("allows cancelling organization creation without changing the current restaur
   expect(setActive).not.toHaveBeenCalled();
 });
 
-it("activates the header selection once in the fresh document and falls back on failure", async () => {
+async function selectFromHeader() {
   // jsdom supports hash navigation, so start at the handoff path.
   window.history.replaceState(null, "", "/admin/business");
   renderSwitcher();
   fireEvent.click(await screen.findByRole("button", { name: "Norte" }));
+}
+
+async function expectSuccessfulHandoff(id: string, destination: string) {
+  await waitFor(() => expect(window.location.hash).toBe("#switch"));
+  expect(setActive).not.toHaveBeenCalled();
+  cleanup();
+  // Preserve the handoff hash and capture the final full-page navigation.
+  const replace = vi.fn();
+  vi.stubGlobal("location", { ...window.location, replace });
+  setActive.mockResolvedValueOnce(undefined);
+  await openPicker(first.id, [first, second]);
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(destination));
+  expect(setActive).toHaveBeenCalledExactlyOnceWith({ organization: id });
+  expect(sessionStorage.getItem("switch:user_1:org_1")).toBeNull();
+}
+
+it("opens the admin panel after switching to an existing restaurant", async () => {
+  await selectFromHeader();
+  await expectSuccessfulHandoff(second.id, "/admin");
+});
+
+it("opens site setup after creating an organization from the header", async () => {
+  window.history.replaceState(null, "", "/admin/business");
+  createOrganization.mockResolvedValue({ id: "org_3", name: "Sur" });
+  renderSwitcher();
+  await screen.findByRole("searchbox");
+  fireEvent.click(screen.getByRole("button", { name: "Crear organización" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Crear organización" }));
+  fireEvent.change(dialog.getByLabelText("Nombre de la organización"), {
+    target: { value: "Sur" },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Crear organización" }));
+  await expectSuccessfulHandoff("org_3", "/admin/restaurant");
+  expect(createOrganization).toHaveBeenCalledExactlyOnceWith({ name: "Sur" });
+});
+
+it("activates the header selection once in the fresh document and falls back on failure", async () => {
+  await selectFromHeader();
   expect(setActive).not.toHaveBeenCalled();
   cleanup();
   setActive.mockRejectedValueOnce(new Error("Offline"));
