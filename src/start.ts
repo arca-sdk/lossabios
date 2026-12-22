@@ -83,10 +83,7 @@ const adminClerk = createMiddleware({ type: "request" }).server((options) => {
   const { request, pathname } = options;
   const host = request.headers.get("host") ?? new URL(request.url).host;
   const admin = pathname === "/admin" || pathname.startsWith("/admin/");
-  const devProxy =
-    process.env.NODE_ENV === "development" &&
-    process.env.DEV_PUBLIC_ORIGIN === `https://${host}`;
-  if (customHost(host) && !devProxy) {
+  if (customHost(host)) {
     // Staff authentication and server functions live on the shared domain.
     // Never pass customer tokens or query strings to another hostname.
     const redirectTo = (location: string) =>

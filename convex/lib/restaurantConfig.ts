@@ -106,6 +106,7 @@ function providers(s: Snapshot) {
 function delivery(w: NonNullable<Providers["whatsapp"]>, order: boolean, apiKey: string) {
   return readSending({
     CONVEX_CLOUD_URL: process.env.CONVEX_CLOUD_URL,
+    YCLOUD_API_BASE_URL: process.env.YCLOUD_API_BASE_URL,
     WHATSAPP_SEND: w.enabled ? process.env.WHATSAPP_SEND : "off",
     WHATSAPP_FROM: w.from,
     YCLOUD_API_KEY: apiKey,
@@ -196,11 +197,12 @@ export async function sendingFor(
 }
 
 /** Setup can run while sending is paused. It only manages the original templates. */
-export async function originalYCloud(ctx: ActionCtx, orgId: string) {
+export async function originalYCloud(ctx: Pick<ActionCtx, "runQuery">, orgId: string) {
   const s = await load(ctx, orgId);
   const w = providers(s).whatsapp;
   if (!s.primary || !w?.key) return null;
   return readYCloudConfig({
+    YCLOUD_API_BASE_URL: process.env.YCLOUD_API_BASE_URL,
     YCLOUD_API_KEY: s.legacy ? w.key : await transform(orgId, "whatsapp.key", w.key, false),
     WHATSAPP_FROM: w.from,
     YCLOUD_TEMPLATE_NAME: w.booking,

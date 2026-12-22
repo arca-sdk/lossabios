@@ -2,7 +2,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import { newProfile } from "../convex/lib/restaurant";
-import { sendingFor, paymentFor, webhookSecret } from "../convex/lib/restaurantConfig";
+import { originalYCloud, sendingFor, paymentFor, webhookSecret } from "../convex/lib/restaurantConfig";
 
 import { DEFAULT_MENU, EMPTY_MENU } from "../convex/lib/menu";
 import schema from "../convex/schema";
@@ -327,6 +327,31 @@ it("keeps primary payment credentials and checks the restaurant on payment updat
     paymentStatus: "paid",
   });
   expect(await primary.query(api.christmasOrders.list)).toHaveLength(1);
+});
+
+it("keeps YCloud delivery and setup on the deployment endpoint across migration", async () => {
+  const { t, owner } = setup();
+  const baseUrl = "https://mock.example/v2";
+  vi.stubEnv("YCLOUD_API_BASE_URL", baseUrl + "/");
+  vi.stubEnv("YCLOUD_API_KEY", "original");
+  vi.stubEnv("WHATSAPP_SEND", "on");
+  async function checkEndpoint() {
+    expect(await t.run((ctx) => originalYCloud(ctx, "org_1"))).toMatchObject({ baseUrl });
+    for (const order of [false, true]) {
+      expect(await t.run((ctx) => sendingFor(ctx, "org_1", order))).toMatchObject({
+        kind: "on", config: { baseUrl },
+      });
+    }
+  }
+  await checkEndpoint();
+  await t.action(internal.integrations.initialize, {});
+  vi.stubEnv("YCLOUD_API_KEY", undefined);
+  await checkEndpoint();
+  await owner.mutation(api.restaurants.save, saveSite);
+  await owner.action(api.integrations.save, saveWhatsApp);
+  expect(await t.run((ctx) => sendingFor(ctx, "org_2"))).toMatchObject({
+    kind: "on", config: { baseUrl, apiKey: whatsapp.key },
+  });
 });
 
 it("requires dedicated WhatsApp credentials and scopes delivery updates to the sender", async () => {

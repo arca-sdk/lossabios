@@ -1,6 +1,37 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { sharedHost } from "../convex/lib/domains";
+import { currentDomain } from "../src/lib/site-host";
 import config from "../vercel.json";
+
+// Exercise both callbacks normally selected by the TanStack Start compiler.
+const { requestHost } = vi.hoisted(() => ({ requestHost: vi.fn() }));
+vi.mock("@tanstack/react-start/server", () => ({ getRequestHost: requestHost }));
+vi.mock("@tanstack/react-start", () => ({
+  createIsomorphicFn: () => ({
+    server: (server: () => string | undefined) => ({
+      client: (client: typeof server) => () => typeof window === "undefined" ? server() : client(),
+    }),
+  }),
+}));
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+it.each([
+  ["dev.example:8443", true, undefined],
+  ["dev.example:8444", true, "dev.example"],
+  ["norte.example", true, "norte.example"],
+  ["dev.example:8443", false, "dev.example"],
+] as const)("resolves %s consistently on server and client with dev=%s", (host, dev, expected) => {
+  vi.stubEnv("DEV", dev);
+  vi.stubEnv("DEV_PUBLIC_ORIGIN", "https://dev.example:8443");
+  requestHost.mockReturnValue(host);
+  expect(currentDomain()).toBe(expected);
+  vi.stubGlobal("window", { location: new URL("https://" + host) });
+  expect(currentDomain()).toBe(expected);
+});
 
 // The static and ISR pages can be served before Start middleware runs.
 // Exercise the host patterns in the deployment config alongside the app.

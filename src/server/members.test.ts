@@ -451,27 +451,40 @@ describe("checkMembership", () => {
   });
 });
 
-it("discovers Clerk memberships across pages and claims pending teams without exposing others", async () => {
-  const { clerk } = fakeClerk({ pending: { "ana@example.com": { addedAt: 1 } } });
-  const result = await restaurantsForUser({
+it("reuses pending candidates across switches but checks current Clerk membership each time", async () => {
+  const { clerk, createOrganizationMembership } = fakeClerk({
+    pending: { "ana@example.com": { addedAt: 1 } },
+  });
+  const getOrganizationList = vi.fn(async ({ offset }: { offset: number }) => ({
+    data: offset === 0
+      ? [{ id: "org_3", privateMetadata: { pendingMembers: { "other@example.com": {} } } }]
+      : [{ id: "org_2", privateMetadata: { pendingMembers: { "ana@example.com": {} } } }],
+    totalCount: 2,
+  }));
+  const directory = {
     users: {
       ...clerk.users,
-      getOrganizationMembershipList: async ({ offset }) => ({
+      getOrganizationMembershipList: vi.fn(async ({ offset }: { offset: number }) => ({
         data: [{ organization: { id: "org_" + offset, name: "Restaurant " + offset } }],
         totalCount: 2,
-      }),
+      })),
     },
-    organizations: {
-      ...clerk.organizations,
-      getOrganizationList: async () => ({
-        data: [
-          { id: "org_2", privateMetadata: { pendingMembers: { [ana.emailAddresses[0].emailAddress]: {} } } },
-          { id: "org_3", privateMetadata: { pendingMembers: { "other@example.com": {} } } },
-        ],
-        totalCount: 2,
-      }),
-    },
-  }, ana.id);
+    organizations: { ...clerk.organizations, getOrganizationList },
+  };
+  const result = await restaurantsForUser(directory, ana.id);
   expect(result.restaurants.map((r) => r.id)).toEqual(["org_0", "org_1", "org_2"]);
   expect(result.incomplete).toBe(false);
+  expect(getOrganizationList).toHaveBeenCalledTimes(2);
+
+  // The invitation was consumed, and the owner has since removed Ana.
+  vi.mocked(clerk.organizations.getOrganizationMembershipList).mockResolvedValue({ data: [] });
+  const again = await restaurantsForUser(directory, ana.id);
+  expect(again.restaurants.map((r) => r.id)).toEqual(["org_0", "org_1"]);
+  expect(createOrganizationMembership).toHaveBeenCalledTimes(1);
+  expect(directory.users.getOrganizationMembershipList).toHaveBeenCalledTimes(4);
+  expect(getOrganizationList).toHaveBeenCalledTimes(2);
+
+  vi.advanceTimersByTime(30_001);
+  await Promise.all([restaurantsForUser(directory, ana.id), restaurantsForUser(directory, ana.id)]);
+  expect(getOrganizationList).toHaveBeenCalledTimes(4);
 });

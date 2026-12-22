@@ -46,10 +46,17 @@ const config = defineConfig(({ command, mode, isPreview }) => {
   // Server code (src/start.ts) derives the origin Clerk must trust from the
   // same variable, so keep it visible in this process.
   process.env.PORT = String(port);
+  // The dev proxy is a shared site in both SSR and browser navigation.
+  // Never embed a developer's proxy address in a build.
+  const devOrigin = command === "serve" && !isPreview && mode === "development"
+    ? readEnv(mode, "DEV_PUBLIC_ORIGIN") ?? ""
+    : "";
+  if (devOrigin) process.env.DEV_PUBLIC_ORIGIN = devOrigin;
   exposeSentryToBrowser(mode);
   const sentryAuthToken = readEnv(mode, "SENTRY_AUTH_TOKEN");
 
   return {
+    define: { "import.meta.env.DEV_PUBLIC_ORIGIN": JSON.stringify(devOrigin) },
     resolve: { tsconfigPaths: true },
     plugins: [
       devCompression(),

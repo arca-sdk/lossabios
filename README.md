@@ -603,7 +603,8 @@ enters automatically. Switching loads a fresh panel with that team's data.
    ```
 
    Keep `INTEGRATIONS_MASTER_KEY`, the shared `SITE_URL`, Clerk settings,
-   the deployment-wide `WHATSAPP_SEND` switch and original webhook URLs.
+   the deployment-wide `WHATSAPP_SEND` switch, any `YCLOUD_API_BASE_URL`
+   override and original webhook URLs.
    Existing bookings, menus and orders require no rewrite.
 
 Every new restaurant stores its own credentials through the app. Additional
@@ -709,7 +710,10 @@ pages, branding and schedule continue to use their existing settings.
   - If not, the address is listed under **Pendientes**, stored in the
     organization's private metadata (`pendingMembers`, only readable with
     the secret key). At `/admin/business` the app server checks their verified
-    Google addresses against the pending lists of all Clerk organizations and adds them to each matching team.
+    Google addresses against an index of pending invitations. Each server
+    worker caches candidate organization IDs for up to 30 seconds, so a new
+    invitation from another worker can take that long to appear. The server
+    rechecks the invitation in Clerk before adding anyone to a team.
 
   Clerk's own **Invite** button is hidden: its invitations are emailed, and
   Clerk refuses them while Email is off ("This organization doesn't support
