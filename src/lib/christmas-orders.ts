@@ -341,25 +341,20 @@ export function adminPickupDays<T extends { pickup: Pickup; number: number }>(
   return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/**
- * How many of each combo and version `orders` add up to: what the kitchen
- * prepares. In menu order, the classic version before the vegan one.
- */
-export function kitchenTotals(
-  orders: readonly { lines: readonly OrderLine[] }[],
-): Array<{ name: string; quantity: number }> {
-  const totals = new Map<string, { line: OrderLine; quantity: number }>();
+export type KitchenOrder = {
+  lines: readonly OrderLine[];
+  pickedUpAt?: number;
+};
+
+/** Quantities still to prepare for a pickup day or time, in menu order. */
+export function kitchenTotals(orders: readonly KitchenOrder[]) {
+  const quantities: Partial<Record<LineKey, number>> = {};
   for (const order of orders) {
-    for (const line of order.lines) {
-      const name = lineName(line);
-      const current = totals.get(name);
-      if (current) current.quantity += line.quantity;
-      else totals.set(name, { line, quantity: line.quantity });
+    if (order.pickedUpAt !== undefined) continue;
+    for (const { combo, vegan, quantity } of order.lines) {
+      const key = lineKey(combo, vegan);
+      quantities[key] = (quantities[key] ?? 0) + quantity;
     }
   }
-  const rank = ({ line }: { line: OrderLine }) =>
-    `${COMBOS.findIndex((c) => c.id === line.combo)} ${line.vegan ? 1 : 0}`;
-  return [...totals.values()]
-    .sort((a, b) => rank(a).localeCompare(rank(b)))
-    .map(({ line, quantity }) => ({ name: lineName(line), quantity }));
+  return linesOf(quantities).map((line) => ({ name: lineName(line), quantity: line.quantity }));
 }
