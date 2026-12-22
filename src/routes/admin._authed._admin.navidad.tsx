@@ -15,6 +15,7 @@ import { ConvexError } from "convex/values";
 import type { FunctionReturnType } from "convex/server";
 import { Ban, ChefHat, ChevronDown, ClipboardList, Clock, Ellipsis, Gift, Plus } from "lucide-react";
 
+import { ChristmasOrdersExport } from "@/components/christmas-orders-export";
 import { ChristmasKitchen } from "@/components/christmas-kitchen";
 import {
   ChristmasOrderDialog,
@@ -202,21 +203,26 @@ function ChristmasOrdersPage() {
         ) : null}
       </div>
 
-      <nav aria-label="Vista" className="flex w-fit gap-1 rounded-lg bg-muted p-1 text-sm">
-        <Link to="/admin/navidad" activeOptions={{ exact: true }} className={viewLinkClass}>
-          <ClipboardList className="size-4" aria-hidden />
-          Pedidos
-        </Link>
-        <Link
-          to="/admin/navidad"
-          search={{ vista: "cocina" }}
-          activeOptions={{ exact: true }}
-          className={viewLinkClass}
-        >
-          <ChefHat className="size-4" aria-hidden />
-          Cocina
-        </Link>
-      </nav>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <nav aria-label="Vista" className="flex w-fit gap-1 rounded-lg bg-muted p-1 text-sm">
+          <Link to="/admin/navidad" activeOptions={{ exact: true }} className={viewLinkClass}>
+            <ClipboardList className="size-4" aria-hidden />
+            Pedidos
+          </Link>
+          <Link
+            to="/admin/navidad"
+            search={{ vista: "cocina" }}
+            activeOptions={{ exact: true }}
+            className={viewLinkClass}
+          >
+            <ChefHat className="size-4" aria-hidden />
+            Cocina
+          </Link>
+        </nav>
+        {!kitchen && (
+          <ChristmasOrdersExport orders={isError ? [] : orders ?? []} />
+        )}
+      </div>
 
       {kitchen ? (
         <p role="note" className="rounded-md bg-muted px-4 py-3 text-sm">
