@@ -917,16 +917,18 @@ function BookingRow({
           className="mx-2 mt-1 mb-2 flex flex-col gap-3 rounded-lg bg-muted/50 p-3 text-foreground sm:ml-13"
         >
           <dl className="flex flex-col gap-2">
-            <Detail label="WhatsApp">
-              <a
-                href={customerChatUrl(booking.phone)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="underline underline-offset-4"
-              >
-                {formatWhatsappNumber(booking.phone)}
-              </a>
-            </Detail>
+            {booking.phone ? (
+              <Detail label="WhatsApp">
+                <a
+                  href={customerChatUrl(booking.phone)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline underline-offset-4"
+                >
+                  {formatWhatsappNumber(booking.phone)}
+                </a>
+              </Detail>
+            ) : null}
             <Detail label="Reserva">
               {booking.addedByStaff
                 ? "La agregó el equipo"
@@ -978,7 +980,7 @@ function BookingRow({
           </dl>
 
           <div className="flex flex-wrap items-center gap-2">
-            {undelivered ? (
+            {undelivered && booking.phone ? (
               <a
                 href={customerChatUrl(
                   booking.phone,

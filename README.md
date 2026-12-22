@@ -112,10 +112,10 @@ Bookings taken over the phone or WhatsApp are added with **Agregar reserva**
 (`reservations.add`). The staff already talked to the customer, so the online
 limits don't apply: they can book a service closed in **Cierres**, fewer than
 4 people (up to 100) and up to a year ahead. Past slots and Tuesdays are still
-refused, and so is a second booking for the same number, day and time. The
-WhatsApp confirmation is optional (ticked by default). It never repeats the
-notes, which are for the staff. The admin marks these bookings as added by
-the staff.
+refused. The WhatsApp number is optional. Entering one shows an unchecked
+box to send a confirmation and prevents a second booking for the same number,
+day and time. The confirmation never includes staff notes. The admin marks
+these bookings as added by the staff.
 
 ### Local development
 

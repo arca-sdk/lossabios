@@ -164,6 +164,40 @@ export const create = mutation({
   },
 });
 
+/** Validate a staff booking's number and check for a second booking at the same slot. */
+async function staffBookingPhone(
+  ctx: QueryCtx,
+  orgId: string,
+  { phone, date, time }: { phone?: string; date: string; time: string },
+  current?: Doc<"reservations">,
+): Promise<string | undefined> {
+  // A booking without a number can stay that way. Keep existing numbers required.
+  if (!current?.phone && !phone?.trim()) return undefined;
+  const result = normalizeWhatsappNumber(phone ?? "");
+  if (!result.ok) {
+    reject({ kind: "invalid", field: "phone", message: result.error });
+  }
+  if (current?.phone === result.e164 && current.date === date && current.time === time) {
+    return result.e164;
+  }
+
+  const existing = await ctx.db
+    .query("reservations")
+    .withIndex("by_phone_and_slot", (q) =>
+      q.eq("phone", result.e164).eq("date", date).eq("time", time),
+    )
+    .filter((q) => q.and(q.eq(q.field("orgId"), orgId), q.eq(q.field("status"), "confirmed")))
+    .first();
+  if (existing) {
+    reject({
+      kind: "invalid",
+      field: "phone",
+      message: "Este número ya tiene una reserva para ese día y horario.",
+    });
+  }
+  return result.e164;
+}
+
 /**
  * A booking the staff take over the phone or WhatsApp and add in /admin. They
  * already talked to the customer, so the online limits don't apply: no
@@ -174,7 +208,7 @@ export const create = mutation({
 export const add = mutation({
   args: {
     name: v.string(),
-    phone: v.string(),
+    phone: v.optional(v.string()),
     date: v.string(),
     time: v.string(),
     people: v.number(),
@@ -197,28 +231,8 @@ export const add = mutation({
     for (const [field, message] of checks) {
       if (message) reject({ kind: "invalid", field, message });
     }
-    const phoneResult = normalizeWhatsappNumber(args.phone);
-    if (!phoneResult.ok) {
-      reject({ kind: "invalid", field: "phone", message: phoneResult.error });
-    }
-    const phone = phoneResult.e164;
-
-    // Most likely the same booking added twice. A repeat from /reserva is
-    // grouped under it instead (see `create`).
-    const existing = await ctx.db
-      .query("reservations")
-      .withIndex("by_phone_and_slot", (q) =>
-        q.eq("phone", phone).eq("date", args.date).eq("time", args.time),
-      )
-      .filter((q) => q.and(q.eq(q.field("orgId"), orgId), q.eq(q.field("status"), "confirmed")))
-      .first();
-    if (existing) {
-      reject({
-        kind: "invalid",
-        field: "phone",
-        message: "Este número ya tiene una reserva para ese día y horario.",
-      });
-    }
+    const phone = await staffBookingPhone(ctx, orgId, args);
+    const sendConfirmation = Boolean(phone) && args.sendConfirmation;
 
     const reservationId = await ctx.db.insert("reservations", {
       orgId,
@@ -231,12 +245,12 @@ export const add = mutation({
       status: "confirmed",
       addedBy: userId,
       whatsapp: {
-        status: args.sendConfirmation ? "queued" : "skipped",
+        status: sendConfirmation ? "queued" : "skipped",
         attempts: 0,
         updatedAt: Date.now(),
       },
     });
-    if (args.sendConfirmation) {
+    if (sendConfirmation) {
       await ctx.scheduler.runAfter(0, internal.whatsapp.sendConfirmation, {
         reservationId,
       });
@@ -340,6 +354,7 @@ async function bookingWithRepeats(
   if (!reservation || reservation.orgId !== orgId) {
     throw new Error("Esa reserva ya no existe.");
   }
+  if (!reservation.phone) return [reservation];
   const repeats = await ctx.db
     .query("reservations")
     .withIndex("by_phone_and_slot", (q) =>
@@ -385,7 +400,7 @@ export const setStatus = mutation({
  * since they are the same table. The name, party size and notes go on the
  * latest submission, the one /admin shows and counts; the earlier ones keep
  * what the customer sent. The customer isn't notified; /admin offers the
- * chat. Returns the number in E.164, for that chat.
+ * chat when available. Returns the number in E.164 if present.
  */
 export const update = mutation({
   args: {
@@ -421,30 +436,7 @@ export const update = mutation({
     for (const [field, message] of checks) {
       if (message) reject({ kind: "invalid", field, message });
     }
-    const phoneResult = normalizeWhatsappNumber(args.phone);
-    if (!phoneResult.ok) {
-      reject({ kind: "invalid", field: "phone", message: phoneResult.error });
-    }
-    const phone = phoneResult.e164;
-
-    // Its own rows aren't at the new slot, so any confirmed booking there is
-    // another one. Same check as `add`.
-    if (slotChanged || phone !== reservation.phone) {
-      const existing = await ctx.db
-        .query("reservations")
-        .withIndex("by_phone_and_slot", (q) =>
-          q.eq("phone", phone).eq("date", args.date).eq("time", args.time),
-        )
-        .filter((q) => q.and(q.eq(q.field("orgId"), orgId), q.eq(q.field("status"), "confirmed")))
-        .first();
-      if (existing) {
-        reject({
-          kind: "invalid",
-          field: "phone",
-          message: "Este número ya tiene una reserva para ese día y horario.",
-        });
-      }
-    }
+    const phone = await staffBookingPhone(ctx, orgId, args, reservation);
 
     const latest = latestSubmission({ ...reservation, repeats });
     for (const row of [reservation, ...repeats]) {
