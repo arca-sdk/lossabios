@@ -1,4 +1,5 @@
 import { latestSubmission } from "../../convex/lib/repeats";
+import { buildWhatsappUrl } from "./booking";
 import type { ClosureReason, Service } from "./booking-closures";
 
 /* --------------------------------------------------------------------------
@@ -122,6 +123,7 @@ export function upcomingDays<
 
 /** Opens the chat with the customer, with `message` typed if given. */
 export function customerChatUrl(phone: string, message?: string): string {
-  const base = `https://wa.me/${phone.replace(/^\+/, "")}`;
-  return message ? `${base}?text=${encodeURIComponent(message)}` : base;
+  const number = phone.replace(/^\+/, "");
+  // Skip the wa.me redirect for drafts because it can corrupt emoji.
+  return message ? buildWhatsappUrl(message, number) : `https://wa.me/${number}`;
 }

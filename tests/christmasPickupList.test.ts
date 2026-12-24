@@ -111,7 +111,8 @@ it("opens a separate WhatsApp draft with each paid pickup's current details", as
   const links = screen.getAllByRole<HTMLAnchorElement>("link", { name: "Recordar retiro por WhatsApp" });
   expect(links).toHaveLength(2);
   const [first, second] = links.map((link) => new URL(link.href));
-  expect(first.origin + first.pathname).toBe("https://wa.me/5491112345678");
+  expect(first.origin + first.pathname).toBe("https://api.whatsapp.com/send/");
+  expect(first.searchParams.get("phone")).toBe("5491112345678");
   expect(first.searchParams.get("text")).toBe([
     "¡Hola, Ana! Te recordamos el horario para retirar tu pedido navideño en Los Sabios.",
     "",
@@ -127,7 +128,7 @@ it("opens a separate WhatsApp draft with each paid pickup's current details", as
     "",
     "¡Te esperamos! 🎄",
   ].join("\n"));
-  expect(second.origin + second.pathname).toBe("https://wa.me/5491187654321");
+  expect(second.searchParams.get("phone")).toBe("5491187654321");
   const message = second.searchParams.get("text");
   expect(message).toContain("Luis");
   expect(message).toContain("17:15 hs");
