@@ -13,7 +13,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import { ConvexError } from "convex/values";
 import type { FunctionReturnType } from "convex/server";
-import { Ban, ChefHat, ChevronDown, ClipboardList, Clock, Ellipsis, Gift, Plus } from "lucide-react";
+import { Ban, ChefHat, ChevronDown, ClipboardList, Clock, Ellipsis, Gift, MessageCircle, Plus } from "lucide-react";
 
 import { ChristmasOrdersExport } from "@/components/christmas-orders-export";
 import { ChristmasKitchen } from "@/components/christmas-kitchen";
@@ -53,6 +53,7 @@ import {
   paymentLabel,
   paymentLinkMessage,
   paymentReceivedMessage,
+  pickupReminderMessage,
   type PickupDay,
 } from "@/lib/christmas-orders";
 import { formatDayMonth } from "@/lib/christmas-zh";
@@ -67,7 +68,7 @@ import {
   type PaymentStatus,
 } from "../../convex/lib/christmasPayments";
 import { formatWhatsappNumber } from "../../convex/lib/phone";
-import { restaurantNow } from "../../convex/lib/reservationRules";
+import { RESTAURANT_NAME, restaurantNow } from "../../convex/lib/reservationRules";
 
 export const Route = createFileRoute("/admin/_authed/_admin/navidad")({
   validateSearch: (search: Record<string, unknown>): { vista?: "cocina" } =>
@@ -482,7 +483,7 @@ function OrderRow({
   pickup: "grouped" | "time" | "day";
 }) {
   const grouped = pickup === "grouped";
-  const { isPrimary, address } = Route.useRouteContext();
+  const { isPrimary, restaurantName, address } = Route.useRouteContext();
   const [expanded, setExpanded] = useState(false);
   const showDetails = !grouped || expanded;
   const [editingPickup, setEditingPickup] = useState(false);
@@ -508,6 +509,7 @@ function OrderRow({
 
   const active = order.status === "active";
   const paid = order.paymentStatus === "paid";
+  const voucher = isPrimary && active && couponOffered(order._creationTime);
   /** Nothing paid or under way: the payment method can still change. */
   const unpaid = canChangePaymentMethod(order.paymentStatus);
   const pickedUp = order.pickedUpAt !== undefined;
@@ -551,7 +553,7 @@ function OrderRow({
           )}
         </p>
         <div className="flex flex-wrap gap-1.5">
-          {isPrimary && active && couponOffered(order._creationTime) ? (
+          {voucher ? (
             <Badge className="border-[#c9a04e]/60 bg-[#fdf6df] text-[#8a1c1c]">
               <Gift aria-hidden />
               Voucher 2x1
@@ -740,6 +742,27 @@ function OrderRow({
               ) : null}
             </DropdownMenuContent>
           </DropdownMenu>
+          {active && paid && !pickedUp ? (
+            <a
+              href={customerChatUrl(
+                order.phone,
+                pickupReminderMessage(order, {
+                  name: isPrimary ? RESTAURANT_NAME : restaurantName,
+                  address: isPrimary ? "Av. Corrientes 3733, CABA" : address,
+                  voucher,
+                }),
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={cn(
+                buttonVariants({ variant: "outline", size: "sm" }),
+                "w-full text-[#2f7a45] sm:w-auto",
+              )}
+            >
+              <MessageCircle aria-hidden />
+              Recordar retiro por WhatsApp
+            </a>
+          ) : null}
         </div>
       )}
       {confirmPayment ? (

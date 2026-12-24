@@ -86,6 +86,65 @@ it("marks only active orders placed before the local 2x1 cutoff with details clo
   expect(row.getByRole("button", { name: "Detalles", expanded: false })).toBeTruthy();
 });
 
+it("opens a separate WhatsApp draft with each paid pickup's current details", async () => {
+  await renderPickup([
+    {
+      ...order,
+      name: "Ana Díaz",
+      phone: "+5491112345678",
+      notes: "Retira Valeria & Juan\n不要加鹽",
+      lines: [...order.lines, { combo: "chino", quantity: 1, vegan: true }],
+      total: 400000,
+    },
+    {
+      ...order,
+      _id: "other",
+      number: 15,
+      name: "Luis",
+      phone: "+5491187654321",
+      pickup: { date: "2026-12-24", time: "17:15" },
+      paymentMethod: "transfer",
+      _creationTime: Date.UTC(2026, 11, 16),
+      notes: "",
+    },
+  ]);
+  const links = screen.getAllByRole<HTMLAnchorElement>("link", { name: "Recordar retiro por WhatsApp" });
+  expect(links).toHaveLength(2);
+  const [first, second] = links.map((link) => new URL(link.href));
+  expect(first.origin + first.pathname).toBe("https://wa.me/5491112345678");
+  expect(first.searchParams.get("text")).toBe([
+    "¡Hola, Ana! Te recordamos el horario para retirar tu pedido navideño en Los Sabios.",
+    "",
+    "*Retiro:* jueves 24/12/2026 a las 16:30 hs",
+    "*Dirección:* Av. Corrientes 3733, CABA",
+    "",
+    "*Pedido a nombre de Ana Díaz*",
+    "• 2 × Menú navideño de sushi",
+    "• 1 × Menú navideño taiwanés (versión vegana)",
+    "• Voucher 2x1",
+    "Notas: Retira Valeria & Juan\n不要加鹽",
+    "*Total:* $400.000 · Pagado con Mercado Pago",
+    "",
+    "¡Te esperamos! 🎄",
+  ].join("\n"));
+  expect(second.origin + second.pathname).toBe("https://wa.me/5491187654321");
+  const message = second.searchParams.get("text");
+  expect(message).toContain("Luis");
+  expect(message).toContain("17:15 hs");
+  expect(message).toContain("$150.000 · Pago recibido");
+  expect(message).not.toMatch(/Voucher|Notas|Ana/);
+});
+
+it("omits pickup reminders for collected, cancelled and unpaid orders", async () => {
+  await renderPickup([
+    { ...order, pickedUpAt: 123 },
+    { ...order, _id: "cancelled", status: "cancelled" },
+    { ...order, _id: "checkout", paymentStatus: "unpaid" },
+    { ...order, _id: "manual", paymentMethod: "transfer", paymentStatus: "unpaid" },
+  ]);
+  expect(screen.queryByRole("link", { name: "Recordar retiro por WhatsApp" })).toBeNull();
+});
+
 it("shows the agreed time, total and pickup notes even with order details closed", async () => {
   await renderPickup([order]);
   expect(screen.getByText("16:30").closest("h2")).toBeTruthy();
@@ -347,6 +406,8 @@ it("keeps the public restaurant's voucher and ordering link off another restaura
   expect(screen.getByText(/#14 · Ana/)).toBeTruthy();
   expect(screen.queryByText("Voucher 2x1")).toBeNull();
   expect(screen.queryByRole("link", { name: "/navidad" })).toBeNull();
+  const reminder = screen.getByRole<HTMLAnchorElement>("link", { name: "Recordar retiro por WhatsApp" });
+  expect(new URL(reminder.href).searchParams.get("text")).not.toMatch(/Los Sabios|Corrientes|Voucher/);
   const csv = await downloadCsv("Todos los pedidos");
   expect(csv).not.toContain("Voucher 2x1");
   expect(csv).not.toContain('"Sí"');
