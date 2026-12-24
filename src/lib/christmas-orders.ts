@@ -137,6 +137,27 @@ function pickupSummary(pickup: Pickup, address: string | null) {
   return formatPickup(pickup) + (address ? ` en ${address}` : "");
 }
 
+/** A paid order's pickup reminder, ready for staff to review in WhatsApp. */
+export function pickupReminderMessage(
+  order: ChatOrder & { notes?: string },
+  { name, address, voucher }: { name: string | null; address: string | null; voucher: boolean },
+): string {
+  return [
+    `¡Hola, ${firstName(order.name)}! Te recordamos el horario para retirar tu pedido navideño${name ? ` en ${name}` : ""}.`,
+    "",
+    `*Retiro:* ${formatPickup(order.pickup)}`,
+    ...(address ? [`*Dirección:* ${address}`] : []),
+    "",
+    `*Pedido a nombre de ${order.name}*`,
+    ...order.lines.map((line) => `• ${formatLine(line)}`),
+    ...(voucher ? ["• Voucher 2x1"] : []),
+    ...(order.notes ? [`Notas: ${order.notes}`] : []),
+    `*Total:* ${formatPrice(order.total)} · ${order.paymentMethod === "mercadopago" ? "Pagado con Mercado Pago" : "Pago recibido"}`,
+    "",
+    "¡Te esperamos! 🎄",
+  ].join("\n");
+}
+
 /**
  * What the staff send in the customer's chat when a payment outside Mercado
  * Pago arrives: the confirmation, typed for them by /admin/navidad. These
