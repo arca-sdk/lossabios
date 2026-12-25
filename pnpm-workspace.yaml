@@ -7,6 +7,3 @@ allowBuilds:
   msw: true
   protobufjs: true
 minimumReleaseAge: 1440
-overrides:
-  # This version pins Zod 4.1.11, affected by GHSA-mrhx-c7xc-m3w5.
-  "@vercel/cli-config@0.3.1>zod": "^4.6.7"
