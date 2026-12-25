@@ -1,11 +1,13 @@
 import * as Effect from "effect/Effect";
 import { createServerFn } from "@tanstack/react-start";
+import { getRequestUrl } from "@tanstack/react-start/server";
 import { auth, clerkClient } from "@clerk/tanstack-react-start/server";
 import { del } from "@vercel/blob";
 import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
 import { ConvexHttpClient } from "convex/browser";
 
 import { api } from "../../convex/_generated/api";
+import { adminAccess } from "./admin-access";
 import * as members from "./members";
 import * as menuPhotos from "./menu-photos";
 
@@ -17,7 +19,10 @@ import * as menuPhotos from "./menu-photos";
 export const getAuthState = createServerFn({ method: "GET" }).handler(
   async () => {
     const { userId, orgId, getToken } = await auth();
-    const access = orgId ? await authorizedClient(await getToken()) : null;
+    const access =
+      userId && orgId
+        ? await authorizedClient(await getToken(), orgId, getRequestUrl())
+        : null;
     return {
       userId,
       orgId: orgId ?? null,
@@ -27,7 +32,8 @@ export const getAuthState = createServerFn({ method: "GET" }).handler(
       restaurantName: access?.name ?? null,
       address: access?.address ?? null,
       whatsappReady: access?.whatsappReady ?? false,
-      hasAccess: !!access && access.orgId === orgId,
+      hasAccess: !!access,
+      initialBookings: access?.initialBookings,
     };
   },
 );
@@ -160,8 +166,7 @@ function blobToken(): string | undefined {
 async function staffConvex() {
   const { userId, orgId, getToken } = await auth();
   if (!userId || !orgId) return null;
-  const access = await authorizedClient(await getToken());
-  return access?.orgId === orgId ? access : null;
+  return authorizedClient(await getToken(), orgId);
 }
 
 /**
@@ -179,12 +184,12 @@ async function requireRestaurantAdmin(expectedOrgId: string): Promise<string> {
 }
 
 /** Ask Convex for the active restaurant and role using the verified session token. */
-async function authorizedClient(token: string | null) {
+async function authorizedClient(token: string | null, orgId: string, url?: URL) {
   if (!token) return null;
   // One client per request: `setAuth` binds it to this caller.
   const convex = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
   convex.setAuth(token);
-  return Effect.tryPromise(() => convex.query(api.access.adminAccess, {})).pipe(
+  return Effect.tryPromise(() => adminAccess(convex, orgId, url)).pipe(
     Effect.match({
       onSuccess: (access) => (access ? { convex, ...access } : null),
       onFailure: (error) => {
