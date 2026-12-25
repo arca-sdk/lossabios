@@ -29,6 +29,7 @@ import { PromoBanner } from "@/components/promo-banner";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { withTimeout } from "@/lib/with-timeout";
+import { COUNTRY_RESTRICTION_GUEST } from "@/lib/whatsapp-messages";
 
 type Address = { slug: string } | { domain: string };
 type View = "reserva" | "navidad";
@@ -329,7 +330,11 @@ function Booking({ site, clock }: { site: Profile; clock: ReturnType<typeof rest
           {formatLongDate(save.data.date)}, {save.data.time} hs · {save.data.people} personas
         </p>
         {status && ["failed", "not_configured"].includes(status.whatsappStatus) && (
-          <p>No se envió un WhatsApp. Tu reserva quedó guardada.</p>
+          <p>
+            {status.whatsappFailureReason === "country_restricted"
+              ? `${COUNTRY_RESTRICTION_GUEST} Tu reserva está confirmada.`
+              : "No se envió un WhatsApp. Tu reserva quedó guardada."}
+          </p>
         )}
         <a className="underline" href={`https://wa.me/${site.whatsapp}`}>
           Consultar o cancelar por WhatsApp

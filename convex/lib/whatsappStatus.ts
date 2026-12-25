@@ -16,6 +16,22 @@ export type WhatsappStatus =
   | "not_configured"
   | "skipped";
 
+/** Only expose a reason we can explain to customers, never the provider's diagnostic. */
+export function whatsappFailureReason(message?: {
+  status: WhatsappStatus;
+  error?: string;
+}): "country_restricted" | undefined {
+  if (message?.status !== "failed" || !message.error) return;
+  // YCloud puts the code first in delivery updates, after the HTTP status
+  // in direct rejections, or in Meta's nested "(#…)" message.
+  if (
+    /^(?:YCloud .* → HTTP \d{3}: )?130497\b/.test(message.error) ||
+    message.error.includes("(#130497)")
+  ) {
+    return "country_restricted";
+  }
+}
+
 const PROGRESS: Record<WhatsappStatus, number> = {
   not_configured: 0,
   skipped: 0,

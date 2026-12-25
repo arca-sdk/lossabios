@@ -24,6 +24,7 @@ import { formatWhatsappNumber, normalizeWhatsappNumber } from "./lib/phone";
 import { cancelLinkState, isCancelToken } from "./lib/cancelLink";
 import { groupRepeats, latestSubmission } from "./lib/repeats";
 import { takeWholeDays } from "./lib/upcoming";
+import { whatsappFailureReason } from "./lib/whatsappStatus";
 
 /**
  * Abuse limits. Every booking sends a paid WhatsApp message from the
@@ -280,15 +281,17 @@ export const add = mutation({
 
 /**
  * Live delivery status of this submission's WhatsApp, for the confirmation
- * screen. Returns nothing else: the screen already has what was typed, and
- * the stored booking is only ever sent to the customer's WhatsApp.
+ * screen. Keep the booking details and raw delivery errors private.
  */
 export const confirmation = query({
   args: { reservationId: v.id("reservations"), slug: v.optional(v.string()) },
   handler: async (ctx, { reservationId, slug }) => {
     const reservation = await ctx.db.get(reservationId);
     if (!reservation || reservation.orgId !== await publicOrg(ctx, slug)) return null;
-    return { whatsappStatus: reservation.whatsapp.status };
+    return {
+      whatsappStatus: reservation.whatsapp.status,
+      whatsappFailureReason: whatsappFailureReason(reservation.whatsapp),
+    };
   },
 });
 
