@@ -240,6 +240,12 @@ export default defineSchema({
      * table submitted again, not a second one. Never exposed to the browser.
      */
     duplicateOf: v.optional(v.id("reservations")),
+    /** Staff follow-up belongs to this submission. A repeat gets its own confirmation. */
+    confirmationResolution: v.optional(v.object({
+      by: v.string(),
+      at: v.number(),
+      status: v.union(v.literal("failed"), v.literal("not_configured")),
+    })),
     whatsapp: v.object({
       status: whatsappStatus,
       /** YCloud message id, used to match status webhooks. */

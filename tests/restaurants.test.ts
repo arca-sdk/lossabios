@@ -394,6 +394,67 @@ it.each([
   });
 });
 
+it("shares a resolved warning only with the restaurant, without changing WhatsApp delivery", async () => {
+  const { t, primary, second } = setup();
+  const colleague = t.withIdentity({ subject: "user_2", o: { id: "org_1", rol: "member" } });
+  const { reservationId: id } = await t.mutation(api.reservations.create, booking);
+  const update = { externalId: id, messageId: "msg", orgId: "org_1", status: "failed", error: "130497" };
+  await t.mutation(internal.whatsapp.applyStatusUpdate, update);
+  const resolve = api.reservations.setConfirmationResolved;
+  const args = { id, expectedStatus: "failed" as const, resolved: true };
+  await expect(t.mutation(resolve, args)).rejects.toThrow("No autenticado");
+  await expect(second.mutation(resolve, args)).rejects.toThrow("ya no existe");
+
+  await colleague.mutation(resolve, args);
+  const record = await t.run((ctx) => ctx.db.get("reservations", id));
+  expect(record?.confirmationResolution).toMatchObject({ by: "user_2", at: expect.any(Number) });
+  vi.setSystemTime(Date.now() + 1000);
+  await primary.mutation(resolve, args);
+  await t.mutation(internal.whatsapp.applyStatusUpdate, update);
+  const { bookings } = await primary.query(api.reservations.listUpcoming, { from: date });
+  expect(bookings[0]).toMatchObject({
+    confirmationResolvedAt: record?.confirmationResolution?.at,
+    status: "confirmed", whatsappStatus: "failed", whatsappError: "130497",
+  });
+  expect(await t.query(api.reservations.confirmation, { reservationId: id })).toEqual({
+    whatsappStatus: "failed", whatsappFailureReason: "country_restricted",
+  });
+  await primary.mutation(resolve, { ...args, resolved: false });
+  const day = await colleague.query(api.reservations.listForDay, { date });
+  expect(day.bookings[0].confirmationResolvedAt).toBeUndefined();
+
+  await primary.mutation(api.reservations.setStatus, { id, status: "cancelled" });
+  await expect(colleague.mutation(resolve, args)).rejects.toThrow("cambió");
+});
+
+it("keeps a new failure open when a stale tab resolves an older send", async () => {
+  const { t, primary } = setup();
+  const { reservationId: id } = await t.mutation(api.reservations.create, booking);
+  const resolve = api.reservations.setConfirmationResolved;
+  const args = { id, expectedStatus: "not_configured" as const, resolved: true };
+  await primary.mutation(resolve, args);
+  vi.setSystemTime(Date.now() + 1000);
+  const { reservationId: repeat } = await t.mutation(api.reservations.create, booking);
+  await expect(primary.mutation(resolve, args)).rejects.toThrow("cambió");
+  const day = () => primary.query(api.reservations.listForDay, { date });
+  const [row] = (await day()).bookings;
+  expect(row.confirmationResolvedAt).toBeDefined();
+  expect(row.repeats[0].confirmationResolvedAt).toBeUndefined();
+
+  await primary.mutation(resolve, { ...args, id: repeat });
+  await t.mutation(internal.whatsapp.applyStatusUpdate, {
+    externalId: repeat, messageId: "new", orgId: "org_1", status: "failed",
+  });
+  expect((await day()).bookings[0].repeats[0].confirmationResolvedAt).toBeUndefined();
+  await expect(primary.mutation(resolve, { ...args, id: repeat })).rejects.toThrow("cambió");
+
+  await t.mutation(internal.whatsapp.applyStatusUpdate, {
+    externalId: id, messageId: "original", orgId: "org_1", status: "delivered",
+  });
+  await expect(primary.mutation(resolve, { ...args, id: repeat, expectedStatus: "failed" }))
+    .rejects.toThrow("cambió");
+});
+
 it("requires dedicated WhatsApp credentials and scopes delivery updates to the sender", async () => {
   const { t, owner } = setup();
   await owner.mutation(api.restaurants.save, saveSite);

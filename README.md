@@ -67,7 +67,7 @@ YCloud ──► POST <CONVEX_SITE_URL>/webhooks/ycloud (http.ts: verify signatu
 | `convex/lib/confirmationTemplate.ts` | Text of the WhatsApp templates: `confirmacion_reserva_v2`, and `confirmacion_reserva_notas_v2` for bookings with notes. Both end with the "Cancelar reserva" button. |
 | `convex/lib/cancelLink.ts` | The cancel link's address, its token, and until when it can cancel. |
 | `src/routes/reserva_.cancelar.$token.tsx` | /reserva/cancelar/&lt;token&gt;, where the button leads: the booking, with **Cancelar reserva** and **Mantener reserva**. |
-| `convex/reservations.ts` | `create` mutation, live `confirmation` query, the cancel page's `cancelLink` / `cancelWithLink`, and the admin's `listUpcoming` / `listForDay` / `add` / `setStatus` / `remove`. |
+| `convex/reservations.ts` | `create` mutation, live `confirmation` query, the cancel page's `cancelLink` / `cancelWithLink`, and the admin's `listUpcoming` / `listForDay` / `add` / `setStatus` / `setConfirmationResolved` / `remove`. |
 | `src/routes/admin._authed._admin.index.tsx` | /admin, the admin's home: every booking ahead (or one day's, `?dia=`), failed confirmations, add, cancel, delete. |
 | `convex/whatsapp.ts` | Sends the right template, retries, applies status updates. |
 | `convex/http.ts` | YCloud webhook endpoint. |
@@ -83,6 +83,14 @@ people and bookings per service, then each day's bookings, with the WhatsApp
 status of each confirmation. **Por día** shows any single day, past ones
 included. Every confirmation also appears in the WhatsApp Business
 app, in the chat with the customer, and their replies arrive there as usual.
+
+When an automatic confirmation fails, both views show the reason above the
+bookings. **Escribirle por WhatsApp** opens a draft. Once staff have handled
+it, **Marcar como resuelta** clears that warning for the restaurant. The
+booking stays confirmed and keeps its original delivery result. **Deshacer**
+is available briefly above the list and remains in the booking details.
+A repeat submission has its own confirmation and can raise a fresh warning.
+
 To change a booking, customers reply in that chat; their number identifies
 the booking. To cancel, they can also tap **Cancelar reserva** under the
 confirmation, at any time until the end of the booking's day:

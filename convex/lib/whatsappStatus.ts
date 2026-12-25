@@ -1,3 +1,5 @@
+import { latestSubmission } from "./repeats";
+
 /**
  * How YCloud status updates combine. Webhooks can arrive out of order (and a
  * "delivered" can follow a "failed" when the customer has several devices), so
@@ -15,6 +17,36 @@ export type WhatsappStatus =
   | "failed"
   | "not_configured"
   | "skipped";
+
+/** A staff booking without a requested send mustn't outrank a repeat's send. */
+const DELIVERY_ORDER: WhatsappStatus[] = [
+  "read", "delivered", "sent", "accepted", "queued", "failed", "not_configured", "skipped",
+];
+
+type Submission = {
+  _creationTime: number;
+  name: string;
+  people: number;
+  whatsappStatus: WhatsappStatus;
+  whatsappError?: string;
+};
+
+/** Only confirmations for the latest name and party size count. Break ties
+ * with the newest submission so staff see its failure reason. */
+export function bookingDelivery<T extends Submission>(booking: T & { repeats: T[] }) {
+  const latest = latestSubmission<T>(booking);
+  const [best] = [booking, ...booking.repeats]
+    .filter((b) => b.name === latest.name && b.people === latest.people)
+    .sort((a, b) =>
+      DELIVERY_ORDER.indexOf(a.whatsappStatus) - DELIVERY_ORDER.indexOf(b.whatsappStatus) ||
+      b._creationTime - a._creationTime,
+    );
+  return { latest, status: best.whatsappStatus, error: best.whatsappError };
+}
+
+export function isUndelivered(status: WhatsappStatus) {
+  return status === "failed" || status === "not_configured";
+}
 
 /** Only expose a reason we can explain to customers, never the provider's diagnostic. */
 export function whatsappFailureReason(message?: {

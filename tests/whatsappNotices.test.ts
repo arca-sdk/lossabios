@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { createElement, type ComponentType, type ReactNode } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { getFunctionName, type FunctionReference } from "convex/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Route as Reserva } from "@/routes/reserva";
 import { Route as Bookings } from "@/routes/admin._authed._admin.index";
@@ -9,20 +11,23 @@ import { Route as Orders } from "@/routes/admin._authed._admin.navidad";
 
 const phone = "+5511999990000";
 const data: Record<string, unknown> = {};
+const save = vi.fn();
 vi.mock("@/lib/site-host", () => ({ currentDomain: () => undefined }));
 vi.mock("convex/react", () => ({ useConvexAuth: () => ({ isAuthenticated: true }) }));
 vi.mock("@convex-dev/react-query", async (original) => ({
   ...(await original<typeof import("@convex-dev/react-query")>()),
-  useConvexMutation: () => vi.fn(),
+  useConvexMutation: (fn: FunctionReference<"mutation">) =>
+    getFunctionName(fn) === "reservations:setConfirmationResolved" ? save : vi.fn(),
 }));
-vi.mock("@tanstack/react-query", () => ({
+vi.mock("@tanstack/react-query", async (original) => ({
+  ...(await original<typeof import("@tanstack/react-query")>()),
   useQuery: ({ queryKey }: { queryKey: readonly [string, string, unknown] }) => ({
     data: data[queryKey[1]] ?? [],
   }),
-  useMutation: () => ({}),
 }));
 vi.mock("@tanstack/react-router", () => ({
   useElementScrollRestoration: () => undefined,
+  useRouteContext: () => ({ isPrimary: true }),
   createFileRoute: () => (options: object) => ({
     options,
     useSearch: () => ({}),
@@ -42,9 +47,17 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  save.mockReset();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
+
+function renderAdmin(component: ComponentType) {
+  const client = new QueryClient();
+  const page = () => createElement(QueryClientProvider, { client }, createElement(component));
+  const view = render(page());
+  return () => view.rerender(page());
+}
 
 it.each([true, false])("explains only a reported country restriction to the guest (%s)", async (restricted) => {
   data["reservations:confirmation"] = {
@@ -75,22 +88,98 @@ it("shows staff the latest matching failure and clears it when a matching send a
     ...original, _id: "second", _creationTime: 2, whatsappError: "130497 · Restricted",
   };
   data["reservations:listUpcoming"] = { bookings: [{ ...original, repeats: [repeat] }] };
-  const route = Bookings.options.component as ComponentType;
-  const view = render(createElement(route));
-  expect(screen.getByText(/WhatsApp no nos permite enviar confirmaciones automáticas/)).toBeTruthy();
+  const refresh = renderAdmin(Bookings.options.component as ComponentType);
+  expect(screen.getByRole("heading", { name: /WhatsApp bloqueó el envío automático a Brasil \(\+55\)/ })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Escribirle por WhatsApp" })).toBeTruthy();
 
   data["reservations:listUpcoming"] = { bookings: [{ ...original, repeats: [] }] };
-  view.rerender(createElement(route));
+  refresh();
   expect(screen.getByText(/No le llegó el WhatsApp/)).toBeTruthy();
-  expect(screen.queryByText(/números de ese país/)).toBeNull();
+  expect(screen.queryByText(/Brasil \(\+55\)/)).toBeNull();
 
   data["reservations:listUpcoming"] = {
     bookings: [{ ...original, whatsappStatus: "delivered", repeats: [repeat] }],
   };
-  view.rerender(createElement(route));
+  refresh();
   expect(screen.getByText("Entregada")).toBeTruthy();
-  expect(screen.queryByText(/no le llegó la confirmación/)).toBeNull();
+  expect(screen.queryByRole("region", { name: "Confirmaciones pendientes" })).toBeNull();
+});
+
+it("resolves the latest failed send from the notice and keeps undo in the booking", async () => {
+  const booking = {
+    _id: "original", _creationTime: 1, name: "Ana", people: 2, phone, date: "2026-12-15",
+    time: "12:00", status: "confirmed", whatsappStatus: "failed", whatsappError: "130497",
+  };
+  const latest = { ...booking, _id: "repeat", _creationTime: 2 };
+  const list = (resolved: boolean) => ({
+    bookings: [{ ...booking, repeats: [{
+      ...latest, confirmationResolvedAt: resolved ? Date.now() : undefined,
+    }] }],
+  });
+  data["reservations:listUpcoming"] = list(false);
+  const refresh = renderAdmin(Bookings.options.component as ComponentType);
+  const notice = within(screen.getByRole("region", { name: "Confirmaciones pendientes" }));
+  expect(notice.getByText("Ana")).toBeTruthy();
+  expect(notice.getByText(/15\/12 · 12:00 hs · 2 personas/)).toBeTruthy();
+  expect(notice.getByText(/Brasil \(\+55\)/)).toBeTruthy();
+  expect(notice.getByRole("link", { name: "Escribirle por WhatsApp" }).getAttribute("href"))
+    .toContain("5511999990000");
+  expect(save).not.toHaveBeenCalled();
+  save.mockImplementation(async ({ resolved }) => {
+    data["reservations:listUpcoming"] = list(resolved);
+    refresh();
+  });
+  fireEvent.click(notice.getByRole("button", { name: "Marcar como resuelta" }));
+  const undo = await screen.findByRole("button", { name: "Deshacer" });
+  expect(save.mock.calls[0][0]).toEqual({ id: "repeat", expectedStatus: "failed", resolved: true });
+  expect(screen.queryByRole("region", { name: "Confirmaciones pendientes" })).toBeNull();
+  expect(screen.getByText("Resuelta")).toBeTruthy();
+  fireEvent.click(undo);
+  await screen.findByRole("region", { name: "Confirmaciones pendientes" });
+  expect(save.mock.calls[1][0].resolved).toBe(false);
+
+  // Another staff member resolved it. The original reason and undo remain in the row.
+  data["reservations:listUpcoming"] = list(true);
+  refresh();
+  fireEvent.click(screen.getByRole("button", { name: /Ana.*Resuelta/ }));
+  expect(screen.getByText(/Brasil \(\+55\).*marcó el aviso como resuelto/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Deshacer" })).toBeTruthy();
+});
+
+it("keeps the warning and offers retry when saving fails", async () => {
+  data["reservations:listUpcoming"] = { bookings: [{
+    _id: "one", _creationTime: 1, name: "Ana", people: 2, phone, date: "2026-12-15",
+    time: "12:00", status: "confirmed", whatsappStatus: "not_configured", repeats: [],
+  }] };
+  save.mockRejectedValueOnce(new Error("offline"));
+  renderAdmin(Bookings.options.component as ComponentType);
+  const button = screen.getByRole<HTMLButtonElement>("button", { name: "Marcar como resuelta" });
+  fireEvent.click(button);
+  await screen.findByText(/No se pudo guardar/);
+  await waitFor(() => expect(button.disabled).toBe(false));
+  expect(screen.getByText(/El envío automático de WhatsApp no está configurado/)).toBeTruthy();
+  expect(screen.queryByText("Deshacer")).toBeNull();
+});
+
+it("lists only outstanding confirmations and lets staff reach every warning", () => {
+  const item = {
+    _creationTime: 1, people: 2, phone, date: "2026-12-15", time: "12:00",
+    status: "confirmed", whatsappStatus: "failed", whatsappError: "130497", repeats: [],
+  };
+  data["reservations:listUpcoming"] = { bookings: [
+    ...["Ana", "Bea", "Caro", "Dani"].map((name) => ({ ...item, _id: name, name })),
+    { ...item, _id: "cancelled", name: "Eva", status: "cancelled" },
+    { ...item, _id: "handled", name: "Flor", confirmationResolvedAt: Date.now() },
+    { ...item, _id: "manual", name: "Inés", whatsappStatus: "skipped" },
+  ] };
+  renderAdmin(Bookings.options.component as ComponentType);
+  const notice = within(screen.getByRole("region", { name: "Confirmaciones pendientes" }));
+  expect(notice.getByRole("heading", { name: /A 4 clientes/ })).toBeTruthy();
+  expect(notice.getAllByRole("listitem")).toHaveLength(3);
+  fireEvent.click(notice.getByRole("button", { name: "Ver 1 más" }));
+  expect(notice.getAllByRole("button", { name: "Marcar como resuelta" })).toHaveLength(4);
+  expect(notice.getByRole("group", { name: "Confirmación de Dani" })).toBeTruthy();
+  expect(notice.queryByText(/Eva|Flor|Inés/)).toBeNull();
 });
 
 it("explains the same restriction on a paid order and its admin row", () => {
@@ -109,6 +198,6 @@ it("explains the same restriction on a paid order and its admin row", () => {
   expect(screen.queryByText(/Si el número está mal/)).toBeNull();
 
   data["christmasOrders:list"] = [{ ...order, whatsapp: { status: "failed", error: "130497" } }];
-  render(createElement(Orders.options.component as ComponentType));
+  renderAdmin(Orders.options.component as ComponentType);
   expect(screen.getByText(/números de ese país. El pedido está confirmado/)).toBeTruthy();
 });
