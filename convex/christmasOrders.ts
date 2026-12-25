@@ -66,6 +66,7 @@ import {
 } from "./lib/mercadoPago";
 import { formatWhatsappNumber, normalizeWhatsappNumber } from "./lib/phone";
 import { restaurantNow, validateName, validateNotes } from "./lib/reservationRules";
+import { whatsappFailureReason } from "./lib/whatsappStatus";
 
 /**
  * Abuse limits, as for bookings: each order is a row the staff read and a
@@ -420,6 +421,7 @@ export const byToken = query({
       pickedUp: order.pickedUpAt !== undefined,
       /** Delivery of its WhatsApp confirmation, live like the rest. */
       whatsapp: order.whatsapp?.status,
+      whatsappFailureReason: whatsappFailureReason(order.whatsapp),
     };
   },
 });

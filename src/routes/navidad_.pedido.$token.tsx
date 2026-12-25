@@ -38,6 +38,7 @@ import { orderChatMessage } from "@/lib/christmas-orders";
 import { reportUnexpected } from "@/lib/monitoring";
 import { track } from "@/lib/posthog";
 import { withTimeout } from "@/lib/with-timeout";
+import { COUNTRY_RESTRICTION_GUEST } from "@/lib/whatsapp-messages";
 import { cn } from "@/lib/utils";
 
 type OrderSearch = {
@@ -321,7 +322,7 @@ function OrderStatus({
                 : "Recibimos tu pago con Mercado Pago."
             } ${pickupLine}`}
           />
-          <WhatsappNote status={order.whatsapp} phone={order.phone} />
+          <WhatsappNote order={order} />
         </>
       );
     case "in_process":
@@ -566,20 +567,16 @@ function undelivered(status: WhatsappStatus): boolean {
  * arrived, or that it didn't arrive. Nothing when there was no message (an
  * order paid outside Mercado Pago is confirmed in the chat).
  */
-function WhatsappNote({
-  status,
-  phone,
-}: {
-  status: WhatsappStatus | undefined;
-  phone: string;
-}) {
+function WhatsappNote({ order }: { order: Order }) {
+  const { whatsapp: status, phone } = order;
   // Not sent yet: it goes out in a moment, and this updates when it does.
   if (!status || status === "queued") return null;
   if (undelivered(status)) {
     return (
       <p role="status" className="text-center text-sm text-[#a13d2a]">
-        No pudimos mandarte el WhatsApp al {phone}. Si el número está mal,
-        escribinos por WhatsApp.
+        {order.whatsappFailureReason === "country_restricted"
+          ? COUNTRY_RESTRICTION_GUEST
+          : `No pudimos mandarte el WhatsApp al ${phone}. Si el número está mal, escribinos por WhatsApp.`}
       </p>
     );
   }

@@ -16,7 +16,7 @@ import {
 } from "../convex/lib/confirmationTemplate";
 import { MAX_PARTY_SIZE, NAME_MAX_LENGTH, BOOKING_NOTES_MAX_LENGTH } from "../convex/lib/reservationRules";
 import { deliver } from "../convex/lib/whatsappDelivery";
-import { mergeWhatsappStatus } from "../convex/lib/whatsappStatus";
+import { mergeWhatsappStatus, whatsappFailureReason } from "../convex/lib/whatsappStatus";
 import { signYCloudPayload, verifyYCloudSignature } from "../convex/lib/ycloudSignature";
 import {
   decodeMessageUpdate,
@@ -52,6 +52,11 @@ describe("mergeWhatsappStatus", () => {
 
 describe("YCloud delivery updates", () => {
   const type = "whatsapp.message.updated";
+
+  it.each(["1304970 · Another error", "131026 · Reference 130497", undefined])(
+    "keeps unrelated delivery errors generic (%s)",
+    (error) => expect(whatsappFailureReason({ status: "failed", error })).toBeUndefined(),
+  );
 
   it("keeps valid delivery details even if an optional field can't be read", () => {
     const update = decodeMessageUpdate({
@@ -408,6 +413,18 @@ describe("sendTemplateMessage", () => {
     }));
     if (delay === undefined) expect(schedule).not.toHaveBeenCalled();
     else expect(schedule).toHaveBeenCalledExactlyOnceWith(delay);
+  });
+
+  it.each([
+    { code: 130497, message: "Restricted" },
+    { code: "WHATSAPP_API_ERROR", whatsappApiError: { message: "(#130497) Restricted" } },
+  ])("recognizes a country restriction in a direct rejection (%j)", async (error) => {
+    stubFetch(422, { error });
+    const result = await send();
+    expect(result.kind).toBe("error");
+    if (result.kind !== "error") return;
+    expect(whatsappFailureReason({ status: "failed", error: result.message }))
+      .toBe("country_restricted");
   });
 
   it("reports Meta's rejection without retrying", async () => {

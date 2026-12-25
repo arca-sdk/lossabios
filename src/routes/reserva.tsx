@@ -66,6 +66,7 @@ import {
   missingConfirmationMessage,
   typedBookingMessage,
 } from "@/lib/booking-messages";
+import { COUNTRY_RESTRICTION_GUEST } from "@/lib/whatsapp-messages";
 import { buttonVariants } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import {
@@ -972,6 +973,7 @@ function ReservationConfirmed({
 
         <WhatsappDeliveryStatus
           status={details?.whatsappStatus}
+          countryRestricted={details?.whatsappFailureReason === "country_restricted"}
           phone={booking.phone}
           name={booking.name}
           summary={summary}
@@ -1008,11 +1010,13 @@ function ReservationConfirmed({
 
 function WhatsappDeliveryStatus({
   status,
+  countryRestricted,
   phone,
   name,
   summary,
 }: {
   status: string | undefined;
+  countryRestricted: boolean;
   phone: string;
   name: string;
   summary: string;
@@ -1025,9 +1029,9 @@ function WhatsappDeliveryStatus({
       >
         <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
         <p>
-          No pudimos enviarte el WhatsApp al {phone}. Tu reserva está
-          confirmada igual. Si el número está mal o querés recibir la
-          confirmación,{" "}
+          {countryRestricted
+            ? `${COUNTRY_RESTRICTION_GUEST} Tu reserva está confirmada. Si tenés dudas o querés hacer cambios, `
+            : `No pudimos enviarte el WhatsApp al ${phone}. Tu reserva está confirmada igual. Si el número está mal o querés recibir la confirmación, `}
           <WhatsappInquiryLink
             message={missingConfirmationMessage(name, summary)}
           >

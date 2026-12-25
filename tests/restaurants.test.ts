@@ -372,6 +372,28 @@ it("keeps YCloud delivery and setup on the deployment endpoint across migration"
   });
 });
 
+it.each([
+  ["130497 · Business account is restricted from messaging users in this country.", { whatsappFailureReason: "country_restricted" }],
+  ["131026 · Message undeliverable", {}],
+] as const)("keeps provider details private for a failed booking confirmation (%s)", async (error, reason) => {
+  const { t, primary } = setup();
+  const { reservationId } = await t.mutation(api.reservations.create, {
+    ...booking, phone: "+5511999990000",
+  });
+  const update = { externalId: reservationId, messageId: "msg", orgId: "org_1" };
+  await t.mutation(internal.whatsapp.applyStatusUpdate, { ...update, status: "failed", error });
+  expect(await t.query(api.reservations.confirmation, { reservationId })).toEqual({
+    whatsappStatus: "failed", ...reason,
+  });
+  const { bookings } = await primary.query(api.reservations.listUpcoming, { from: date });
+  expect(bookings[0]).toMatchObject({ status: "confirmed", whatsappError: error });
+
+  await t.mutation(internal.whatsapp.applyStatusUpdate, { ...update, status: "delivered" });
+  expect(await t.query(api.reservations.confirmation, { reservationId })).toEqual({
+    whatsappStatus: "delivered",
+  });
+});
+
 it("requires dedicated WhatsApp credentials and scopes delivery updates to the sender", async () => {
   const { t, owner } = setup();
   await owner.mutation(api.restaurants.save, saveSite);

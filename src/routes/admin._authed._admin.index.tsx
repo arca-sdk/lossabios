@@ -47,9 +47,11 @@ import {
   type Service,
 } from "@/lib/booking-closures";
 import { cn } from "@/lib/utils";
+import { COUNTRY_RESTRICTION_STAFF } from "@/lib/whatsapp-messages";
 import { api } from "../../convex/_generated/api";
 import { formatWhatsappNumber } from "../../convex/lib/phone";
 import { latestSubmission } from "../../convex/lib/repeats";
+import { whatsappFailureReason } from "../../convex/lib/whatsappStatus";
 import {
   RESTAURANT_NAME,
   addDays,
@@ -125,18 +127,21 @@ const submittedAt = new Intl.DateTimeFormat("es-AR", {
 /**
  * The confirmation that got furthest among the booking and its repeats.
  * Only those with the latest name and party size count: an earlier one for
- * a different party doesn't confirm what the customer asked for last.
+ * a different party doesn't confirm what the customer asked for last. Break
+ * ties with the newest submission so staff see its failure reason.
  */
-function deliveryOf(booking: Booking): WhatsappStatus {
+function deliveryOf(booking: Booking) {
   const latest = latestSubmission(booking);
-  const statuses = [booking, ...booking.repeats]
+  const [best] = [booking, ...booking.repeats]
     .filter((b) => b.name === latest.name && b.people === latest.people)
-    .map((b) => b.whatsappStatus);
-  return DELIVERY_ORDER.find((s) => statuses.includes(s)) ?? "queued";
+    .sort((a, b) =>
+      DELIVERY_ORDER.indexOf(a.whatsappStatus) - DELIVERY_ORDER.indexOf(b.whatsappStatus) ||
+      b._creationTime - a._creationTime,
+    );
+  return { status: best.whatsappStatus, error: best.whatsappError };
 }
 
-function isUndelivered(booking: Booking): boolean {
-  const status = deliveryOf(booking);
+function isUndelivered(status: WhatsappStatus): boolean {
   return status === "failed" || status === "not_configured";
 }
 
@@ -662,7 +667,7 @@ function ListAlerts({
   truncated: string | undefined;
 }) {
   const undelivered = (bookings ?? []).filter(
-    (b) => b.status === "confirmed" && isUndelivered(b),
+    (b) => b.status === "confirmed" && isUndelivered(deliveryOf(b).status),
   ).length;
 
   return (
@@ -840,7 +845,7 @@ function BookingRow({
   const cancelled = booking.status === "cancelled";
   const warning = cancelled || !isPrimary ? undefined : serviceHoursWarning(booking.time);
   const delivery = deliveryOf(booking);
-  const undelivered = !cancelled && isUndelivered(booking);
+  const undelivered = !cancelled && isUndelivered(delivery.status);
   const expanded = open ?? undelivered;
   const detailsId = useId();
   // Show what the customer asked for last; earlier submissions go below.
@@ -907,7 +912,7 @@ function BookingRow({
                 : "Canceló el equipo"}
             </span>
           ) : (
-            <ConfirmationMark status={delivery} />
+            <ConfirmationMark status={delivery.status} />
           )}
         </span>
       </button>
@@ -941,8 +946,10 @@ function BookingRow({
                 send's "escribile para confirmársela" would be wrong here. */}
             {!cancelled ? (
               <Detail label="Confirmación">
-                <span title={undelivered ? booking.whatsappError : undefined}>
-                  {CONFIRMATION_DETAILS[delivery]}
+                <span title={undelivered ? delivery.error : undefined}>
+                  {whatsappFailureReason(delivery) === "country_restricted"
+                    ? `${COUNTRY_RESTRICTION_STAFF} La reserva está confirmada. Escribile desde el WhatsApp del restaurante.`
+                    : CONFIRMATION_DETAILS[delivery.status]}
                 </span>
               </Detail>
             ) : null}

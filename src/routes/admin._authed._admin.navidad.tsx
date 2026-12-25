@@ -58,6 +58,7 @@ import {
 } from "@/lib/christmas-orders";
 import { formatDayMonth } from "@/lib/christmas-zh";
 import { cn } from "@/lib/utils";
+import { COUNTRY_RESTRICTION_STAFF } from "@/lib/whatsapp-messages";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatLine, formatPrice } from "../../convex/lib/christmasMenu";
@@ -68,6 +69,7 @@ import {
   type PaymentStatus,
 } from "../../convex/lib/christmasPayments";
 import { formatWhatsappNumber } from "../../convex/lib/phone";
+import { whatsappFailureReason } from "../../convex/lib/whatsappStatus";
 import { RESTAURANT_NAME, restaurantNow } from "../../convex/lib/reservationRules";
 
 export const Route = createFileRoute("/admin/_authed/_admin/navidad")({
@@ -887,7 +889,11 @@ function WhatsappLine({ order, compact }: { order: Order; compact: boolean }) {
       </p>
       {confirmable ? (
         <div className="flex flex-wrap items-center gap-2 text-sm text-destructive">
-          <span>El pedido está hecho igual: confirmáselo vos.</span>
+          <span>
+            {whatsappFailureReason(message) === "country_restricted"
+              ? `${COUNTRY_RESTRICTION_STAFF} El pedido está confirmado. Escribile desde el WhatsApp del restaurante.`
+              : "El pedido está hecho igual: confirmáselo vos."}
+          </span>
           <a
             href={customerChatUrl(order.phone, paymentReceivedMessage(order, isPrimary ? undefined : address))}
             target="_blank"
