@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
+import { useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, useBlocker } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
@@ -35,11 +35,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { adminTabQuery } from "@/lib/admin-tab-query";
 import {
   CLOSED_WEEKDAYS,
   parseLocalDate,
   toLocalISODate,
-  todayISO,
 } from "@/lib/booking";
 import {
   MAX_CLOSURE_DAYS,
@@ -54,6 +54,7 @@ import {
   type ClosureReason,
   type Service,
 } from "@/lib/booking-closures";
+import { useRestaurantToday } from "@/lib/restaurant-day";
 import { api } from "../../convex/_generated/api";
 import { parseISODate } from "../../convex/lib/reservationRules";
 
@@ -166,7 +167,7 @@ const blockNavigation = () => true;
 /** Closes online booking for a lunch, a dinner or a whole day. */
 function ClosuresPage() {
   const { isPrimary } = Route.useRouteContext();
-  const today = useMemo(todayISO, []);
+  const today = useRestaurantToday();
   const firstBookableDay = useMemo(() => parseLocalDate(today), [today]);
 
   // Wait for Convex to have the Clerk token: asked before, `list` would
@@ -174,7 +175,7 @@ function ClosuresPage() {
   // adapter subscribes to every query it sees, enabled or not.
   const { isAuthenticated } = useConvexAuth();
   const { data: closures, isError } = useQuery(
-    convexQuery(
+    adminTabQuery(
       api.bookingClosures.list,
       isAuthenticated ? { from: today } : "skip",
     ),

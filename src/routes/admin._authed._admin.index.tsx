@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
@@ -31,6 +31,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { adminTabQuery } from "@/lib/admin-tab-query";
 import {
   customerChatUrl,
   isPrivateEvent,
@@ -42,6 +43,7 @@ import {
 } from "@/lib/admin-bookings";
 import { RESTAURANT_TIME_ZONE, formatMoment } from "@/lib/admin-moment";
 import { bookingSearch } from "@/lib/booking-search";
+import { useRestaurantToday } from "@/lib/restaurant-day";
 import {
   SERVICE_LABELS,
   formatClosureDay,
@@ -58,7 +60,6 @@ import {
   addDays,
   formatLongDate,
   formatPeople,
-  restaurantNow,
 } from "../../convex/lib/reservationRules";
 
 export const Route = createFileRoute("/admin/_authed/_admin/")({
@@ -174,19 +175,6 @@ function relativeDay(date: string, today: string): string | undefined {
 
 const viewLinkClass =
   "rounded-md px-3 py-1.5 text-muted-foreground transition-colors hover:text-foreground data-[status=active]:bg-background data-[status=active]:text-foreground data-[status=active]:shadow-sm";
-
-/**
- * The restaurant's date, kept current while the page stays open (a tablet
- * left on overnight), so "Hoy" and the upcoming list move on at midnight.
- */
-function useRestaurantToday(): string {
-  const [today, setToday] = useState(() => restaurantNow().date);
-  useEffect(() => {
-    const id = setInterval(() => setToday(restaurantNow().date), 60_000);
-    return () => clearInterval(id);
-  }, []);
-  return today;
-}
 
 /** The booking dialog: adding a booking, or changing one. */
 type OpenForm = { kind: "add" } | { kind: "edit"; booking: BookingToEdit };
@@ -322,14 +310,14 @@ function UpcomingView({
   const initial =
     snapshot?.kind === "upcoming" && snapshot.from === today ? snapshot : undefined;
   const { data, isError } = useQuery({
-    ...convexQuery(
+    ...adminTabQuery(
       api.reservations.listUpcoming,
       isAuthenticated ? { from: today } : "skip",
     ),
     placeholderData: initial?.data,
   });
   const { data: closures, isError: closuresError } = useQuery({
-    ...convexQuery(
+    ...adminTabQuery(
       api.bookingClosures.list,
       isAuthenticated ? { from: today } : "skip",
     ),

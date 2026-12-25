@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { Link, createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { convexQuery } from "@convex-dev/react-query";
 import { useAction, useConvexAuth } from "convex/react";
 import { ConvexError } from "convex/values";
 import type { FunctionReturnType } from "convex/server";
 import { Copy, LockKeyhole } from "lucide-react";
+import { adminTabQuery } from "@/lib/admin-tab-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "../../convex/_generated/api";
@@ -24,7 +24,7 @@ function Integrations() {
   const { orgId, isPrimary, restaurantName } = Route.useRouteContext();
   const { isAuthenticated } = useConvexAuth();
   const { data, isError } = useQuery(
-    convexQuery(api.integrations.settings, isAuthenticated ? {} : "skip"),
+    adminTabQuery(api.integrations.settings, isAuthenticated ? {} : "skip"),
   );
   if (isError) return <p role="alert">No pudimos cargar las integraciones.</p>;
   if (!data || orgId !== data.orgId) return <p role="status">Cargando…</p>;

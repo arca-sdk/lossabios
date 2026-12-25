@@ -22,6 +22,7 @@ vi.mock("@tanstack/react-query", () => ({
   useMutation: () => ({}),
 }));
 vi.mock("@tanstack/react-router", () => ({
+  useElementScrollRestoration: () => undefined,
   createFileRoute: () => (options: object) => ({
     options,
     useSearch: () => ({}),

@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState } from "react";
-import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
+import { useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/field";
 import { DateInput } from "@/components/date-input";
 import { Input } from "@/components/ui/input";
+import { adminTabQuery } from "@/lib/admin-tab-query";
 import { formatClosureDay } from "@/lib/booking-closures";
 
 export const Route = createFileRoute("/admin/_authed/_admin/avisos")({
@@ -73,7 +74,7 @@ function NoticesPage() {
   // Wait for Convex to have the Clerk token, as in Cierres.
   const { isAuthenticated } = useConvexAuth();
   const { data: notices, isError } = useQuery(
-    convexQuery(api.notices.list, isAuthenticated ? { from: today } : "skip"),
+    adminTabQuery(api.notices.list, isAuthenticated ? { from: today } : "skip"),
   );
 
   // The notice being changed, or undefined for a new one.

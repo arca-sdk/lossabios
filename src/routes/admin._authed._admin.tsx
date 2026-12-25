@@ -1,6 +1,14 @@
-import { Link, Outlet, createFileRoute } from "@tanstack/react-router";
-import { RestaurantSwitcher } from "@/components/restaurant-switcher";
+import { useLayoutEffect } from "react";
 import { UserButton, useAuth, useOrganization } from "@clerk/tanstack-react-start";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { Link, Outlet, createFileRoute } from "@tanstack/react-router";
+import { useConvexAuth } from "convex/react";
+
+import { RestaurantSwitcher } from "@/components/restaurant-switcher";
+import { adminTabQuery } from "@/lib/admin-tab-query";
+import { restaurantAccess } from "@/lib/restaurant-access";
+import { useRestaurantToday } from "@/lib/restaurant-day";
+import { api } from "../../convex/_generated/api";
 
 /**
  * Pathless layout for the admin pages: the title bar with the navigation and
@@ -28,12 +36,41 @@ const navLinkClass =
   "rounded-md px-3 py-1.5 text-muted-foreground transition-colors hover:text-foreground data-[status=active]:bg-muted data-[status=active]:text-foreground";
 
 function AdminShell() {
-  const { isAdmin, orgId, userId, isPrimary, site } = Route.useRouteContext();
+  const { isAdmin, orgId, userId, isPrimary, site, liveSession } = Route.useRouteContext();
   const auth = useAuth();
   const { organization } = useOrganization();
+  const { isAuthenticated, isRefreshing } = useConvexAuth();
+  const sameSession = auth.userId === userId && auth.orgId === orgId;
+  const ready =
+    auth.isLoaded &&
+    sameSession &&
+    isAuthenticated &&
+    !isRefreshing &&
+    (auth.orgRole === "org:admin") === isAdmin;
+  const { data: access, isSuccess } = useQuery(
+    adminTabQuery(api.access.adminAccess, ready ? {} : "skip"),
+  );
+  const live =
+    ready && isSuccess && access?.orgId === orgId && (access.role === "admin") === isAdmin;
+
+  // Share only this mounted session with the guard, before the links preload.
+  // The server's booking snapshot belongs to the initial document alone.
+  useLayoutEffect(() => {
+    if (!live) return;
+    liveSession.current = {
+      userId,
+      orgId,
+      ...restaurantAccess(access),
+      initialBookings: undefined,
+    };
+    return () => {
+      liveSession.current = null;
+    };
+  }, [liveSession, live, userId, orgId, access]);
+
   // A session change outside the picker must never leave the old forms
   // available with the new organization's credentials.
-  if (auth.isLoaded && (auth.orgId !== orgId || auth.userId !== userId)) {
+  if (auth.isLoaded && !sameSession) {
     return (
       <div className="py-16 text-center">
         Cambió tu sesión.{" "}
@@ -51,6 +88,7 @@ function AdminShell() {
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-3xl flex-col px-4">
+      {live && <AdminTabQueries isAdmin={isAdmin} isPrimary={isPrimary} />}
       <header className="flex flex-col gap-3 border-b py-3">
         <div className="flex items-center justify-between gap-3">
           <RestaurantSwitcher
@@ -66,6 +104,7 @@ function AdminShell() {
             <Link
               key={link.to}
               to={link.to}
+              preload={live ? "render" : false}
               // "Reservas" is /admin itself; without `exact` it would stay
               // highlighted on every admin page. Its views differ only in
               // the search (`?dia=`), which mustn't unhighlight it.
@@ -96,4 +135,23 @@ function AdminShell() {
       </main>
     </div>
   );
+}
+
+/** Warm the same live queries the tabs read, without mounting their forms. */
+function AdminTabQueries({ isAdmin, isPrimary }: { isAdmin: boolean; isPrimary: boolean }) {
+  const from = useRestaurantToday();
+  useQueries({
+    queries: [
+      adminTabQuery(api.reservations.listUpcoming, { from }),
+      adminTabQuery(api.bookingClosures.list, { from }),
+      adminTabQuery(api.christmasOrders.list, {}),
+      adminTabQuery(api.menu.forStaff, {}),
+      adminTabQuery(api.notices.list, { from }),
+      ...(isAdmin ? [adminTabQuery(api.integrations.settings, {})] : []),
+      ...(isAdmin && !isPrimary ? [adminTabQuery(api.restaurants.forStaff, {})] : []),
+    ],
+    // The visible tab observes its own data. Background updates need no render here.
+    combine: () => null,
+  });
+  return null;
 }

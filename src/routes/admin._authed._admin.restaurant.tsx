@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useOrganization } from "@clerk/tanstack-react-start";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
+import { useConvexMutation } from "@convex-dev/react-query";
 import { Link, createFileRoute, redirect, useBlocker, useRouter } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import { ConvexError } from "convex/values";
 import { ExternalLink } from "lucide-react";
+import { adminTabQuery } from "@/lib/admin-tab-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "../../convex/_generated/api";
@@ -25,7 +26,7 @@ function Settings() {
   const { isAuthenticated } = useConvexAuth();
   const router = useRouter();
   const { data, isError } = useQuery(
-    convexQuery(api.restaurants.forStaff, isAuthenticated ? {} : "skip"),
+    adminTabQuery(api.restaurants.forStaff, isAuthenticated ? {} : "skip"),
   );
   const [draft, setDraft] = useState<Profile>();
   const save = useMutation({

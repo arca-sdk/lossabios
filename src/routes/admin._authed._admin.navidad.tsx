@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
+import { useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
@@ -40,7 +40,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { DateInput } from "@/components/date-input";
+import { DeferredItems } from "@/components/deferred-items";
 import { Input } from "@/components/ui/input";
+import { adminTabQuery } from "@/lib/admin-tab-query";
 import { customerChatUrl } from "@/lib/admin-bookings";
 import { formatMoment } from "@/lib/admin-moment";
 import { formatClosureDay } from "@/lib/booking-closures";
@@ -119,7 +121,7 @@ function ChristmasOrdersPage() {
   // adapter subscribes to every query it sees, enabled or not.
   const { isAuthenticated } = useConvexAuth();
   const { data: orders, isError } = useQuery(
-    convexQuery(api.christmasOrders.list, isAuthenticated ? {} : "skip"),
+    adminTabQuery(api.christmasOrders.list, isAuthenticated ? {} : "skip"),
   );
 
   const stages = useMemo(() => {
@@ -283,18 +285,20 @@ function ChristmasOrdersPage() {
               No hay pedidos para preparar.
             </p>
           ) : null}
-          {days.map((day) => (
-            <OrderGroup
-              key={day.date}
-              title={`Retiro el ${formatClosureDay(day.date)}`}
-              orders={day.orders}
-              slots={day.slots}
-              unpaid={day.unpaid}
-            />
-          ))}
-          {stages.cancelled.length > 0 ? (
-            <OrderGroup title="Cancelados" orders={stages.cancelled} />
-          ) : null}
+          <DeferredItems initial={1}>
+            {days.map((day) => (
+              <OrderGroup
+                key={day.date}
+                title={`Retiro el ${formatClosureDay(day.date)}`}
+                orders={day.orders}
+                slots={day.slots}
+                unpaid={day.unpaid}
+              />
+            ))}
+            {stages.cancelled.length > 0 ? (
+              <OrderGroup title="Cancelados" orders={stages.cancelled} />
+            ) : null}
+          </DeferredItems>
         </PaymentMarked.Provider>
       )}
     </>
@@ -373,15 +377,19 @@ function OrderGroup({
         {slots ? (
           <div className="flex flex-col gap-6">
             {unpaid.length > 0 ? <UnpaidOrders orders={unpaid} /> : null}
-            {slots.map((slot) => (
-              <PickupSlot key={slot.time} orders={slot.orders} />
-            ))}
+            <DeferredItems initial={1}>
+              {slots.map((slot) => (
+                <PickupSlot key={slot.time} orders={slot.orders} />
+              ))}
+            </DeferredItems>
           </div>
         ) : (
           <ul className="divide-y">
-            {orders.map((order) => (
-              <OrderRow key={order._id} order={order} pickup="day" />
-            ))}
+            <DeferredItems initial={4}>
+              {orders.map((order) => (
+                <OrderRow key={order._id} order={order} pickup="day" />
+              ))}
+            </DeferredItems>
           </ul>
         )}
       </CardContent>
@@ -468,9 +476,11 @@ function PickupSlot({ orders }: { orders: Order[] }) {
         </span>
       </h2>
       <ul className="divide-y">
-        {orders.map((order) => (
-          <OrderRow key={order._id} order={order} pickup="grouped" />
-        ))}
+        <DeferredItems initial={4}>
+          {orders.map((order) => (
+            <OrderRow key={order._id} order={order} pickup="grouped" />
+          ))}
+        </DeferredItems>
       </ul>
     </section>
   );

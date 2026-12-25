@@ -7,6 +7,7 @@ import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
 import { ConvexHttpClient } from "convex/browser";
 
 import { api } from "../../convex/_generated/api";
+import { restaurantAccess } from "../lib/restaurant-access";
 import { adminAccess } from "./admin-access";
 import * as members from "./members";
 import * as menuPhotos from "./menu-photos";
@@ -26,13 +27,7 @@ export const getAuthState = createServerFn({ method: "GET" }).handler(
     return {
       userId,
       orgId: orgId ?? null,
-      isAdmin: access?.role === "admin",
-      isPrimary: access?.isPrimary ?? false,
-      site: access?.site ?? null,
-      restaurantName: access?.name ?? null,
-      address: access?.address ?? null,
-      whatsappReady: access?.whatsappReady ?? false,
-      hasAccess: !!access,
+      ...restaurantAccess(access),
       initialBookings: access?.initialBookings,
     };
   },
