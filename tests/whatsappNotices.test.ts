@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { createElement, type ComponentType, type ReactNode } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { getFunctionName, type FunctionReference } from "convex/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Route as Reserva } from "@/routes/reserva";
 import { Route as Bookings } from "@/routes/admin._authed._admin.index";
@@ -12,12 +11,14 @@ const phone = "+5511999990000";
 const data: Record<string, unknown> = {};
 vi.mock("@/lib/site-host", () => ({ currentDomain: () => undefined }));
 vi.mock("convex/react", () => ({ useConvexAuth: () => ({ isAuthenticated: true }) }));
-vi.mock("@convex-dev/react-query", () => ({
-  convexQuery: (query: FunctionReference<"query">) => getFunctionName(query),
+vi.mock("@convex-dev/react-query", async (original) => ({
+  ...(await original<typeof import("@convex-dev/react-query")>()),
   useConvexMutation: () => vi.fn(),
 }));
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: (name: string) => ({ data: data[name] ?? [] }),
+  useQuery: ({ queryKey }: { queryKey: readonly [string, string, unknown] }) => ({
+    data: data[queryKey[1]] ?? [],
+  }),
   useMutation: () => ({}),
 }));
 vi.mock("@tanstack/react-router", () => ({

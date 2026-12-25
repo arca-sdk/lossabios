@@ -41,6 +41,7 @@ import {
   type ServiceTotals,
 } from "@/lib/admin-bookings";
 import { RESTAURANT_TIME_ZONE, formatMoment } from "@/lib/admin-moment";
+import { bookingSearch } from "@/lib/booking-search";
 import {
   SERVICE_LABELS,
   formatClosureDay,
@@ -57,16 +58,12 @@ import {
   addDays,
   formatLongDate,
   formatPeople,
-  parseISODate,
   restaurantNow,
 } from "../../convex/lib/reservationRules";
 
 export const Route = createFileRoute("/admin/_authed/_admin/")({
   // `?dia=YYYY-MM-DD` lists that day alone; without it, everything ahead.
-  validateSearch: (search: Record<string, unknown>): { dia?: string } =>
-    typeof search.dia === "string" && parseISODate(search.dia)
-      ? { dia: search.dia }
-      : {},
+  validateSearch: bookingSearch,
   component: BookingsPage,
 });
 
@@ -197,6 +194,7 @@ type OpenForm = { kind: "add" } | { kind: "edit"; booking: BookingToEdit };
 /** Bookings made on the website: everything ahead, or one day at a time. */
 function BookingsPage() {
   const { isPrimary, site, whatsappReady } = Route.useRouteContext();
+  const { isAuthenticated, isLoading } = useConvexAuth();
   const { dia } = Route.useSearch();
   const today = useRestaurantToday();
   // `form` outlives `formOpen` while the dialog animates out; each opening
@@ -271,7 +269,9 @@ function BookingsPage() {
         </Link>
       </nav>
 
-      {dia ? (
+      {!isLoading && !isAuthenticated ? (
+        <ListAlerts isError />
+      ) : dia ? (
         <DayView
           date={dia}
           today={today}
@@ -315,21 +315,26 @@ function UpcomingView({
   today: string;
   onEdit: (booking: BookingToEdit) => void;
 }) {
-  // See the closures page: wait for the Clerk token, and "skip" rather than
-  // `enabled`, which the Convex adapter ignores.
+  // Keep the server's result on screen while Clerk connects. Placeholder
+  // data doesn't seed the shared "skip" key or start an anonymous subscription.
   const { isAuthenticated } = useConvexAuth();
-  const { data, isError } = useQuery(
-    convexQuery(
+  const { initialBookings: snapshot } = Route.useRouteContext();
+  const initial =
+    snapshot?.kind === "upcoming" && snapshot.from === today ? snapshot : undefined;
+  const { data, isError } = useQuery({
+    ...convexQuery(
       api.reservations.listUpcoming,
       isAuthenticated ? { from: today } : "skip",
     ),
-  );
-  const { data: closures, isError: closuresError } = useQuery(
-    convexQuery(
+    placeholderData: initial?.data,
+  });
+  const { data: closures, isError: closuresError } = useQuery({
+    ...convexQuery(
       api.bookingClosures.list,
       isAuthenticated ? { from: today } : "skip",
     ),
-  );
+    placeholderData: initial?.closures,
+  });
   const days = upcomingDays(
     data?.bookings ?? [],
     closures ?? [],
@@ -550,19 +555,24 @@ function DayView({
     navigate({ search: { dia: next }, replace: true });
 
   const { isAuthenticated } = useConvexAuth();
-  const { data, isError } = useQuery(
-    convexQuery(
+  const { initialBookings: snapshot } = Route.useRouteContext();
+  const initial =
+    snapshot?.kind === "day" && snapshot.date === date ? snapshot : undefined;
+  const { data, isError } = useQuery({
+    ...convexQuery(
       api.reservations.listForDay,
       isAuthenticated ? { date } : "skip",
     ),
-  );
+    placeholderData: initial?.data,
+  });
   const bookings = data?.bookings;
-  const { data: closure, isError: closureError } = useQuery(
-    convexQuery(
+  const { data: closure, isError: closureError } = useQuery({
+    ...convexQuery(
       api.bookingClosures.forDay,
       isAuthenticated ? { date } : "skip",
     ),
-  );
+    placeholderData: initial?.closure,
+  });
   const event = closure && isPrivateEvent(closure) ? closure : undefined;
   // Both, like the upcoming list: a service with just an event mustn't say
   // "Sin reservas." until its event loads. `null` is a day without one.
@@ -663,8 +673,8 @@ function ListAlerts({
   truncated,
 }: {
   isError: boolean;
-  bookings: Booking[] | undefined;
-  truncated: string | undefined;
+  bookings?: Booking[];
+  truncated?: string;
 }) {
   const undelivered = (bookings ?? []).filter(
     (b) => b.status === "confirmed" && isUndelivered(deliveryOf(b).status),
@@ -820,6 +830,9 @@ function BookingRow({
   const remove = useMutation({ mutationFn: removeBooking });
   const pending = setStatus.isPending;
   const removing = remove.isPending;
+  // The server-rendered rows can be opened before the socket can accept writes.
+  const { isAuthenticated } = useConvexAuth();
+  const canChange = isAuthenticated && !pending && !removing;
   const error = setStatus.isError
     ? "No se pudo guardar. Revisá la conexión y probá de nuevo."
     : remove.isError
@@ -1013,7 +1026,7 @@ function BookingRow({
                   type="button"
                   variant="destructive"
                   size="sm"
-                  disabled={removing}
+                  disabled={!canChange}
                   onClick={() => {
                     onRemove();
                     setConfirmingRemove(false);
@@ -1036,7 +1049,7 @@ function BookingRow({
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={pending || removing}
+                  disabled={!canChange}
                   onClick={() => onSetStatus("confirmed")}
                 >
                   {pending ? "Restaurando…" : "Restaurar"}
@@ -1045,7 +1058,7 @@ function BookingRow({
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={pending || removing}
+                  disabled={!canChange}
                   onClick={() => setConfirmingRemove(true)}
                 >
                   {removing ? "Eliminando…" : "Eliminar"}
@@ -1058,7 +1071,7 @@ function BookingRow({
                   type="button"
                   variant="destructive"
                   size="sm"
-                  disabled={pending}
+                  disabled={!canChange}
                   onClick={() => {
                     onSetStatus("cancelled");
                     setConfirmingCancel(false);
@@ -1081,7 +1094,7 @@ function BookingRow({
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={pending}
+                  disabled={!canChange}
                   onClick={() =>
                     onEdit({
                       _id: booking._id,
@@ -1100,7 +1113,7 @@ function BookingRow({
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={pending}
+                  disabled={!canChange}
                   onClick={() => setConfirmingCancel(true)}
                 >
                   {pending ? "Cancelando…" : "Cancelar reserva"}
