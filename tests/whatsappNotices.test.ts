@@ -92,6 +92,15 @@ it("shows staff the latest matching failure and clears it when a matching send a
   expect(screen.getByRole("heading", { name: /WhatsApp bloqueó el envío automático a Brasil \(\+55\)/ })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Escribirle por WhatsApp" })).toBeTruthy();
 
+  // The next submission couldn't be sent at all. Don't reuse the previous rejection.
+  const unsent = {
+    ...repeat, _id: "third", _creationTime: 3, whatsappStatus: "not_configured", whatsappError: undefined,
+  };
+  data["reservations:listUpcoming"] = { bookings: [{ ...original, repeats: [repeat, unsent] }] };
+  refresh();
+  expect(screen.getByRole("heading", { name: /WhatsApp no está configurado/ })).toBeTruthy();
+  expect(screen.queryByText(/Brasil \(\+55\)/)).toBeNull();
+
   data["reservations:listUpcoming"] = { bookings: [{ ...original, repeats: [] }] };
   refresh();
   expect(screen.getByText(/No le llegó el WhatsApp/)).toBeTruthy();

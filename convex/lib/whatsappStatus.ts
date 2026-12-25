@@ -18,10 +18,18 @@ export type WhatsappStatus =
   | "not_configured"
   | "skipped";
 
-/** A staff booking without a requested send mustn't outrank a repeat's send. */
-const DELIVERY_ORDER: WhatsappStatus[] = [
-  "read", "delivered", "sent", "accepted", "queued", "failed", "not_configured", "skipped",
-];
+/** A successful or pending send takes precedence. If none made it, show the
+ * newest reason, whether WhatsApp rejected the send or it wasn't configured. */
+const DELIVERY_PRIORITY: Record<WhatsappStatus, number> = {
+  read: 6,
+  delivered: 5,
+  sent: 4,
+  accepted: 3,
+  queued: 2,
+  failed: 1,
+  not_configured: 1,
+  skipped: 0,
+};
 
 type Submission = {
   _creationTime: number;
@@ -38,7 +46,7 @@ export function bookingDelivery<T extends Submission>(booking: T & { repeats: T[
   const [best] = [booking, ...booking.repeats]
     .filter((b) => b.name === latest.name && b.people === latest.people)
     .sort((a, b) =>
-      DELIVERY_ORDER.indexOf(a.whatsappStatus) - DELIVERY_ORDER.indexOf(b.whatsappStatus) ||
+      DELIVERY_PRIORITY[b.whatsappStatus] - DELIVERY_PRIORITY[a.whatsappStatus] ||
       b._creationTime - a._creationTime,
     );
   return { latest, status: best.whatsappStatus, error: best.whatsappError };
