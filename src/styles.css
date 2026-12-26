@@ -162,6 +162,11 @@ html:not([data-navidad="pedidos"]) [data-only="navidad"] {
   display: none;
 }
 
+/* Reserve the 112px string of lights with 4rem of overlap before it loads. */
+html[data-christmas] .navidad-decoration {
+  height: calc(112px - 4rem);
+}
+
 /* --------------------------------------------------------------------------
  * Christmas effects of the public pages (src/components/christmas-effects.tsx).
  * Only `transform` and `opacity` move.
