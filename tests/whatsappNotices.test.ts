@@ -12,6 +12,10 @@ import { Route as Orders } from "@/routes/admin._authed._admin.navidad";
 const phone = "+5511999990000";
 const data: Record<string, unknown> = {};
 const save = vi.fn();
+vi.mock("@/components/christmas-order-form", () => ({
+  ChristmasOrderDialog: ({ open, onAdded }: { open: boolean; onAdded: (number: number) => void }) =>
+    open ? createElement("button", { onClick: () => onAdded(7) }, "Guardar pedido") : null,
+}));
 vi.mock("@/lib/site-host", () => ({ currentDomain: () => undefined }));
 vi.mock("convex/react", () => ({ useConvexAuth: () => ({ isAuthenticated: true }) }));
 vi.mock("@convex-dev/react-query", async (original) => ({
@@ -209,4 +213,35 @@ it("explains the same restriction on a paid order and its admin row", () => {
   data["christmasOrders:list"] = [{ ...order, whatsapp: { status: "failed", error: "130497" } }];
   renderAdmin(Orders.options.component as ComponentType);
   expect(screen.getByText(/números de ese país. El pedido está confirmado/)).toBeTruthy();
+});
+
+it("only offers the staff summary while the newly added order is awaiting pickup", async () => {
+  const order = {
+    _id: "test", _creationTime: 1, number: 7, name: "Ana", phone,
+    status: "active", paymentMethod: "transfer", paymentStatus: "paid",
+    pickup: { date: "2026-12-24", time: "16:30" },
+    lines: [{ combo: "sushi", quantity: 1, vegan: false }], total: 75000,
+  };
+  data["christmasOrders:list"] = [];
+  const refresh = renderAdmin(Orders.options.component as ComponentType);
+  fireEvent.click(screen.getByText("Agregar pedido"));
+  fireEvent.click(await screen.findByText("Guardar pedido"));
+  const summary = () => screen.queryByRole("link", { name: "Mandarle el resumen por WhatsApp" });
+  expect(summary()).toBeNull();
+  data["christmasOrders:list"] = [{ ...order, paymentStatus: "unpaid" }];
+  refresh();
+  expect(summary()?.getAttribute("href")).toContain(encodeURIComponent("cuando recibamos el pago"));
+  data["christmasOrders:list"] = [order];
+  refresh();
+  expect(summary()?.getAttribute("href")).toContain(encodeURIComponent("Recibimos tu pago"));
+  for (const change of [
+    { status: "cancelled" }, { paymentStatus: "refunded" }, { pickedUpAt: Date.now() },
+  ]) {
+    data["christmasOrders:list"] = [{ ...order, ...change }];
+    refresh();
+    expect(summary()).toBeNull();
+  }
+  data["christmasOrders:list"] = [];
+  refresh();
+  expect(summary()).toBeNull();
 });

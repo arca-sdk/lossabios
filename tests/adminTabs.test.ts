@@ -558,3 +558,29 @@ it("checks the server again on invalidation and respects a denial", async () => 
   expect(await screen.findByText("Sin acceso")).toBeTruthy();
   expect(getAuthState).toHaveBeenCalledTimes(2);
 });
+
+it.each([
+  ["failed", "No le llegó", { status: "cancelled" }],
+  ["not_configured", "Sin enviar", { paymentStatus: "refunded" }],
+] as const)("keeps the %s WhatsApp status visible but only confirms a live paid order", async (status, label, change) => {
+  const order = {
+    _id: "order", _creationTime: 1, name: "Luz", number: 1, phone: "5491112345678",
+    pickup: { date: "2026-12-25", time: "15:00" }, lines: [], total: 123,
+    paymentMethod: "mercadopago", paymentStatus: "paid", status: "active", whatsapp: { status },
+  };
+  const { client, setSession } = await open(member, connecting, {
+    path: "/admin/navidad", initialPage: { kind: "orders", data: [order] },
+  });
+  const link = () => screen.queryByRole("link", { name: "Escribirle por WhatsApp" });
+  expect(screen.getByText(label)).toBeTruthy();
+  expect(link()).toBeNull();
+  const key = convexQuery(api.christmasOrders.list, {}).queryKey;
+  client.setQueryData(key, [{ ...order, ...change }]);
+  setSession(staff);
+  expect(screen.getByText(label)).toBeTruthy();
+  expect(link()).toBeNull();
+  client.setQueryData(key, [order]);
+  await waitFor(() => expect(link()).toBeTruthy());
+  client.setQueryData(key, [{ ...order, pickedUpAt: Date.now() }]);
+  await waitFor(() => expect(link()).toBeNull());
+});

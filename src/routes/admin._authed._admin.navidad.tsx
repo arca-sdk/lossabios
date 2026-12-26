@@ -17,10 +17,7 @@ import { Ban, ChefHat, ChevronDown, ClipboardList, Clock, Ellipsis, Gift, Messag
 
 import { ChristmasOrdersExport } from "@/components/christmas-orders-export";
 import { ChristmasKitchen } from "@/components/christmas-kitchen";
-import {
-  ChristmasOrderDialog,
-  type AddedOrder,
-} from "@/components/christmas-order-form";
+import { ChristmasOrderDialog } from "@/components/christmas-order-form";
 import {
   ConfirmationMark,
   type ConfirmationMarkStyle,
@@ -140,14 +137,15 @@ function ChristmasOrdersPage() {
   const [paymentMarked, setPaymentMarked] = useState<
     ReadonlySet<Id<"christmasOrders">>
   >(new Set());
+  const readOnly = !isAuthenticated || isPlaceholderData || isError;
   const paymentMarkedValue = useMemo(
     () => ({
       ids: paymentMarked,
-      readOnly: isPlaceholderData,
+      readOnly,
       add: (id: Id<"christmasOrders">) =>
         setPaymentMarked((ids) => new Set(ids).add(id)),
     }),
-    [paymentMarked, isPlaceholderData],
+    [paymentMarked, readOnly],
   );
 
   // `adding` outlives `addOpen` while the dialog animates out; each opening
@@ -155,21 +153,13 @@ function ChristmasOrdersPage() {
   const [adding, setAdding] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [addKey, setAddKey] = useState(0);
-  const [added, setAdded] = useState<AddedOrder>();
-  // The order just added as it is now: its row may have moved its pickup or
-  // marked its payment since. As saved until it reaches the list.
-  const addedNow = useMemo((): AddedOrder | undefined => {
-    const row = added && orders?.find((order) => order.number === added.number);
-    if (!added || !row) return added;
-    return {
-      ...added,
-      name: row.name,
-      lines: row.lines,
-      total: row.total,
-      pickup: row.pickup,
-      paid: row.paymentStatus === "paid",
-    };
-  }, [added, orders]);
+  const [addedNumber, setAddedNumber] = useState<number>();
+  // A saved form can outlive a cancellation or refund. Only the live row
+  // can tell us what payment and pickup details to send the customer.
+  const addedNow = useMemo(() => {
+    if (readOnly || addedNumber === undefined) return;
+    return orders?.find((order) => order.number === addedNumber);
+  }, [addedNumber, orders, readOnly]);
 
   return (
     <>
@@ -203,9 +193,9 @@ function ChristmasOrdersPage() {
         {!kitchen ? (
           <Button
             type="button"
-            disabled={!isAuthenticated || isPlaceholderData}
+            disabled={readOnly}
             onClick={() => {
-              setAdded(undefined);
+              setAddedNumber(undefined);
               setAdding(true);
               setAddOpen(true);
               setAddKey((key) => key + 1);
@@ -253,8 +243,8 @@ function ChristmasOrdersPage() {
         <ChristmasOrderDialog
           key={addKey}
           open={addOpen}
-          onAdded={(order) => {
-            setAdded(order);
+          onAdded={(number) => {
+            setAddedNumber(number);
             setAddOpen(false);
           }}
           onClose={() => setAddOpen(false)}
@@ -314,8 +304,14 @@ function ChristmasOrdersPage() {
  * The order just added, and the chat to send the customer what was written
  * down, typed for the staff.
  */
-function AddedAlert({ order }: { order: AddedOrder }) {
+function AddedAlert({ order }: { order: Order }) {
   const { isPrimary, address } = Route.useRouteContext();
+  const paid = order.paymentStatus === "paid";
+  if (
+    order.status !== "active" ||
+    order.pickedUpAt !== undefined ||
+    (!paid && order.paymentStatus !== "unpaid")
+  ) return null;
   return (
     <Alert>
       <AlertTitle>Pedido #{order.number} agregado</AlertTitle>
@@ -323,14 +319,17 @@ function AddedAlert({ order }: { order: AddedOrder }) {
         <p>
           {order.name}, {formatPrice(order.total)}, retiro el{" "}
           {formatClosureDay(order.pickup.date)} a las {order.pickup.time} hs.{" "}
-          {order.paid
+          {paid
             ? "Ya figura como pagado."
             : "Figura con «Falta el pago» hasta que marques que lo recibiste."}{" "}
           No le mandamos nada: mandale el resumen por WhatsApp para que lo
           revise.
         </p>
         <a
-          href={customerChatUrl(order.phone, addedOrderMessage(order, isPrimary ? undefined : address))}
+          href={customerChatUrl(
+            order.phone,
+            addedOrderMessage({ ...order, paid }, isPrimary ? undefined : address),
+          )}
           target="_blank"
           rel="noopener noreferrer"
           className={buttonVariants({ size: "sm" })}
@@ -530,15 +529,10 @@ function OrderRow({
   /** Nothing paid or under way: the payment method can still change. */
   const unpaid = canChangePaymentMethod(order.paymentStatus);
   const pickedUp = order.pickedUpAt !== undefined;
-  /**
-   * Marked received here: the chat with the confirmation typed. Not once
-   * cancelled, which the message would contradict.
-   */
+  // Both confirmation messages say payment arrived and pickup is still ahead.
+  const canConfirm = !paymentMarked.readOnly && active && paid && !pickedUp;
   const confirmPayment =
-    active &&
-    paymentMarked.ids.has(order._id) &&
-    paid &&
-    order.paymentMethod === "transfer";
+    canConfirm && paymentMarked.ids.has(order._id) && order.paymentMethod === "transfer";
   // Marked among its day's unpaid orders, the row is now under its pickup
   // time: brought into view, so the confirmation isn't missed.
   useEffect(() => {
@@ -617,7 +611,7 @@ function OrderRow({
         </div>
       ) : null}
       <ChristmasOrderNotes id={order._id} notes={order.notes} compact={!showDetails || paymentMarked.readOnly} />
-      <WhatsappLine order={order} compact={!showDetails} />
+      <WhatsappLine order={order} compact={!showDetails} canConfirm={canConfirm} />
 
       <OrderWarnings order={order} />
       <RefundLine order={order} />
@@ -880,16 +874,21 @@ const CONFIRMATION_DETAILS: Record<WhatsappStatus, string> = {
  * bookings have in /admin. One that didn't arrive is in red, with the chat
  * to confirm the order by hand.
  */
-function WhatsappLine({ order, compact }: { order: Order; compact: boolean }) {
+function WhatsappLine({
+  order,
+  compact,
+  canConfirm,
+}: {
+  order: Order;
+  compact: boolean;
+  canConfirm: boolean;
+}) {
   const message = order.whatsapp;
   const { isPrimary, address } = Route.useRouteContext();
   if (!message) return null;
   const problem =
     message.status === "failed" || message.status === "not_configured";
   if (compact && !problem) return null;
-  // What the typed message says must still be true.
-  const confirmable =
-    problem && order.status === "active" && order.paymentStatus === "paid";
   return (
     <div className="flex flex-col items-start gap-2">
       <p
@@ -903,7 +902,7 @@ function WhatsappLine({ order, compact }: { order: Order; compact: boolean }) {
           className="text-sm"
         />
       </p>
-      {confirmable ? (
+      {problem && canConfirm ? (
         <div className="flex flex-wrap items-center gap-2 text-sm text-destructive">
           <span>
             {whatsappFailureReason(message) === "country_restricted"
