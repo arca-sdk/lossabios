@@ -1,13 +1,16 @@
-import { useEffect, useState, type ComponentProps } from "react";
+import { Suspense, useEffect, useState, type ComponentProps } from "react";
 import { CalendarDays } from "lucide-react";
-import { es } from "react-day-picker/locale";
-import { Calendar } from "@/components/ui/calendar";
+import { lazyControl } from "@/components/lazy-control";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { parseLocalDate, toLocalISODate } from "@/lib/booking";
 import { parseDateInput } from "@/lib/date-input";
 import { cn } from "@/lib/utils";
 import { formatShortDate } from "../../convex/lib/reservationRules";
+
+const { Control: Calendar, intent } = lazyControl(
+  async () => (await import("./date-input-calendar")).DateInputCalendar,
+);
 
 type DateInputProps = Pick<
   ComponentProps<"input">,
@@ -73,6 +76,7 @@ export function DateInput({
       />
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger
+          {...intent}
           type="button"
           aria-label="Elegir fecha"
           className="absolute inset-y-0 right-0 flex w-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground"
@@ -80,19 +84,20 @@ export function DateInput({
           <CalendarDays className="size-4" />
         </PopoverTrigger>
         <PopoverContent align="end" className="w-auto p-0">
-          <Calendar
-            mode="single"
-            required
-            locale={es}
-            selected={selected}
-            defaultMonth={selected ?? earliest}
-            disabled={earliest && { before: earliest }}
-            onSelect={(day) => {
-              setDraft(null);
-              onValueChange(toLocalISODate(day));
-              setOpen(false);
-            }}
-          />
+          <Suspense fallback={<p role="status" className="p-4 text-sm">Abriendo calendario…</p>}>
+            <Calendar
+              mode="single"
+              required
+              selected={selected}
+              defaultMonth={selected ?? earliest}
+              disabled={earliest && { before: earliest }}
+              onSelect={(day) => {
+                setDraft(null);
+                onValueChange(toLocalISODate(day));
+                setOpen(false);
+              }}
+            />
+          </Suspense>
         </PopoverContent>
       </Popover>
     </div>

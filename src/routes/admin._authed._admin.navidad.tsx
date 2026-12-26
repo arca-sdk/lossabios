@@ -1,5 +1,6 @@
 import {
   createContext,
+  Suspense,
   useContext,
   useEffect,
   useId,
@@ -17,7 +18,7 @@ import { Ban, ChefHat, ChevronDown, ClipboardList, Clock, Ellipsis, Gift, Messag
 
 import { ChristmasOrdersExport } from "@/components/christmas-orders-export";
 import { ChristmasKitchen } from "@/components/christmas-kitchen";
-import { ChristmasOrderDialog } from "@/components/christmas-order-form";
+import { lazyControl } from "@/components/lazy-control";
 import {
   ConfirmationMark,
   type ConfirmationMarkStyle,
@@ -70,6 +71,10 @@ import {
 import { formatWhatsappNumber } from "../../convex/lib/phone";
 import { whatsappFailureReason } from "../../convex/lib/whatsappStatus";
 import { RESTAURANT_NAME, restaurantNow } from "../../convex/lib/reservationRules";
+
+const { Control: ChristmasOrderDialog, intent: dialogIntent } = lazyControl(
+  async () => (await import("@/components/christmas-order-form")).ChristmasOrderDialog,
+);
 
 export const Route = createFileRoute("/admin/_authed/_admin/navidad")({
   validateSearch: (search: Record<string, unknown>): { vista?: "cocina" } =>
@@ -193,6 +198,7 @@ function ChristmasOrdersPage() {
         {!kitchen ? (
           <Button
             type="button"
+            {...dialogIntent}
             disabled={readOnly}
             onClick={() => {
               setAddedNumber(undefined);
@@ -240,16 +246,18 @@ function ChristmasOrdersPage() {
       ) : null}
 
       {adding ? (
-        <ChristmasOrderDialog
-          key={addKey}
-          open={addOpen}
-          onAdded={(number) => {
-            setAddedNumber(number);
-            setAddOpen(false);
-          }}
-          onClose={() => setAddOpen(false)}
-          onClosed={() => setAdding(false)}
-        />
+        <Suspense fallback={<p role="status">Abriendo formulario…</p>}>
+          <ChristmasOrderDialog
+            key={addKey}
+            open={addOpen}
+            onAdded={(number) => {
+              setAddedNumber(number);
+              setAddOpen(false);
+            }}
+            onClose={() => setAddOpen(false)}
+            onClosed={() => setAdding(false)}
+          />
+        </Suspense>
       ) : null}
 
       {!kitchen && addedNow ? <AddedAlert order={addedNow} /> : null}
