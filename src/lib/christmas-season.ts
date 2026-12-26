@@ -1,5 +1,15 @@
-import { ORDERS_LAST_DATE } from "../../convex/lib/christmasPickup";
-import { endOfDay } from "./restaurant-day";
+import { ORDERS_LAST_DATE, PICKUP_DATE } from "../../convex/lib/christmasPickup";
+import { addDays } from "../../convex/lib/reservationRules";
+import { endOfDay, startOfDay } from "./restaurant-day";
+
+// From the start of the pickup month through Christmas Day. Kitchen work
+// continues after the online ordering deadline, including manual pickups.
+const firstDay = PICKUP_DATE.slice(0, 8) + "01";
+const lastDay = addDays(PICKUP_DATE, 1);
+
+export function inChristmasSeason(date: string) {
+  return date >= firstDay && date <= lastDay;
+}
 
 /**
  * Whether Christmas orders are still taken, for what the public pages show
@@ -17,7 +27,11 @@ import { endOfDay } from "./restaurant-day";
  * is plain old JavaScript in a string.
  */
 export const NAVIDAD_INIT_SCRIPT = `(function () {
-  if (Date.now() <= ${endOfDay(ORDERS_LAST_DATE).getTime()}) {
+  var now = Date.now();
+  if (now <= ${endOfDay(ORDERS_LAST_DATE).getTime()}) {
     document.documentElement.setAttribute("data-navidad", "pedidos");
+  }
+  if (now >= ${startOfDay(firstDay).getTime()} && now <= ${endOfDay(lastDay).getTime()}) {
+    document.documentElement.setAttribute("data-christmas", "");
   }
 })();`;

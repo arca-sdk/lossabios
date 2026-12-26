@@ -1,7 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 
 import { PromoBanner } from "./promo-banner";
-import { ChristmasEffect } from "@/components/christmas-effects";
+import { ChristmasDecoration } from "@/components/christmas-decoration";
 
 /** Brand colours of the public booking pages. */
 export const brandText = "text-[#5a4830]";
@@ -46,7 +46,7 @@ export function BookingPageShell({ children, lang }: { children: ReactNode; lang
         className="pointer-events-none fixed inset-0 z-0 bg-linear-to-b from-[#f7f1e2]/30 via-transparent to-[#f7f1e2]/40"
       />
 
-      <ChristmasEffect />
+      <ChristmasDecoration />
 
       <div className="relative z-10 mx-auto max-w-2xl px-4 py-12 sm:px-6 sm:py-16">{children}</div>
     </div>

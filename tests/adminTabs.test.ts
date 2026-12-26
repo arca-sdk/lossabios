@@ -73,9 +73,14 @@ const member = {
   whatsappReady: false,
 };
 
-async function open(access = member, session = staff, entry?: { path: string; initialPage: unknown }) {
+async function open(
+  access = member,
+  session = staff,
+  entry?: { path: string; initialPage: unknown },
+  now = "2026-12-26T01:30:00Z",
+) {
   // Already the next day in UTC, still the 25th at the restaurant.
-  vi.setSystemTime(new Date("2026-12-26T01:30:00Z"));
+  vi.setSystemTime(new Date(now));
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   getAuthState.mockResolvedValue({
     ...access,
@@ -227,6 +232,24 @@ it("waits for live orders before offering payment actions", async () => {
   await screen.findByText("Todavía no hay pedidos.");
   client.setQueryData(convexQuery(api.christmasOrders.list, {}).queryKey, [order]);
   expect(await screen.findByText("Recibí el pago")).toBeTruthy();
+});
+
+it("warms all orders on intent outside the season and releases them with the session", async () => {
+  const { client, queryFn, setSession } = await open(member, staff, undefined, "2027-01-03T12:00Z");
+  const orders = convexQuery(api.christmasOrders.list, {}).queryKey;
+  await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(5));
+  expect(client.getQueryState(orders)).toBeUndefined();
+  const link = screen.getByRole("link", { name: "Navidad" });
+  fireEvent.touchStart(link);
+  await waitFor(() => expect(client.getQueryData(orders)).toEqual([]));
+  fireEvent.click(link);
+  await screen.findByText("Todavía no hay pedidos.");
+  fireEvent.click(screen.getByRole("link", { name: "Reservas" }));
+  await screen.findByText("No hay reservas de hoy en adelante.");
+  expect(client.getQueryCache().find({ queryKey: orders })?.getObserversCount()).toBe(1);
+  expect(queryFn).toHaveBeenCalledTimes(6);
+  setSession({ ...staff, orgId: "org_2" });
+  await waitFor(() => expect(client.getQueryState(orders)).toBeUndefined());
 });
 
 it("opens all five staff tabs from live data without another access or list request", async () => {

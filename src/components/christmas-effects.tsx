@@ -114,7 +114,7 @@ function StringLights() {
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none relative z-10 -mb-16 flex justify-center overflow-hidden"
+      className="pointer-events-none relative z-10 flex justify-center overflow-hidden"
       style={{ height: STRING_HEIGHT }}
     >
       {/* The glass and its glow, defined once for every stretch. */}

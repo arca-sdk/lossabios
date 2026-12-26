@@ -1,12 +1,13 @@
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useState } from "react";
 import { UserButton, useAuth, useOrganization } from "@clerk/tanstack-react-start";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { ClientOnly, Link, Outlet, createFileRoute } from "@tanstack/react-router";
+import { ClientOnly, Link, Outlet, createFileRoute, useLocation } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 
 import { AdminConnectionBanner } from "@/components/admin-connection-banner";
 import { RestaurantSwitcher } from "@/components/restaurant-switcher";
 import { adminTabQuery } from "@/lib/admin-tab-query";
+import { inChristmasSeason } from "@/lib/christmas-season";
 import { restaurantAccess } from "@/lib/restaurant-access";
 import { useRestaurantToday } from "@/lib/restaurant-day";
 import { api } from "../../convex/_generated/api";
@@ -53,6 +54,17 @@ function AdminShell() {
   );
   const live =
     ready && isSuccess && access?.orgId === orgId && (access.role === "admin") === isAdmin;
+
+  // Outside the season, start the uncapped order list only on intent or a
+  // visit (including a direct link or Back). Keep it for quick return visits.
+  const viewingOrders = useLocation({
+    select: (location) => location.pathname.replace(/\/$/, "") === "/admin/navidad",
+  });
+  const [ordersRequested, setOrdersRequested] = useState(viewingOrders);
+  useLayoutEffect(() => {
+    if (viewingOrders) setOrdersRequested(true);
+  }, [viewingOrders]);
+  const warmOrders = () => setOrdersRequested(true);
 
   // Share only this mounted session with the guard, before the links preload.
   // The server's page snapshot belongs to the initial document alone.
@@ -104,7 +116,9 @@ function AdminShell() {
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-3xl flex-col px-4">
-      {live && <AdminTabQueries isAdmin={isAdmin} isPrimary={isPrimary} />}
+      {live && (
+        <AdminTabQueries isAdmin={isAdmin} isPrimary={isPrimary} ordersRequested={ordersRequested} />
+      )}
       <header className="flex flex-col gap-3 border-b py-3">
         <div className="flex items-center justify-between gap-3">
           <RestaurantSwitcher
@@ -121,6 +135,9 @@ function AdminShell() {
               key={link.to}
               to={link.to}
               preload={live ? "render" : false}
+              onPointerEnter={link.to === "/admin/navidad" ? warmOrders : undefined}
+              onTouchStart={link.to === "/admin/navidad" ? warmOrders : undefined}
+              onFocus={link.to === "/admin/navidad" ? warmOrders : undefined}
               // "Reservas" is /admin itself; without `exact` it would stay
               // highlighted on every admin page. Its views differ only in
               // the search (`?dia=`), which mustn't unhighlight it.
@@ -157,13 +174,21 @@ function AdminShell() {
 }
 
 /** Warm the same live queries the tabs read, without mounting their forms. */
-function AdminTabQueries({ isAdmin, isPrimary }: { isAdmin: boolean; isPrimary: boolean }) {
+function AdminTabQueries({
+  isAdmin,
+  isPrimary,
+  ordersRequested,
+}: {
+  isAdmin: boolean;
+  isPrimary: boolean;
+  ordersRequested: boolean;
+}) {
   const from = useRestaurantToday();
   useQueries({
     queries: [
       adminTabQuery(api.reservations.listUpcoming, { from }),
       adminTabQuery(api.bookingClosures.list, { from }),
-      adminTabQuery(api.christmasOrders.list, {}),
+      ...(ordersRequested || inChristmasSeason(from) ? [adminTabQuery(api.christmasOrders.list, {})] : []),
       adminTabQuery(api.menu.forStaff, {}),
       adminTabQuery(api.notices.list, { from }),
       ...(isAdmin ? [adminTabQuery(api.integrations.settings, {})] : []),
