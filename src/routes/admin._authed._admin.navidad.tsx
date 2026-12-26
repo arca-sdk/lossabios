@@ -215,12 +215,13 @@ function ChristmasOrdersPage() {
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <nav aria-label="Vista" className="flex w-fit gap-1 rounded-lg bg-muted p-1 text-sm">
-          <Link to="/admin/navidad" activeOptions={{ exact: true }} className={viewLinkClass}>
+          <Link to="/admin/navidad" preload={false} activeOptions={{ exact: true }} className={viewLinkClass}>
             <ClipboardList className="size-4" aria-hidden />
             Pedidos
           </Link>
           <Link
             to="/admin/navidad"
+            preload={false}
             search={{ vista: "cocina" }}
             activeOptions={{ exact: true }}
             className={viewLinkClass}
@@ -237,7 +238,7 @@ function ChristmasOrdersPage() {
       {kitchen ? (
         <p role="note" className="rounded-md bg-muted px-4 py-3 text-sm">
           Algunos clientes pidieron cambios en sus pedidos. Antes de cocinar,{" "}
-          <Link to="/admin/navidad" className="font-medium underline underline-offset-4">
+          <Link to="/admin/navidad" preload={false} className="font-medium underline underline-offset-4">
             revisá las notas en la pestaña «Pedidos»
           </Link>
           .

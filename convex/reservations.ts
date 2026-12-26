@@ -23,7 +23,7 @@ import {
 import { formatWhatsappNumber, normalizeWhatsappNumber } from "./lib/phone";
 import { cancelLinkState, isCancelToken } from "./lib/cancelLink";
 import { groupRepeats, latestSubmission } from "./lib/repeats";
-import { takeWholeDays } from "./lib/upcoming";
+import { MAX_BOOKINGS_PER_DAY_LIST, takeWholeDays } from "./lib/upcoming";
 import { bookingDelivery, isUndelivered, whatsappFailureReason } from "./lib/whatsappStatus";
 
 /**
@@ -34,8 +34,6 @@ import { bookingDelivery, isUndelivered, whatsappFailureReason } from "./lib/wha
 const MAX_BOOKINGS_PER_PHONE_PER_DAY = 3;
 const MAX_BOOKINGS_PER_HOUR = 40;
 const HOUR_MS = 60 * 60 * 1000;
-/** Far more bookings than one day can hold. */
-const MAX_BOOKINGS_PER_DAY_LIST = 300;
 /** Far more bookings than the 90-day booking window holds without spam. */
 const MAX_UPCOMING_BOOKINGS_LIST = 1000;
 
