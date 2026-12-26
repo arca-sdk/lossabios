@@ -24,11 +24,12 @@ export const Route = createFileRoute("/admin/_authed/_admin/menu")({
 type VersionedDraft = { draft: MenuDraft; version: number };
 
 function MenuEditorPage() {
-  const { isPrimary, site } = Route.useRouteContext();
+  const { isPrimary, site, initialPage } = Route.useRouteContext();
   const { isAuthenticated } = useConvexAuth();
-  const { data, isError } = useQuery(
-    adminTabQuery(api.menu.forStaff, isAuthenticated ? {} : "skip"),
-  );
+  const { data, isError, isPlaceholderData } = useQuery({
+    ...adminTabQuery(api.menu.forStaff, isAuthenticated ? {} : "skip"),
+    placeholderData: initialPage?.kind === "menu" ? initialPage.data : undefined,
+  });
   const saved = useMemo(() => (data ? toDraft(data.content) : undefined), [data]);
 
   // One draft across all tabs and search results. Pin the version when an
@@ -86,7 +87,7 @@ function MenuEditorPage() {
   }
 
   function saveDraft() {
-    if (!edit || editor || save.isPending || conflict) return;
+    if (!edit || editor || isPlaceholderData || save.isPending || conflict) return;
     const content = fromDraft(edit.draft);
     if (!content) {
       setBadPrice(true);
@@ -114,7 +115,7 @@ function MenuEditorPage() {
         draft={draft}
         publicUrl={isPrimary ? "/menu" : site}
         primary={isPrimary}
-        disabled={save.isPending}
+        disabled={isPlaceholderData || save.isPending}
         expanded={expanded}
         onExpand={setExpanded}
         onEdit={(target) => setEditor({ draft, version, target })}
@@ -177,7 +178,7 @@ function MenuEditorPage() {
               Descartar
             </Button>
             <Button
-              disabled={save.isPending}
+              disabled={isPlaceholderData || save.isPending}
               className="h-10 bg-[#735332] text-white hover:bg-[#5a4026]"
               onClick={saveDraft}
             >
