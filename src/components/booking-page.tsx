@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
+import { useReceiptStalled } from "@/lib/receipt";
 
 import { PromoBanner } from "./promo-banner";
 import { ChristmasDecoration } from "@/components/christmas-decoration";
@@ -71,6 +72,11 @@ type Contact = {
   address: string;
 };
 const ReceiptContact = createContext<Contact | null>(null);
+const ReceiptLive = createContext(false);
+export function useReceiptLive() {
+  return useContext(ReceiptLive);
+}
+
 export function useReceiptContact() {
   return useContext(ReceiptContact);
 }
@@ -78,16 +84,31 @@ export function useReceiptContact() {
 /** The opaque link resolves the owner. Stay neutral until it loads. */
 export function ReceiptPage({
   restaurant,
+  refreshing,
   children,
 }: {
   restaurant: Contact | null | undefined;
+  refreshing: boolean;
   children: ReactNode;
 }) {
+  // A snapshot is useful while offline, but the order may already be paid
+  // or the reservation cancelled. Keep actions locked until the live read.
+  const stalled = useReceiptStalled(refreshing && restaurant !== undefined);
+  const content = (
+    <ReceiptLive.Provider value={!refreshing}>
+      {stalled && (
+        <p role="alert" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+          No pudimos actualizar los datos. Revisá tu conexión y recargá la página.
+        </p>
+      )}
+      {children}
+    </ReceiptLive.Provider>
+  );
   if (restaurant === null)
     return (
       <>
         <PromoBanner />
-        <BookingPageShell>{children}</BookingPageShell>
+        <BookingPageShell>{content}</BookingPageShell>
       </>
     );
   return (
@@ -108,7 +129,7 @@ export function ReceiptPage({
               <p className="text-sm text-stone-600">{restaurant.address}</p>
             </div>
           )}
-          {children}
+          {content}
         </main>
       </div>
     </ReceiptContact.Provider>

@@ -24,12 +24,15 @@ import {
   BookingPageLogo,
   ReceiptPage,
   useReceiptContact,
+  useReceiptLive,
   brandAccent,
   brandText,
 } from "@/components/booking-page";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { buildWhatsappUrl } from "@/lib/booking";
+import { useReceiptStalled } from "@/lib/receipt";
+import { privateQueryOptions } from "@/lib/live-query";
 import { cn } from "@/lib/utils";
 
 /**
@@ -38,6 +41,17 @@ import { cn } from "@/lib/utils";
  * booking; it's cancelled when the customer taps "Cancelar reserva" here.
  */
 export const Route = createFileRoute("/reserva_/cancelar/$token")({
+  gcTime: 0,
+  preloadGcTime: 0,
+  remountDeps: ({ params }) => params.token,
+  loader: async ({ params }) => {
+    if (!import.meta.env.SSR) return;
+    const { preloadReceipt } = await import("@/server/receipt");
+    return preloadReceipt(api.reservations.cancelLink, {
+      token: params.token,
+      domain: currentDomain(),
+    });
+  },
   head: () => ({
     meta: [
       { title: "Tu reserva" },
@@ -66,11 +80,17 @@ function CancelBooking() {
   const {
     data: booking,
     isPending,
+    isPlaceholderData,
     isError,
-  } = useQuery(convexQuery(api.reservations.cancelLink, { token, domain }));
+  } = useQuery({
+    ...convexQuery(api.reservations.cancelLink, { token, domain }),
+    placeholderData: Route.useLoaderData(),
+    ...privateQueryOptions,
+  });
+  const stalled = useReceiptStalled(isPending);
 
   return (
-    <ReceiptPage restaurant={booking?.restaurant}>
+    <ReceiptPage restaurant={booking?.restaurant} refreshing={isPlaceholderData}>
       <header className="mb-8 text-center">
         {booking?.restaurant === null && <BookingPageLogo />}
         <h1
@@ -86,7 +106,7 @@ function CancelBooking() {
       {/* ph-mask: session replays hide the booking. */}
       <Card className="ph-mask border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
         <CardContent className="space-y-6 py-2 text-center">
-          {isError ? (
+          {isError || stalled ? (
             <Problem
               title="No pudimos cargar tu reserva"
               text="Revisá tu conexión y recargá la página."
@@ -126,10 +146,12 @@ function LinkedBookingView({
   booking: LinkedBooking;
 }) {
   const { convexClient } = Route.useRouteContext();
+  const live = useReceiptLive();
   const cancel = useMutation({
     mutationFn: () =>
       convexClient.mutation(api.reservations.cancelWithLink, { token }),
   });
+  const delayed = useReceiptStalled(cancel.isPending);
   const [kept, setKept] = useState(false);
   const when = `${formatLongDate(booking.date)} a las ${booking.time} hs`;
 
@@ -185,7 +207,7 @@ function LinkedBookingView({
         <div className="space-y-3">
           <button
             type="button"
-            disabled={cancel.isPending}
+            disabled={!live || cancel.isPending}
             onClick={() => cancel.mutate()}
             className={cn(buttonVariants(), primaryButtonClass)}
           >
@@ -196,7 +218,7 @@ function LinkedBookingView({
           </button>
           <button
             type="button"
-            disabled={cancel.isPending}
+            disabled={!live || cancel.isPending}
             onClick={() => setKept(true)}
             className={cn(
               buttonVariants({ variant: "outline" }),
@@ -205,6 +227,11 @@ function LinkedBookingView({
           >
             Mantener reserva
           </button>
+          {delayed && (
+            <p role="alert" className="text-sm text-[#7a3a2a]">
+              Todavía no pudimos confirmar la cancelación. Revisá tu conexión. El pedido sigue en curso.
+            </p>
+          )}
           {cancel.isError ? (
             <p role="alert" className="text-sm text-[#7a3a2a]">
               {cancelErrorMessage(cancel.error)}
