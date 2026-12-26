@@ -35,6 +35,7 @@ import type * as lib_reservationRules from "../lib/reservationRules.js";
 import type * as lib_restaurant from "../lib/restaurant.js";
 import type * as lib_restaurantConfig from "../lib/restaurantConfig.js";
 import type * as lib_sentry from "../lib/sentry.js";
+import type * as lib_siteContent from "../lib/siteContent.js";
 import type * as lib_upcoming from "../lib/upcoming.js";
 import type * as lib_whatsappDelivery from "../lib/whatsappDelivery.js";
 import type * as lib_whatsappStatus from "../lib/whatsappStatus.js";
@@ -82,6 +83,7 @@ declare const fullApi: ApiFromModules<{
   "lib/restaurant": typeof lib_restaurant;
   "lib/restaurantConfig": typeof lib_restaurantConfig;
   "lib/sentry": typeof lib_sentry;
+  "lib/siteContent": typeof lib_siteContent;
   "lib/upcoming": typeof lib_upcoming;
   "lib/whatsappDelivery": typeof lib_whatsappDelivery;
   "lib/whatsappStatus": typeof lib_whatsappStatus;
