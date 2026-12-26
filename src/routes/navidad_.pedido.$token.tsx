@@ -28,6 +28,7 @@ import {
   BookingPageLogo,
   ReceiptPage,
   useReceiptContact,
+  useReceiptLive,
   brandAccent,
   brandText,
 } from "@/components/booking-page";
@@ -37,6 +38,8 @@ import { buildWhatsappUrl } from "@/lib/booking";
 import { orderChatMessage } from "@/lib/christmas-orders";
 import { reportUnexpected } from "@/lib/monitoring";
 import { track } from "@/lib/posthog";
+import { useReceiptStalled } from "@/lib/receipt";
+import { privateQueryOptions } from "@/lib/live-query";
 import { withTimeout } from "@/lib/with-timeout";
 import { COUNTRY_RESTRICTION_GUEST } from "@/lib/whatsapp-messages";
 import { cn } from "@/lib/utils";
@@ -61,6 +64,17 @@ type OrderSearch = {
  * order is placed, and Mercado Pago sends the customer back here.
  */
 export const Route = createFileRoute("/navidad_/pedido/$token")({
+  gcTime: 0,
+  preloadGcTime: 0,
+  remountDeps: ({ params }) => params.token,
+  loader: async ({ params }) => {
+    if (!import.meta.env.SSR) return;
+    const { preloadReceipt } = await import("@/server/receipt");
+    return preloadReceipt(api.christmasOrders.byToken, {
+      token: params.token,
+      domain: currentDomain(),
+    });
+  },
   head: () => ({
     meta: [
       { title: "Tu pedido de Navidad" },
@@ -89,8 +103,6 @@ type WhatsappStatus = NonNullable<Order["whatsapp"]>;
 
 const RESTAURANT_ADDRESS = "Av. Corrientes 3733, CABA";
 
-/** How long to wait for the order before saying it couldn't be loaded. */
-const LOAD_TIMEOUT_MS = 15_000;
 /**
  * How long the buttons wait for an answer. Opening Mercado Pago's checkout
  * can take up to 15 s on its own (`convex/lib/mercadoPago.ts`).
@@ -116,29 +128,28 @@ function OrderPage() {
   const {
     data: order,
     isPending,
+    isPlaceholderData,
     isError,
-  } = useQuery(convexQuery(api.christmasOrders.byToken, { token, domain }));
-  // Convex waits for the connection rather than fail: say so after a while.
-  // The order still shows up if it comes back.
-  const [stalled, setStalled] = useState(false);
-  useEffect(() => {
-    if (!isPending) return;
-    const timer = setTimeout(() => setStalled(true), LOAD_TIMEOUT_MS);
-    return () => clearTimeout(timer);
-  }, [isPending]);
+  } = useQuery({
+    ...convexQuery(api.christmasOrders.byToken, { token, domain }),
+    placeholderData: Route.useLoaderData(),
+    ...privateQueryOptions,
+  });
+  const stalled = useReceiptStalled(isPending);
 
   // Back from Mercado Pago: look the checkout up now rather than wait for
   // its notification.
   const checkoutId = search.order_id;
-  const returned = (checkoutId !== undefined || search.payment_id !== undefined) && (!domain || !!order);
-  const [checking, setChecking] = useState(returned);
+  const reference = checkoutId ?? search.payment_id;
+  const returned = reference !== undefined && !!order && !isError;
+  const [checked, setChecked] = useState<string | number>();
+  const checking = returned && checked !== reference;
   useEffect(() => {
     if (!returned) {
-      setChecking(false);
+      setChecked(undefined);
       return;
     }
     let active = true;
-    setChecking(true);
     withTimeout(
       convexClient.action(api.christmasOrders.confirmReturn, {
         token,
@@ -150,15 +161,15 @@ function OrderPage() {
         // The webhook still brings it; the page updates when it does.
       })
       .finally(() => {
-        if (active) setChecking(false);
+        if (active) setChecked(reference);
       });
     return () => {
       active = false;
     };
-  }, [convexClient, token, returned, checkoutId]);
+  }, [convexClient, token, returned, checkoutId, reference]);
 
   return (
-    <ReceiptPage restaurant={order?.restaurant}>
+    <ReceiptPage restaurant={order?.restaurant} refreshing={isPlaceholderData}>
       <header className="mb-8 text-center">
         {order?.restaurant === null && <BookingPageLogo />}
         <h1
@@ -174,7 +185,7 @@ function OrderPage() {
       {/* ph-mask: session replays hide the order. */}
       <Card className="ph-mask border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
         <CardContent className="space-y-6 py-2">
-          {isError || (isPending && stalled) ? (
+          {isError || stalled ? (
             <Notice
               tone="problem"
               title="No pudimos cargar tu pedido"
@@ -436,10 +447,12 @@ function CheckoutPending({
  */
 function PayButton({ token, primary = false }: { token: string; primary?: boolean }) {
   const { convexClient } = Route.useRouteContext();
+  const live = useReceiptLive();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function onClick() {
+    if (!live || pending) return;
     setPending(true);
     setError(null);
     try {
@@ -466,7 +479,7 @@ function PayButton({ token, primary = false }: { token: string; primary?: boolea
       <button
         type="button"
         onClick={() => void onClick()}
-        disabled={pending}
+        disabled={!live || pending}
         className={primary ? cn(buttonVariants(), primaryButtonClass) : linkButtonClass}
       >
         {primary &&
