@@ -1,0 +1,284 @@
+// @vitest-environment jsdom
+import { createContext, createElement, useContext } from "react";
+import { convexQuery } from "@convex-dev/react-query";
+import { QueryClient, QueryClientProvider, type QueryFunctionContext } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { Route as Guard } from "@/routes/admin._authed";
+import { Route as Shell } from "@/routes/admin._authed._admin";
+import { Route as Bookings } from "@/routes/admin._authed._admin.index";
+import { Route as Closures } from "@/routes/admin._authed._admin.cierres";
+import { Route as Orders } from "@/routes/admin._authed._admin.navidad";
+import { Route as Menu } from "@/routes/admin._authed._admin.menu";
+import { Route as Notices } from "@/routes/admin._authed._admin.avisos";
+import { Route as Members } from "@/routes/admin._authed._admin.members.$";
+import { Route as Integrations } from "@/routes/admin._authed._admin.integrations";
+import { Route as Site } from "@/routes/admin._authed._admin.restaurant";
+import { api } from "../convex/_generated/api";
+import { EMPTY_MENU } from "../convex/lib/menu";
+import { restaurantNow } from "../convex/lib/reservationRules";
+
+const { getAuthState } = vi.hoisted(() => ({ getAuthState: vi.fn() }));
+const staff = {
+  userId: "user_1",
+  orgId: "org_1",
+  orgRole: "org:member",
+  isLoaded: true,
+  isAuthenticated: true,
+  isLoading: false,
+  isRefreshing: false,
+};
+const Session = createContext(staff);
+vi.mock("#/server/functions", () => ({ getAuthState }));
+vi.mock("@/components/restaurant-switcher", () => ({ RestaurantSwitcher: () => null }));
+vi.mock("@clerk/tanstack-react-start", () => ({
+  UserButton: () => null,
+  useAuth: () => useContext(Session),
+  useOrganization: () => ({ organization: { name: "Centro" } }),
+}));
+vi.mock("convex/react", async (original) => ({
+  ...(await original<typeof import("convex/react")>()),
+  useConvexAuth: () => useContext(Session),
+}));
+vi.mock("@convex-dev/react-query", async (original) => ({
+  ...(await original<typeof import("@convex-dev/react-query")>()),
+  useConvexMutation: () => vi.fn(),
+}));
+
+const member = {
+  orgId: staff.orgId,
+  role: "member",
+  isPrimary: true,
+  site: null,
+  name: null,
+  address: null,
+  whatsappReady: false,
+};
+
+async function open(access = member, session = staff) {
+  // Already the next day in UTC, still the 25th at the restaurant.
+  vi.setSystemTime(new Date("2026-12-26T01:30:00Z"));
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  getAuthState.mockResolvedValue({
+    ...access,
+    userId: staff.userId,
+    isAdmin: access.role === "admin",
+    hasAccess: true,
+    initialBookings: {
+      kind: "upcoming",
+      from: restaurantNow().date,
+      data: { bookings: [] },
+      closures: [],
+    },
+  });
+  const root = createRootRoute();
+  const admin = createRoute({ getParentRoute: () => root, path: "/admin" });
+  const denied = createRoute({
+    getParentRoute: () => admin,
+    path: "no-access",
+    component: () => "Sin acceso",
+  });
+  Object.assign(Guard.options, { getParentRoute: () => admin, id: "/_authed" });
+  Object.assign(Shell.options, { getParentRoute: () => Guard, id: "/_admin" });
+  const pages = [
+    [Bookings, "/"],
+    [Closures, "/cierres"],
+    [Orders, "/navidad"],
+    [Menu, "/menu"],
+    [Notices, "/avisos"],
+    [Members, "/members/$"],
+    [Integrations, "/integrations"],
+    [Site, "/restaurant"],
+  ] as const;
+  for (const [route, path] of pages) {
+    Object.assign(route.options, { getParentRoute: () => Shell, path });
+  }
+  const tabs = Shell.addChildren(pages.map(([route]) => route));
+  const router = createRouter({
+    routeTree: root.addChildren([admin.addChildren([Guard.addChildren([tabs]), denied])]),
+    history: createMemoryHistory({ initialEntries: ["/admin"] }),
+    defaultPreload: "intent",
+    defaultPreloadStaleTime: 0,
+  });
+  const queryFn = vi.fn(async ({ queryKey: [, name] }: QueryFunctionContext) => {
+    switch (name) {
+      case "access:adminAccess":
+        return access;
+      case "reservations:listUpcoming":
+        return { bookings: [] };
+      case "menu:forStaff":
+        return { content: EMPTY_MENU, version: 0, updatedAt: null };
+      default:
+        return [];
+    }
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn, retry: false } } });
+  await router.load();
+  const preload = vi.spyOn(router, "preloadRoute");
+  const page = (value: typeof staff) =>
+    createElement(
+      Session.Provider,
+      { value },
+      createElement(QueryClientProvider, { client }, createElement(RouterProvider, { router })),
+    );
+  const { rerender } = render(page(session));
+  return {
+    router,
+    client,
+    queryFn,
+    preload,
+    setSession: (value: typeof staff) => rerender(page(value)),
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.resetAllMocks();
+});
+
+it("opens all five staff tabs from live data without another access or list request", async () => {
+  const { queryFn, client, preload } = await open();
+  const from = restaurantNow().date;
+  await waitFor(() =>
+    expect(client.getQueryData(convexQuery(api.menu.forStaff, {}).queryKey)).toBeTruthy(),
+  );
+  expect(queryFn.mock.calls.map(([{ queryKey }]) => queryKey.slice(1))).toEqual(
+    expect.arrayContaining([
+      ["access:adminAccess", {}],
+      ["reservations:listUpcoming", { from }],
+      ["bookingClosures:list", { from }],
+      ["christmasOrders:list", {}],
+      ["menu:forStaff", {}],
+      ["notices:list", { from }],
+    ]),
+  );
+  expect(queryFn).toHaveBeenCalledTimes(6);
+  expect(preload.mock.calls.map(([options]) => options.to)).toEqual([
+    "/admin",
+    "/admin/cierres",
+    "/admin/navidad",
+    "/admin/menu",
+    "/admin/avisos",
+  ]);
+  // A cold request would leave the tab stuck on "Cargando…".
+  getAuthState.mockImplementation(() => new Promise(() => {}));
+  queryFn.mockImplementation(() => new Promise(() => {}));
+  for (const [name, content] of [
+    ["Menú", "Tenedor libre y comida por peso"],
+    ["Avisos", "No hay avisos."],
+    ["Navidad", "Todavía no hay pedidos."],
+    ["Cierres", "No hay cierres programados."],
+    ["Reservas", "No hay reservas de hoy en adelante."],
+    ["Menú", "Bebidas asiáticas"],
+  ]) {
+    // A mobile tap used to run the guard for both intent and navigation.
+    const link = screen.getByRole("link", { name });
+    fireEvent.touchStart(link);
+    fireEvent.click(link);
+    await screen.findByText(content);
+    expect(screen.queryByText("Cargando…")).toBeNull();
+  }
+  expect(getAuthState).toHaveBeenCalledTimes(1);
+  expect(queryFn).toHaveBeenCalledTimes(6);
+});
+
+it.each([{ orgId: "org_2" }, { userId: "user_2" }])(
+  "only warms the signed-in session and drops its tab data on a change to %j",
+  async (change) => {
+    const { client, queryFn, setSession } = await open(member, {
+      ...staff,
+      isLoading: true,
+      isAuthenticated: false,
+    });
+    expect(screen.getByText("No hay reservas de hoy en adelante.")).toBeTruthy();
+    expect(queryFn).not.toHaveBeenCalled();
+    expect(getAuthState).toHaveBeenCalledTimes(1);
+    setSession(staff);
+    const orders = convexQuery(api.christmasOrders.list, {}).queryKey;
+    const bookings = convexQuery(api.reservations.listUpcoming, {
+      from: restaurantNow().date,
+    }).queryKey;
+    await waitFor(() => expect(client.getQueryData(orders)).toEqual([]));
+    expect(client.getQueryData(bookings)).toEqual({ bookings: [] });
+    setSession({ ...staff, ...change });
+    expect(screen.getByText(/Cambió tu sesión/)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Menú" })).toBeNull();
+    await waitFor(() => {
+      expect(client.getQueryData(orders)).toBeUndefined();
+      expect(client.getQueryData(bookings)).toBeUndefined();
+    });
+  },
+);
+
+it.each([true, false])(
+  "only warms the owner's available settings (primary %s)",
+  async (isPrimary) => {
+    const { client } = await open(
+      { ...member, role: "admin", isPrimary },
+      { ...staff, orgRole: "org:admin" },
+    );
+    const settings = convexQuery(api.integrations.settings, {}).queryKey;
+    const site = convexQuery(api.restaurants.forStaff, {}).queryKey;
+    await waitFor(() => expect(client.getQueryData(settings)).toEqual([]));
+    expect(client.getQueryData(site)).toEqual(isPrimary ? undefined : []);
+    expect(getAuthState).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("uses live restaurant changes and falls back to the server if access is lost", async () => {
+  const { client, router } = await open();
+  const key = convexQuery(api.access.adminAccess, {}).queryKey;
+  await waitFor(() => expect(client.getQueryData(key)).toEqual(member));
+  client.setQueryData(key, { ...member, name: "Norte", whatsappReady: true });
+  const menu = convexQuery(api.menu.forStaff, {}).queryKey;
+  await waitFor(() => expect(client.getQueryData(menu)).toBeTruthy());
+  fireEvent.click(screen.getByRole("link", { name: "Menú" }));
+  await screen.findByText("Tenedor libre y comida por peso");
+  expect(router.state.matches.at(-1)?.context).toMatchObject({
+    restaurantName: "Norte",
+    whatsappReady: true,
+    initialBookings: undefined,
+  });
+  expect(getAuthState).toHaveBeenCalledTimes(1);
+
+  client.setQueryData(key, null);
+  const orders = convexQuery(api.christmasOrders.list, {}).queryKey;
+  await waitFor(() => expect(client.getQueryData(orders)).toBeUndefined());
+  getAuthState.mockResolvedValue({ ...staff, hasAccess: false });
+  fireEvent.click(screen.getByRole("link", { name: "Avisos" }));
+  expect(await screen.findByText("Sin acceso")).toBeTruthy();
+  expect(getAuthState).toHaveBeenCalledTimes(2);
+});
+
+it.each([{ isRefreshing: true }, { orgRole: "org:admin" }])(
+  "rechecks access when the active token or role changes to %j",
+  async (change) => {
+    const { queryFn, setSession } = await open();
+    await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(6));
+    setSession({ ...staff, ...change });
+    getAuthState.mockResolvedValue({ ...staff, hasAccess: false });
+    fireEvent.click(screen.getByRole("link", { name: "Avisos" }));
+    expect(await screen.findByText("Sin acceso")).toBeTruthy();
+    expect(getAuthState).toHaveBeenCalledTimes(2);
+  },
+);
+
+it("checks the server again on invalidation and respects a denial", async () => {
+  const { router, queryFn } = await open();
+  await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(6));
+  getAuthState.mockResolvedValue({ ...staff, hasAccess: false });
+  await act(async () => {
+    await router.invalidate();
+  });
+  expect(await screen.findByText("Sin acceso")).toBeTruthy();
+  expect(getAuthState).toHaveBeenCalledTimes(2);
+});

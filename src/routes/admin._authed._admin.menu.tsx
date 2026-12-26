@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
+import { useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, useBlocker } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
@@ -25,6 +25,7 @@ import {
   type MenuService,
   type WeekdayKey,
 } from "../../convex/lib/menu";
+import { DeferredItems } from "@/components/deferred-items";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -51,6 +52,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { adminTabQuery } from "@/lib/admin-tab-query";
 import { cn } from "@/lib/utils";
 import {
   fromDraft,
@@ -124,7 +126,7 @@ function MenuEditorPage() {
   // Wait for Convex to have the Clerk token, as in Cierres.
   const { isAuthenticated } = useConvexAuth();
   const { data, isError } = useQuery(
-    convexQuery(api.menu.forStaff, isAuthenticated ? {} : "skip"),
+    adminTabQuery(api.menu.forStaff, isAuthenticated ? {} : "skip"),
   );
   const saved = useMemo(() => (data ? toDraft(data.content) : undefined), [data]);
 
@@ -326,30 +328,32 @@ function MenuEditorPage() {
             buffet={shown.buffet}
             onChange={(buffet) => change((d) => ({ ...d, buffet }))}
           />
-          <RamenCard
-            items={shown.ramen}
-            onChange={(ramen) => change((d) => ({ ...d, ramen }))}
-          />
-          <DishesCard
-            items={shown.planchas}
-            onChange={(planchas) => change((d) => ({ ...d, planchas }))}
-          />
-          <BeveragesCard
-            title="Bebidas"
-            description="Las gaseosas, el agua, las limonadas y el té. Cada bebida tiene un precio para todos sus sabores."
-            items={shown.beverages}
-            photos={photos}
-            onChange={(beverages) => change((d) => ({ ...d, beverages }))}
-          />
-          <BeveragesCard
-            title="Bebidas asiáticas"
-            description="Van bajo su propio título. Si todas tienen el mismo precio, el menú dice «Todas a $…»."
-            items={shown.asianBeverages}
-            photos={photos}
-            onChange={(asianBeverages) =>
-              change((d) => ({ ...d, asianBeverages }))
-            }
-          />
+          <DeferredItems>
+            <RamenCard
+              items={shown.ramen}
+              onChange={(ramen) => change((d) => ({ ...d, ramen }))}
+            />
+            <DishesCard
+              items={shown.planchas}
+              onChange={(planchas) => change((d) => ({ ...d, planchas }))}
+            />
+            <BeveragesCard
+              title="Bebidas"
+              description="Las gaseosas, el agua, las limonadas y el té. Cada bebida tiene un precio para todos sus sabores."
+              items={shown.beverages}
+              photos={photos}
+              onChange={(beverages) => change((d) => ({ ...d, beverages }))}
+            />
+            <BeveragesCard
+              title="Bebidas asiáticas"
+              description="Van bajo su propio título. Si todas tienen el mismo precio, el menú dice «Todas a $…»."
+              items={shown.asianBeverages}
+              photos={photos}
+              onChange={(asianBeverages) =>
+                change((d) => ({ ...d, asianBeverages }))
+              }
+            />
+          </DeferredItems>
         </fieldset>
 
         <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center gap-3 border-t bg-background/95 px-4 py-3 backdrop-blur">
@@ -482,25 +486,27 @@ function BuffetCard({
       </CardHeader>
       <CardContent>
         <ul className="divide-y">
-          {WEEKDAY_KEYS.map((day) => (
-            <li key={day} className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
-              <h3 className="text-sm font-semibold">{DAY_LABELS[day]}</h3>
-              {SERVICES.map((service) => (
-                <SlotEditor
-                  key={service}
-                  id={`${idPrefix}-${day}-${service}`}
-                  label={SERVICE_LABELS[service]}
-                  slot={buffet[day][service]}
-                  onChange={(slot) =>
-                    onChange({
-                      ...buffet,
-                      [day]: { ...buffet[day], [service]: slot },
-                    })
-                  }
-                />
-              ))}
-            </li>
-          ))}
+          <DeferredItems initial={3}>
+            {WEEKDAY_KEYS.map((day) => (
+              <li key={day} className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
+                <h3 className="text-sm font-semibold">{DAY_LABELS[day]}</h3>
+                {SERVICES.map((service) => (
+                  <SlotEditor
+                    key={service}
+                    id={`${idPrefix}-${day}-${service}`}
+                    label={SERVICE_LABELS[service]}
+                    slot={buffet[day][service]}
+                    onChange={(slot) =>
+                      onChange({
+                        ...buffet,
+                        [day]: { ...buffet[day], [service]: slot },
+                      })
+                    }
+                  />
+                ))}
+              </li>
+            ))}
+          </DeferredItems>
         </ul>
       </CardContent>
     </Card>
@@ -915,6 +921,7 @@ function PhotoThumb({
         <img
           src={value}
           alt=""
+          loading="lazy"
           width={72}
           height={72}
           className="size-full object-contain"

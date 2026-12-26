@@ -1,8 +1,19 @@
+import { useEffect, useState } from "react";
 import {
   RESTAURANT_UTC_OFFSET_MINUTES,
   addDays,
   restaurantNow,
 } from "../../convex/lib/reservationRules";
+
+/** Keep "Hoy" and the admin's live lists current on a tablet left open overnight. */
+export function useRestaurantToday(): string {
+  const [today, setToday] = useState(() => restaurantNow().date);
+  useEffect(() => {
+    const id = setInterval(() => setToday(restaurantNow().date), 60_000);
+    return () => clearInterval(id);
+  }, []);
+  return today;
+}
 
 /* --------------------------------------------------------------------------
  * The restaurant's days (Argentina time) as moments: when a promo of the

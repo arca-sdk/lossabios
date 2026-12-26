@@ -36,10 +36,6 @@ export function toLocalISODate(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-export function todayISO(): string {
-  return toLocalISODate(new Date());
-}
-
 export function parseLocalDate(iso: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (!match) return null;
