@@ -144,6 +144,17 @@ it("searches in place and keeps the active restaurant when the current row is se
   expect(setActive).not.toHaveBeenCalled();
 });
 
+it.each([false, true])("reuses only a complete directory on a quick reopen (partial %s)", async (incomplete) => {
+  listRestaurants.mockResolvedValueOnce({ restaurants: [first, second], incomplete });
+  renderSwitcher(false);
+  await screen.findByRole("searchbox");
+  fireEvent.click(screen.getByRole("button", { name: "Centro", current: true }));
+  await waitFor(() => expect(screen.queryByRole("searchbox")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: /Cambiar de restaurante/ }));
+  await screen.findByRole("searchbox");
+  await waitFor(() => expect(listRestaurants).toHaveBeenCalledTimes(incomplete ? 2 : 1));
+});
+
 it("allows cancelling organization creation without changing the current restaurant", async () => {
   renderSwitcher();
   await screen.findByRole("searchbox");
