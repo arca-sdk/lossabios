@@ -37,6 +37,13 @@ it("restores the current day when the filter rejects an invalid date", () => {
   expect(input.checkValidity()).toBe(true);
 });
 
+it("opens the calendar on a first tap and writes the selected day", async () => {
+  const view = render(createElement(FormDate));
+  fireEvent.click(view.getByRole("button", { name: "Elegir fecha" }));
+  fireEvent.click(await view.findByText("22", {}, { timeout: 3000 }));
+  expect((view.getByRole("textbox") as HTMLInputElement).value).toBe("22/04/2026");
+});
+
 it("discards an invalid draft when another record loads", () => {
   const field = (value: string) =>
     createElement(DateInput, { value, required: true, onValueChange: () => {} });
