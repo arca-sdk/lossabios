@@ -1,4 +1,5 @@
 import { latestSubmission } from "../../convex/lib/repeats";
+import { MAX_BOOKINGS_PER_DAY_LIST, MAX_UPCOMING_CLOSURES } from "../../convex/lib/upcoming";
 import { buildWhatsappUrl } from "./booking";
 import type { ClosureReason, Service } from "./booking-closures";
 
@@ -85,6 +86,30 @@ export function isPrivateEvent(closure: ListedClosure): boolean {
 }
 
 export type UpcomingDay<B, C> = { date: string; bookings: B[]; event?: C };
+
+/** Only answer Por día when the two live lists cover the entire day. */
+export function dayFromUpcoming<
+  B extends { date: string; repeats: readonly unknown[] },
+  C extends { date: string },
+>(
+  date: string,
+  from: string,
+  upcoming: { bookings: B[]; missingFrom: string | null } | undefined,
+  closures: C[] | undefined,
+) {
+  if (!upcoming || !closures || date < from) return;
+  if (upcoming.missingFrom && date >= upcoming.missingFrom) return;
+  // Closures are sorted and unique by date. A full page says nothing about later days.
+  if (closures.length >= MAX_UPCOMING_CLOSURES && date > closures.at(-1)!.date) return;
+  const bookings = upcoming.bookings.filter((booking) => booking.date === date);
+  // listForDay applies its limit before grouping repeat submissions.
+  const count = bookings.reduce((sum, booking) => sum + 1 + booking.repeats.length, 0);
+  if (count > MAX_BOOKINGS_PER_DAY_LIST) return;
+  return {
+    data: { bookings, truncated: false },
+    closure: closures.find((closure) => closure.date === date) ?? null,
+  };
+}
 
 /**
  * The days of the upcoming list, by date: those with bookings and those with

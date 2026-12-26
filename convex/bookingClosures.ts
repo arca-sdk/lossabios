@@ -4,9 +4,8 @@ import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
 import { MAX_CLOSURE_DAYS, closableDays, daysInSpan } from "../src/lib/booking-closures";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import { closureReasonValidator, serviceValidator } from "./schema";
+import { MAX_UPCOMING_CLOSURES } from "./lib/upcoming";
 
-/** More rows than the booking window (90 days) can ever hold. */
-const MAX_UPCOMING = 200;
 const MAX_NOTE_LENGTH = 200;
 const ISO_DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
@@ -31,7 +30,7 @@ export const listUpcoming = query({
     const rows = await ctx.db
       .query("bookingClosures")
       .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", from))
-      .take(MAX_UPCOMING);
+      .take(MAX_UPCOMING_CLOSURES);
     return rows.map(({ date, services, reason }) => ({ date, services, reason }));
   },
 });
@@ -47,7 +46,7 @@ export const list = query({
     return await ctx.db
       .query("bookingClosures")
       .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", from))
-      .take(MAX_UPCOMING);
+      .take(MAX_UPCOMING_CLOSURES);
   },
 });
 

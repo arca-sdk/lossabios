@@ -2,6 +2,7 @@ import { createRouter as createTanStackRouter } from "@tanstack/react-router";
 import { ConvexQueryClient } from "@convex-dev/react-query";
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
+import { liveQueryFn } from "./lib/live-query";
 import { reportUnexpected } from "./lib/monitoring";
 import { routeTree } from "./routeTree.gen";
 
@@ -22,7 +23,7 @@ export function getRouter() {
     defaultOptions: {
       queries: {
         queryKeyHashFn: convexQueryClient.hashFn(),
-        queryFn: convexQueryClient.queryFn(),
+        queryFn: liveQueryFn(convexQueryClient),
       },
       /**
        * React Query's default holds a mutation back while the browser says

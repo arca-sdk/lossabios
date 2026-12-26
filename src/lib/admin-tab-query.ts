@@ -1,5 +1,6 @@
 import { convexQuery } from "@convex-dev/react-query";
 import type { FunctionReference } from "convex/server";
+import { privateQueryOptions } from "./live-query";
 
 /**
  * The admin shell keeps these subscriptions live across tabs. Convex keys
@@ -9,5 +10,5 @@ import type { FunctionReference } from "convex/server";
 export function adminTabQuery<Query extends FunctionReference<"query">>(
   ...args: Parameters<typeof convexQuery<Query>>
 ) {
-  return { ...convexQuery<Query>(...args), gcTime: 0 };
+  return { ...convexQuery<Query>(...args), ...privateQueryOptions };
 }
