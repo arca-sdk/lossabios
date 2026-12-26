@@ -4,13 +4,18 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { ChevronDown, ChevronLeft, ChevronRight, Plus, TriangleAlert } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, CircleCheck, Plus, TriangleAlert } from "lucide-react";
 
 import {
   BookingDialog,
   type AddedBooking,
   type BookingToEdit,
 } from "@/components/booking-form";
+import {
+  ConfirmationActions,
+  ConfirmationAlerts,
+  confirmationText,
+} from "@/components/booking-confirmations";
 import { ConfirmationMark } from "@/components/confirmation-mark";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -50,13 +55,10 @@ import {
   type Service,
 } from "@/lib/booking-closures";
 import { cn } from "@/lib/utils";
-import { COUNTRY_RESTRICTION_STAFF } from "@/lib/whatsapp-messages";
 import { api } from "../../convex/_generated/api";
 import { formatWhatsappNumber } from "../../convex/lib/phone";
-import { latestSubmission } from "../../convex/lib/repeats";
-import { whatsappFailureReason } from "../../convex/lib/whatsappStatus";
+import { bookingDelivery, isUndelivered } from "../../convex/lib/whatsappStatus";
 import {
-  RESTAURANT_NAME,
   addDays,
   formatLongDate,
   formatPeople,
@@ -71,47 +73,10 @@ export const Route = createFileRoute("/admin/_authed/_admin/")({
 type Booking = FunctionReturnType<
   typeof api.reservations.listUpcoming
 >["bookings"][number];
-type WhatsappStatus = Booking["whatsappStatus"];
 /** A closure from Cierres; the page shows the private events among them. */
 type Closure = FunctionReturnType<typeof api.bookingClosures.list>[number];
 
 const SERVICES: Service[] = ["lunch", "dinner"];
-
-/**
- * Best first: a booking counts as delivered if any of its sends arrived.
- * "skipped" goes last: when a staff booking without a confirmation gets a
- * repeat from /reserva, that repeat's send is the one to show.
- */
-const DELIVERY_ORDER: WhatsappStatus[] = [
-  "read",
-  "delivered",
-  "sent",
-  "accepted",
-  "queued",
-  "failed",
-  "not_configured",
-  "skipped",
-];
-
-/**
- * What the WhatsApp confirmation did, in the booking's details. It takes the
- * place of the column where the staff's old spreadsheet said who confirmed
- * the booking: the list shows `ConfirmationMark`, with WhatsApp's own ticks.
- */
-const CONFIRMATION_DETAILS: Record<WhatsappStatus, string> = {
-  read: "Le llegó por WhatsApp y la leyó.",
-  delivered: "Le llegó por WhatsApp; todavía no la leyó.",
-  sent: "Se la mandamos por WhatsApp; todavía no figura como entregada.",
-  accepted: "Se la estamos mandando por WhatsApp.",
-  queued: "Se la estamos mandando por WhatsApp.",
-  failed:
-    "No le llegó el WhatsApp. La reserva está hecha igual: escribile para confirmársela.",
-  not_configured:
-    "No se mandó el WhatsApp porque el envío no está configurado. La reserva está hecha igual: escribile para confirmársela.",
-  // Added in /admin with the box unticked: the staff confirmed it themselves.
-  skipped:
-    "No se le mandó WhatsApp: el equipo la agregó sin enviar la confirmación.",
-};
 
 const submittedAt = new Intl.DateTimeFormat("es-AR", {
   timeZone: RESTAURANT_TIME_ZONE,
@@ -121,27 +86,6 @@ const submittedAt = new Intl.DateTimeFormat("es-AR", {
   minute: "2-digit",
   hourCycle: "h23",
 });
-
-/**
- * The confirmation that got furthest among the booking and its repeats.
- * Only those with the latest name and party size count: an earlier one for
- * a different party doesn't confirm what the customer asked for last. Break
- * ties with the newest submission so staff see its failure reason.
- */
-function deliveryOf(booking: Booking) {
-  const latest = latestSubmission(booking);
-  const [best] = [booking, ...booking.repeats]
-    .filter((b) => b.name === latest.name && b.people === latest.people)
-    .sort((a, b) =>
-      DELIVERY_ORDER.indexOf(a.whatsappStatus) - DELIVERY_ORDER.indexOf(b.whatsappStatus) ||
-      b._creationTime - a._creationTime,
-    );
-  return { status: best.whatsappStatus, error: best.whatsappError };
-}
-
-function isUndelivered(status: WhatsappStatus): boolean {
-  return status === "failed" || status === "not_configured";
-}
 
 /**
  * "sin reservas", or "3 reservas · 14 personas", followed by the cancelled
@@ -664,10 +608,6 @@ function ListAlerts({
   bookings?: Booking[];
   truncated?: string;
 }) {
-  const undelivered = (bookings ?? []).filter(
-    (b) => b.status === "confirmed" && isUndelivered(deliveryOf(b).status),
-  ).length;
-
   return (
     <>
       {isError ? (
@@ -686,19 +626,7 @@ function ListAlerts({
         </Alert>
       ) : null}
 
-      {undelivered > 0 ? (
-        <Alert variant="destructive">
-          <AlertTitle>
-            {undelivered === 1
-              ? "A un cliente no le llegó la confirmación"
-              : `A ${undelivered} clientes no les llegó la confirmación`}
-          </AlertTitle>
-          <AlertDescription>
-            Su reserva está hecha igual. Escribiles desde el WhatsApp del
-            restaurante con el botón de cada reserva.
-          </AlertDescription>
-        </Alert>
-      ) : null}
+      {bookings && <ConfirmationAlerts bookings={bookings} />}
     </>
   );
 }
@@ -811,7 +739,7 @@ function BookingRow({
   booking: Booking;
   onEdit: (booking: BookingToEdit) => void;
 }) {
-  const { isPrimary, restaurantName } = Route.useRouteContext();
+  const { isPrimary } = Route.useRouteContext();
   const changeStatus = useConvexMutation(api.reservations.setStatus);
   const setStatus = useMutation({ mutationFn: changeStatus });
   const removeBooking = useConvexMutation(api.reservations.remove);
@@ -826,14 +754,12 @@ function BookingRow({
     : remove.isError
       ? "No se pudo eliminar. Revisá la conexión y probá de nuevo."
       : undefined;
-  // Closed until tapped, except when the confirmation didn't arrive: the
-  // button to write to the customer is what the alert above points to.
-  const [open, setOpen] = useState<boolean>();
+  // The list above already puts failed confirmations and actions in view.
+  const [expanded, setExpanded] = useState(false);
   const onSetStatus = (status: "confirmed" | "cancelled") => {
     remove.reset();
-    // Kept open as the row moves, so undoing it is right there, even when it
-    // was only open because the confirmation didn't arrive.
-    setOpen(true);
+    // Keep the details open as the row moves, so undo is right there.
+    setExpanded(true);
     setStatus.mutate({ id: booking._id, status });
   };
   const onRemove = () => {
@@ -845,16 +771,15 @@ function BookingRow({
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const cancelled = booking.status === "cancelled";
   const warning = cancelled || !isPrimary ? undefined : serviceHoursWarning(booking.time);
-  const delivery = deliveryOf(booking);
+  const delivery = bookingDelivery(booking);
   const undelivered = !cancelled && isUndelivered(delivery.status);
-  const expanded = open ?? undelivered;
+  const resolvedAt = undelivered ? delivery.latest.confirmationResolvedAt : undefined;
   const detailsId = useId();
   // Show what the customer asked for last; earlier submissions go below.
-  const latest = latestSubmission(booking);
+  const { latest } = delivery;
   const earlier = [booking, ...booking.repeats]
     .filter((submission) => submission !== latest)
     .sort((a, b) => a._creationTime - b._creationTime);
-  const summary = `${formatLongDate(booking.date)} a las ${booking.time} hs, ${formatPeople(latest.people)}`;
 
   return (
     <li className={cn("py-1", cancelled && "text-muted-foreground")}>
@@ -862,7 +787,7 @@ function BookingRow({
         type="button"
         aria-expanded={expanded}
         aria-controls={detailsId}
-        onClick={() => setOpen(!expanded)}
+        onClick={() => setExpanded(!expanded)}
         className={cn(
           ROW_COLUMNS,
           "w-full rounded-md py-2 text-left transition-colors outline-none hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50",
@@ -913,7 +838,12 @@ function BookingRow({
                 : "Canceló el equipo"}
             </span>
           ) : (
-            <ConfirmationMark status={delivery.status} />
+            <ConfirmationMark
+              status={delivery.status}
+              mark={resolvedAt !== undefined
+                ? { label: "Resuelta", icon: CircleCheck, tone: "pending" }
+                : undefined}
+            />
           )}
         </span>
       </button>
@@ -943,14 +873,13 @@ function BookingRow({
                 : "Hecha en la página"}{" "}
               {formatMoment(booking._creationTime)}.
             </Detail>
-            {/* Like the row, which shows who cancelled it instead: a failed
-                send's "escribile para confirmársela" would be wrong here. */}
             {!cancelled ? (
               <Detail label="Confirmación">
                 <span title={undelivered ? delivery.error : undefined}>
-                  {whatsappFailureReason(delivery) === "country_restricted"
-                    ? `${COUNTRY_RESTRICTION_STAFF} La reserva está confirmada. Escribile desde el WhatsApp del restaurante.`
-                    : CONFIRMATION_DETAILS[delivery.status]}
+                  {confirmationText(booking, delivery)}
+                  {resolvedAt !== undefined && (
+                    <> El equipo marcó el aviso como resuelto {formatMoment(resolvedAt)}.</>
+                  )}
                 </span>
               </Detail>
             ) : null}
@@ -990,21 +919,9 @@ function BookingRow({
           </dl>
 
           <div className="flex flex-wrap items-center gap-2">
-            {undelivered && booking.phone ? (
-              <a
-                href={customerChatUrl(
-                  booking.phone,
-                  `¡Hola ${latest.name}! Te escribimos de ${isPrimary ? RESTAURANT_NAME : restaurantName ?? "nuestro restaurante"}: tu reserva para el ${summary} está confirmada. ¡Te esperamos!`,
-                )}
-                target="_blank"
-                rel="noopener noreferrer"
-                // Through `cn`, like `Button`: the outline's border has to
-                // replace the base's `border-transparent`.
-                className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-              >
-                Escribirle por WhatsApp
-              </a>
-            ) : null}
+            {undelivered && (
+              <ConfirmationActions key={latest._id} submission={latest} disabled={!canChange} />
+            )}
             {cancelled && confirmingRemove ? (
               <>
                 <span className="text-sm">

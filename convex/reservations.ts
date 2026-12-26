@@ -6,7 +6,7 @@ import { mutation, query, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
-import { reservationStatusValidator } from "./schema";
+import { reservationStatusValidator, whatsappStatus } from "./schema";
 import {
   BOOKING_NOTES_MAX_LENGTH,
   STAFF_BOOKING_NOTES_MAX_LENGTH,
@@ -24,7 +24,7 @@ import { formatWhatsappNumber, normalizeWhatsappNumber } from "./lib/phone";
 import { cancelLinkState, isCancelToken } from "./lib/cancelLink";
 import { groupRepeats, latestSubmission } from "./lib/repeats";
 import { takeWholeDays } from "./lib/upcoming";
-import { whatsappFailureReason } from "./lib/whatsappStatus";
+import { bookingDelivery, isUndelivered, whatsappFailureReason } from "./lib/whatsappStatus";
 
 /**
  * Abuse limits. Every booking sends a paid WhatsApp message from the
@@ -318,6 +318,9 @@ function adminBookings(rows: Doc<"reservations">[]) {
       editedAt: row.editedAt,
       whatsappStatus: row.whatsapp.status,
       whatsappError: row.whatsapp.error,
+      confirmationResolvedAt: row.confirmationResolution?.status === row.whatsapp.status
+        ? row.confirmationResolution.at
+        : undefined,
     })),
   );
 }
@@ -390,6 +393,32 @@ async function bookingWithRepeats(
     .collect();
   return [reservation, ...repeats];
 }
+
+/**
+ * Resolve the alert for the submission the staff member saw. A delayed click
+ * mustn't clear a newer failure, or override a successful delivery.
+ */
+export const setConfirmationResolved = mutation({
+  args: { id: v.id("reservations"), expectedStatus: whatsappStatus, resolved: v.boolean() },
+  handler: async (ctx, { id, expectedStatus, resolved }) => {
+    const { orgId, userId } = await requireOrg(ctx);
+    const [booking] = adminBookings(await bookingWithRepeats(ctx, id, orgId));
+    const { latest, status } = bookingDelivery(booking);
+    if (
+      booking.status !== "confirmed" ||
+      latest._id !== id ||
+      latest.whatsappStatus !== expectedStatus ||
+      !isUndelivered(expectedStatus) ||
+      !isUndelivered(status)
+    ) {
+      throw new ConvexError("La confirmación cambió. Revisá la reserva antes de continuar.");
+    }
+    if ((latest.confirmationResolvedAt !== undefined) === resolved) return;
+    await ctx.db.patch("reservations", id, {
+      confirmationResolution: resolved ? { by: userId, at: Date.now(), status: expectedStatus } : undefined,
+    });
+  },
+});
 
 /**
  * Cancels a booking (or restores one cancelled by mistake), with its repeat
