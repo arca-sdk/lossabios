@@ -221,6 +221,15 @@ it("closes an owner page when the live access check reports a demotion", async (
   await waitFor(() => expect(client.getQueryState(settings)).toBeUndefined());
 });
 
+it.each([
+  ["/admin", "Agregar reserva", "Agregar una reserva"],
+  ["/admin/navidad", "Agregar pedido", "Agregar un pedido"],
+])("opens the form on the first tap at %s without requiring a hover", async (path, button, dialog) => {
+  await open(member, staff, { path, initialPage: undefined });
+  fireEvent.click(await screen.findByRole("button", { name: button }));
+  expect(await screen.findByRole("dialog", { name: dialog }, { timeout: 3000 })).toBeTruthy();
+});
+
 it("waits for live orders before offering payment actions", async () => {
   const order = {
     _id: "order", _creationTime: 1, name: "Luz", number: 1, phone: "5491112345678",

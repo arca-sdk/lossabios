@@ -1,6 +1,5 @@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import { put } from "@vercel/blob/client";
 
 import { deleteUnusedMenuPhotos, menuPhotoUploadToken } from "#/server/functions";
 import { ImageError, shrinkImage } from "./image";
@@ -26,14 +25,16 @@ const upload = Effect.fn("MenuPhotos.upload")(function* (file: File, signal: Abo
   );
   if (!token.ok) return yield* Effect.fail(new RefusedError(token.message));
   signal.throwIfAborted();
-  const blob = yield* Effect.tryPromise(() =>
-    put(token.pathname, image.blob, {
+  const blob = yield* Effect.tryPromise(async () => {
+    const { put } = await import("@vercel/blob/client");
+    signal.throwIfAborted();
+    return put(token.pathname, image.blob, {
       access: "public",
       token: token.token,
       contentType: image.contentType,
       abortSignal: signal,
-    }),
-  );
+    });
+  });
   return blob.url;
 });
 

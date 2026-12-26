@@ -1,4 +1,4 @@
-import { useContext, useId, useState } from "react";
+import { Suspense, useContext, useId, useState } from "react";
 import { useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
@@ -6,11 +6,8 @@ import { useConvexAuth } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ChevronDown, ChevronLeft, ChevronRight, CircleCheck, Plus, TriangleAlert } from "lucide-react";
 
-import {
-  BookingDialog,
-  type AddedBooking,
-  type BookingToEdit,
-} from "@/components/booking-form";
+import type { AddedBooking, BookingToEdit } from "@/components/booking-form";
+import { lazyControl } from "@/components/lazy-control";
 import {
   BookingsLive,
   ConfirmationActions,
@@ -65,6 +62,10 @@ import {
   formatLongDate,
   formatPeople,
 } from "../../convex/lib/reservationRules";
+
+const { Control: BookingDialog, intent: dialogIntent } = lazyControl(
+  async () => (await import("@/components/booking-form")).BookingDialog,
+);
 
 export const Route = createFileRoute("/admin/_authed/_admin/")({
   // `?dia=YYYY-MM-DD` lists that day alone; without it, everything ahead.
@@ -157,26 +158,33 @@ function BookingsPage() {
             Tocá una para ver los datos, modificarla o cancelarla.
           </p>
         </div>
-        <Button type="button" disabled={!isAuthenticated} onClick={() => openForm({ kind: "add" })}>
+        <Button
+          {...dialogIntent}
+          type="button"
+          disabled={!isAuthenticated}
+          onClick={() => openForm({ kind: "add" })}
+        >
           <Plus />
           Agregar reserva
         </Button>
       </div>
 
       {form ? (
-        <BookingDialog
-          key={formKey}
-          open={formOpen}
-          booking={form.kind === "edit" ? form.booking : undefined}
-          // The day on screen, unless it's already past.
-          defaultDate={dia && dia >= today ? dia : today}
-          onAdded={(booking) => {
-            setAdded(booking);
-            setFormOpen(false);
-          }}
-          onClose={() => setFormOpen(false)}
-          onClosed={() => setForm(undefined)}
-        />
+        <Suspense fallback={<p role="status">Abriendo formulario…</p>}>
+          <BookingDialog
+            key={formKey}
+            open={formOpen}
+            booking={form.kind === "edit" ? form.booking : undefined}
+            // The day on screen, unless it's already past.
+            defaultDate={dia && dia >= today ? dia : today}
+            onAdded={(booking) => {
+              setAdded(booking);
+              setFormOpen(false);
+            }}
+            onClose={() => setFormOpen(false)}
+            onClosed={() => setForm(undefined)}
+          />
+        </Suspense>
       ) : null}
 
       {added ? <AddedAlert booking={added} /> : null}
@@ -752,50 +760,22 @@ function BookingRow({
   onEdit: (booking: BookingToEdit) => void;
 }) {
   const { isPrimary } = Route.useRouteContext();
-  const changeStatus = useConvexMutation(api.reservations.setStatus);
-  const setStatus = useMutation({ mutationFn: changeStatus });
-  const removeBooking = useConvexMutation(api.reservations.remove);
-  const remove = useMutation({ mutationFn: removeBooking });
-  const pending = setStatus.isPending;
-  const removing = remove.isPending;
-  const canChange = useContext(BookingsLive) && !pending && !removing;
-  const error = setStatus.isError
-    ? "No se pudo guardar. Revisá la conexión y probá de nuevo."
-    : remove.isError
-      ? "No se pudo eliminar. Revisá la conexión y probá de nuevo."
-      : undefined;
-  // The list above already puts failed confirmations and actions in view.
-  const [expanded, setExpanded] = useState(false);
-  const onSetStatus = (status: "confirmed" | "cancelled") => {
-    remove.reset();
-    // Keep the details open as the row moves, so undo is right there.
-    setExpanded(true);
-    setStatus.mutate({ id: booking._id, status });
-  };
-  const onRemove = () => {
-    setStatus.reset();
-    remove.mutate({ id: booking._id });
-  };
-
-  const [confirmingCancel, setConfirmingCancel] = useState(false);
-  const [confirmingRemove, setConfirmingRemove] = useState(false);
+  // Mount mutation hooks only on first open. Keeping them after collapse
+  // preserves pending work and errors if the row is opened again.
+  const [expanded, setExpanded] = useState<boolean>();
   const cancelled = booking.status === "cancelled";
   const warning = cancelled || !isPrimary ? undefined : serviceHoursWarning(booking.time);
   const delivery = bookingDelivery(booking);
   const undelivered = !cancelled && isUndelivered(delivery.status);
   const resolvedAt = undelivered ? delivery.latest.confirmationResolvedAt : undefined;
   const detailsId = useId();
-  // Show what the customer asked for last; earlier submissions go below.
   const { latest } = delivery;
-  const earlier = [booking, ...booking.repeats]
-    .filter((submission) => submission !== latest)
-    .sort((a, b) => a._creationTime - b._creationTime);
 
   return (
     <li className={cn("py-1", cancelled && "text-muted-foreground")}>
       <button
         type="button"
-        aria-expanded={expanded}
+        aria-expanded={!!expanded}
         aria-controls={detailsId}
         onClick={() => setExpanded(!expanded)}
         className={cn(
@@ -858,191 +838,246 @@ function BookingRow({
         </span>
       </button>
 
-      {expanded ? (
-        <div
-          id={detailsId}
-          // Lined up with the name on wider screens.
-          className="mx-2 mt-1 mb-2 flex flex-col gap-3 rounded-lg bg-muted/50 p-3 text-foreground sm:ml-13"
-        >
-          <dl className="flex flex-col gap-2">
-            {booking.phone ? (
-              <Detail label="WhatsApp">
-                <a
-                  href={customerChatUrl(booking.phone)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline underline-offset-4"
-                >
-                  {formatWhatsappNumber(booking.phone)}
-                </a>
-              </Detail>
-            ) : null}
-            <Detail label="Reserva">
-              {booking.addedByStaff
-                ? "La agregó el equipo"
-                : "Hecha en la página"}{" "}
-              {formatMoment(booking._creationTime)}.
-            </Detail>
-            {!cancelled ? (
-              <Detail label="Confirmación">
-                <span title={undelivered ? delivery.error : undefined}>
-                  {confirmationText(booking, delivery)}
-                  {resolvedAt !== undefined && (
-                    <> El equipo marcó el aviso como resuelto {formatMoment(resolvedAt)}.</>
-                  )}
-                </span>
-              </Detail>
-            ) : null}
-            {booking.editedAt !== undefined ? (
-              <Detail label="Cambios">
-                La modificó el equipo {formatMoment(booking.editedAt)}.
-              </Detail>
-            ) : null}
-            {cancelled ? (
-              <Detail label="Cancelación">
-                {booking.cancelledByCustomer
-                  ? "La canceló el cliente con el botón de su WhatsApp"
-                  : "La canceló el equipo"}
-                {booking.cancelledAt !== undefined
-                  ? ` ${formatMoment(booking.cancelledAt)}`
-                  : ""}
-                .
-              </Detail>
-            ) : null}
-            {earlier.length > 0 ? (
-              <Detail label="Envíos">
-                <p>
-                  La envió {earlier.length + 1} veces; arriba está el último
-                  envío. Los anteriores:
-                </p>
-                <ul className="text-muted-foreground">
-                  {earlier.map((submission) => (
-                    <li key={submission._id}>
-                      {submittedAt.format(submission._creationTime)} ·{" "}
-                      {submission.name} · {formatPeople(submission.people)}
-                      {submission.notes ? ` · ${submission.notes}` : ""}
-                    </li>
-                  ))}
-                </ul>
-              </Detail>
-            ) : null}
-          </dl>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {undelivered && (
-              <ConfirmationActions key={latest._id} submission={latest} disabled={!canChange} />
-            )}
-            {cancelled && confirmingRemove ? (
-              <>
-                <span className="text-sm">
-                  ¿Eliminarla? No se puede deshacer.
-                </span>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="sm"
-                  disabled={!canChange}
-                  onClick={() => {
-                    onRemove();
-                    setConfirmingRemove(false);
-                  }}
-                >
-                  Sí, eliminar
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setConfirmingRemove(false)}
-                >
-                  No
-                </Button>
-              </>
-            ) : cancelled ? (
-              <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={!canChange}
-                  onClick={() => onSetStatus("confirmed")}
-                >
-                  {pending ? "Restaurando…" : "Restaurar"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={!canChange}
-                  onClick={() => setConfirmingRemove(true)}
-                >
-                  {removing ? "Eliminando…" : "Eliminar"}
-                </Button>
-              </>
-            ) : confirmingCancel ? (
-              <>
-                <span className="text-sm">¿Cancelar esta reserva?</span>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="sm"
-                  disabled={!canChange}
-                  onClick={() => {
-                    onSetStatus("cancelled");
-                    setConfirmingCancel(false);
-                  }}
-                >
-                  Sí, cancelar
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setConfirmingCancel(false)}
-                >
-                  No
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={!canChange}
-                  onClick={() =>
-                    onEdit({
-                      _id: booking._id,
-                      name: latest.name,
-                      phone: booking.phone,
-                      date: booking.date,
-                      time: booking.time,
-                      people: latest.people,
-                      notes: latest.notes,
-                    })
-                  }
-                >
-                  Modificar reserva
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={!canChange}
-                  onClick={() => setConfirmingCancel(true)}
-                >
-                  {pending ? "Cancelando…" : "Cancelar reserva"}
-                </Button>
-              </>
-            )}
-            {error ? (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+      {expanded !== undefined && (
+        <BookingDetails
+          booking={booking}
+          expanded={expanded}
+          detailsId={detailsId}
+          delivery={delivery}
+          onEdit={onEdit}
+        />
+      )}
     </li>
+  );
+}
+
+function BookingDetails({
+  booking, expanded, detailsId, delivery, onEdit,
+}: {
+  booking: Booking;
+  expanded: boolean;
+  detailsId: string;
+  delivery: ReturnType<typeof bookingDelivery<Booking["repeats"][number]>>;
+  onEdit: (booking: BookingToEdit) => void;
+}) {
+  const changeStatus = useConvexMutation(api.reservations.setStatus);
+  const setStatus = useMutation({ mutationFn: changeStatus });
+  const removeBooking = useConvexMutation(api.reservations.remove);
+  const remove = useMutation({ mutationFn: removeBooking });
+  const pending = setStatus.isPending;
+  const removing = remove.isPending;
+  const canChange = useContext(BookingsLive) && !pending && !removing;
+  const error = setStatus.isError
+    ? "No se pudo guardar. Revisá la conexión y probá de nuevo."
+    : remove.isError
+      ? "No se pudo eliminar. Revisá la conexión y probá de nuevo."
+      : undefined;
+  const onSetStatus = (status: "confirmed" | "cancelled") => {
+    remove.reset();
+    setStatus.mutate({ id: booking._id, status });
+  };
+  const onRemove = () => {
+    setStatus.reset();
+    remove.mutate({ id: booking._id });
+  };
+
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
+  if (!expanded) return null;
+
+  const { latest } = delivery;
+  const cancelled = booking.status === "cancelled";
+  const undelivered = !cancelled && isUndelivered(delivery.status);
+  const resolvedAt = undelivered ? latest.confirmationResolvedAt : undefined;
+  // Show what the customer asked for last; earlier submissions go below.
+  const earlier = [booking, ...booking.repeats]
+    .filter((submission) => submission !== latest)
+    .sort((a, b) => a._creationTime - b._creationTime);
+
+  return (
+    <div
+      id={detailsId}
+      // Lined up with the name on wider screens.
+      className="mx-2 mt-1 mb-2 flex flex-col gap-3 rounded-lg bg-muted/50 p-3 text-foreground sm:ml-13"
+    >
+      <dl className="flex flex-col gap-2">
+        {booking.phone ? (
+          <Detail label="WhatsApp">
+            <a
+              href={customerChatUrl(booking.phone)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline underline-offset-4"
+            >
+              {formatWhatsappNumber(booking.phone)}
+            </a>
+          </Detail>
+        ) : null}
+        <Detail label="Reserva">
+          {booking.addedByStaff
+            ? "La agregó el equipo"
+            : "Hecha en la página"}{" "}
+          {formatMoment(booking._creationTime)}.
+        </Detail>
+        {!cancelled ? (
+          <Detail label="Confirmación">
+            <span title={undelivered ? delivery.error : undefined}>
+              {confirmationText(booking, delivery)}
+              {resolvedAt !== undefined && (
+                <> El equipo marcó el aviso como resuelto {formatMoment(resolvedAt)}.</>
+              )}
+            </span>
+          </Detail>
+        ) : null}
+        {booking.editedAt !== undefined ? (
+          <Detail label="Cambios">
+            La modificó el equipo {formatMoment(booking.editedAt)}.
+          </Detail>
+        ) : null}
+        {cancelled ? (
+          <Detail label="Cancelación">
+            {booking.cancelledByCustomer
+              ? "La canceló el cliente con el botón de su WhatsApp"
+              : "La canceló el equipo"}
+            {booking.cancelledAt !== undefined
+              ? ` ${formatMoment(booking.cancelledAt)}`
+              : ""}
+            .
+          </Detail>
+        ) : null}
+        {earlier.length > 0 ? (
+          <Detail label="Envíos">
+            <p>
+              La envió {earlier.length + 1} veces; arriba está el último
+              envío. Los anteriores:
+            </p>
+            <ul className="text-muted-foreground">
+              {earlier.map((submission) => (
+                <li key={submission._id}>
+                  {submittedAt.format(submission._creationTime)} ·{" "}
+                  {submission.name} · {formatPeople(submission.people)}
+                  {submission.notes ? ` · ${submission.notes}` : ""}
+                </li>
+              ))}
+            </ul>
+          </Detail>
+        ) : null}
+      </dl>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {undelivered && (
+          <ConfirmationActions key={latest._id} submission={latest} disabled={!canChange} />
+        )}
+        {cancelled && confirmingRemove ? (
+          <>
+            <span className="text-sm">
+              ¿Eliminarla? No se puede deshacer.
+            </span>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={!canChange}
+              onClick={() => {
+                onRemove();
+                setConfirmingRemove(false);
+              }}
+            >
+              Sí, eliminar
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmingRemove(false)}
+            >
+              No
+            </Button>
+          </>
+        ) : cancelled ? (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!canChange}
+              onClick={() => onSetStatus("confirmed")}
+            >
+              {pending ? "Restaurando…" : "Restaurar"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!canChange}
+              onClick={() => setConfirmingRemove(true)}
+            >
+              {removing ? "Eliminando…" : "Eliminar"}
+            </Button>
+          </>
+        ) : confirmingCancel ? (
+          <>
+            <span className="text-sm">¿Cancelar esta reserva?</span>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={!canChange}
+              onClick={() => {
+                onSetStatus("cancelled");
+                setConfirmingCancel(false);
+              }}
+            >
+              Sí, cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmingCancel(false)}
+            >
+              No
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!canChange}
+              {...dialogIntent}
+              onClick={() =>
+                onEdit({
+                  _id: booking._id,
+                  name: latest.name,
+                  phone: booking.phone,
+                  date: booking.date,
+                  time: booking.time,
+                  people: latest.people,
+                  notes: latest.notes,
+                })
+              }
+            >
+              Modificar reserva
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!canChange}
+              onClick={() => setConfirmingCancel(true)}
+            >
+              {pending ? "Cancelando…" : "Cancelar reserva"}
+            </Button>
+          </>
+        )}
+        {error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    </div>
   );
 }
