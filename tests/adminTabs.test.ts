@@ -25,7 +25,10 @@ import { api } from "../convex/_generated/api";
 import { EMPTY_MENU } from "../convex/lib/menu";
 import { restaurantNow } from "../convex/lib/reservationRules";
 
-const { getAuthState } = vi.hoisted(() => ({ getAuthState: vi.fn() }));
+const { getAuthState, convex } = vi.hoisted(() => ({
+  getAuthState: vi.fn(),
+  convex: { watchQuery: vi.fn() },
+}));
 const staff = {
   userId: "user_1",
   orgId: "org_1",
@@ -34,6 +37,9 @@ const staff = {
   isAuthenticated: true,
   isLoading: false,
   isRefreshing: false,
+  hasEverConnected: true,
+  isWebSocketConnected: true,
+  connectionRetries: 0,
 };
 const Session = createContext(staff);
 vi.mock("#/server/functions", () => ({ getAuthState }));
@@ -45,7 +51,9 @@ vi.mock("@clerk/tanstack-react-start", () => ({
 }));
 vi.mock("convex/react", async (original) => ({
   ...(await original<typeof import("convex/react")>()),
+  useConvex: () => convex,
   useConvexAuth: () => useContext(Session),
+  useConvexConnectionState: () => useContext(Session),
 }));
 vi.mock("@convex-dev/react-query", async (original) => ({
   ...(await original<typeof import("@convex-dev/react-query")>()),
@@ -189,6 +197,94 @@ it("opens all five staff tabs from live data without another access or list requ
   }
   expect(getAuthState).toHaveBeenCalledTimes(1);
   expect(queryFn).toHaveBeenCalledTimes(6);
+});
+
+it("warns immediately when offline and keeps the warning across tabs until Convex catches up", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const { queryFn, setSession } = await open();
+  await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(6));
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  online.mockReturnValue(false);
+  fireEvent(window, new Event("offline"));
+  const warning = screen.getByRole("alert");
+  expect(warning.textContent).toContain("Sin conexión.");
+  expect(warning.textContent).toContain("Los datos pueden estar desactualizados.");
+  fireEvent.click(screen.getByRole("link", { name: "Menú" }));
+  await screen.findByText("Tenedor libre y comida por peso");
+  expect(screen.getByRole("alert")).toBe(warning);
+
+  setSession({ ...staff, isWebSocketConnected: false, connectionRetries: 1 });
+  online.mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  expect(screen.getByRole("alert")).toBe(warning);
+  setSession({ ...staff, connectionRetries: 1 });
+  expect(screen.getByRole("alert")).toBe(warning);
+  setSession({ ...staff, isRefreshing: true });
+  expect(screen.getByRole("alert")).toBe(warning);
+  setSession(staff);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(getAuthState).toHaveBeenCalledTimes(1);
+  expect(queryFn).toHaveBeenCalledTimes(6);
+});
+
+it("keeps the offline warning until the still-open socket answers after going online", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const unsubscribe = vi.fn();
+  const onUpdate = vi.fn<(callback: () => void) => () => void>().mockReturnValue(unsubscribe);
+  convex.watchQuery.mockReturnValue({ onUpdate });
+  const { queryFn } = await open();
+  await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(6));
+
+  online.mockReturnValue(false);
+  fireEvent(window, new Event("offline"));
+  const warning = screen.getByRole("alert");
+  expect(convex.watchQuery).not.toHaveBeenCalled();
+  online.mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  expect(screen.getByRole("alert")).toBe(warning);
+  expect(onUpdate).toHaveBeenCalledTimes(1);
+  act(() => onUpdate.mock.calls[0][0]());
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+});
+
+it("ignores short socket reconnects and warns on sustained loss even with internet", async () => {
+  const { setSession, queryFn } = await open();
+  await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(6));
+  vi.useFakeTimers();
+  const lost = { ...staff, isWebSocketConnected: false };
+  setSession(lost);
+  act(() => vi.advanceTimersByTime(500));
+  expect(screen.queryByRole("alert")).toBeNull();
+  setSession(staff);
+  act(() => vi.advanceTimersByTime(1000));
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  setSession(lost);
+  act(() => vi.advanceTimersByTime(1000));
+  expect(screen.getByRole("alert")).toBeTruthy();
+  setSession(staff);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("gives the initial connection time to open but warns if it stalls", async () => {
+  vi.useFakeTimers();
+  const connecting = { ...staff, isLoading: true, isAuthenticated: false };
+  const { setSession, queryFn } = await open(member, {
+    ...connecting,
+    hasEverConnected: false,
+    isWebSocketConnected: false,
+  });
+  act(() => vi.advanceTimersByTime(1000));
+  expect(screen.queryByRole("alert")).toBeNull();
+  setSession(connecting);
+  act(() => vi.advanceTimersByTime(7000));
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(screen.getByText("No hay reservas de hoy en adelante.")).toBeTruthy();
+  expect(queryFn).not.toHaveBeenCalled();
+  setSession(staff);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it.each([{ orgId: "org_2" }, { userId: "user_2" }])(

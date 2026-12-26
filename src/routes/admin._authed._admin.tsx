@@ -1,9 +1,10 @@
 import { useLayoutEffect } from "react";
 import { UserButton, useAuth, useOrganization } from "@clerk/tanstack-react-start";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { Link, Outlet, createFileRoute } from "@tanstack/react-router";
+import { ClientOnly, Link, Outlet, createFileRoute } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 
+import { AdminConnectionBanner } from "@/components/admin-connection-banner";
 import { RestaurantSwitcher } from "@/components/restaurant-switcher";
 import { adminTabQuery } from "@/lib/admin-tab-query";
 import { restaurantAccess } from "@/lib/restaurant-access";
@@ -130,6 +131,9 @@ function AdminShell() {
           </p>
         )}
       </header>
+      <ClientOnly>
+        <AdminConnectionBanner />
+      </ClientOnly>
       <main className="flex flex-1 flex-col gap-6 py-8">
         <Outlet />
       </main>
