@@ -51,18 +51,6 @@ import {
 
 type FieldName = NonNullable<StaffOrderError["field"]>;
 
-/** An order just added, for the page to confirm above the list. */
-export type AddedOrder = {
-  number: number;
-  name: string;
-  /** E.164, for the chat with the customer. */
-  phone: string;
-  lines: OrderLine[];
-  total: number;
-  pickup: Pickup;
-  paid: boolean;
-};
-
 type OrderValues = {
   name: string;
   phone: string;
@@ -87,7 +75,7 @@ export function ChristmasOrderDialog({
 }: {
   open: boolean;
   /** The order was saved; the page closes the dialog. */
-  onAdded: (order: AddedOrder) => void;
+  onAdded: (number: number) => void;
   /** Asks the page to close the dialog. */
   onClose: () => void;
   /** The dialog finished closing: the page can unmount it. */
@@ -125,7 +113,7 @@ function OrderForm({
   onClose,
 }: {
   onSavingChange: (saving: boolean) => void;
-  onAdded: (order: AddedOrder) => void;
+  onAdded: (number: number) => void;
   onClose: () => void;
 }) {
   // An action (it makes the order's token), so through the client.
@@ -146,18 +134,9 @@ function OrderForm({
     return lastRequest.current.id;
   }
   const save = useMutation({
-    // From the values sent, not the form: it can change while saving.
-    mutationFn: async (values: OrderValues): Promise<AddedOrder> => {
-      const { number, phone } = await convexClient.action(api.christmasOrders.add, values);
-      return {
-        number,
-        phone,
-        name: values.name.replace(/\s+/g, " ").trim(),
-        lines: values.lines,
-        total: orderTotal(values.lines),
-        pickup: values.pickup,
-        paid: values.paid,
-      };
+    mutationFn: async (values: OrderValues) => {
+      const { number } = await convexClient.action(api.christmasOrders.add, values);
+      return number;
     },
   });
   const saveError = saveErrorOf(save.error);
