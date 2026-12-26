@@ -21,13 +21,14 @@ export const Route = createFileRoute("/admin/_authed/_admin/restaurant")({
 });
 
 function Settings() {
-  const { orgId } = Route.useRouteContext();
+  const { orgId, initialPage } = Route.useRouteContext();
   const { organization } = useOrganization();
   const { isAuthenticated } = useConvexAuth();
   const router = useRouter();
-  const { data, isError } = useQuery(
-    adminTabQuery(api.restaurants.forStaff, isAuthenticated ? {} : "skip"),
-  );
+  const { data, isError, isPlaceholderData } = useQuery({
+    ...adminTabQuery(api.restaurants.forStaff, isAuthenticated ? {} : "skip"),
+    placeholderData: initialPage?.kind === "site" ? initialPage.data : undefined,
+  });
   const [draft, setDraft] = useState<Profile>();
   const save = useMutation({
     mutationFn: useConvexMutation(api.restaurants.save),
@@ -41,8 +42,9 @@ function Settings() {
     enableBeforeUnload: !!draft,
     shouldBlockFn: () => !window.confirm("¿Salir sin guardar los cambios del sitio?"),
   });
-  if (!data || !organization) return <p>{isError ? "No se pudo cargar el sitio." : "Cargando…"}</p>;
-  const value = draft ?? data.profile ?? newProfile(organization.name);
+  if (!data) return <p>{isError ? "No se pudo cargar el sitio." : "Cargando…"}</p>;
+  const value = draft ?? data.profile ?? newProfile(organization?.name ?? "");
+  const readOnly = isPlaceholderData || (!data.profile && !organization);
   function change(fields: Partial<Profile>) {
     save.reset();
     setDraft({ ...value, ...fields });
@@ -52,6 +54,7 @@ function Settings() {
       className="space-y-6"
       onSubmit={(event) => {
         event.preventDefault();
+        if (readOnly || save.isPending) return;
         save.mutate({ profile: value, expectedOrgId: orgId });
       }}
     >
@@ -91,7 +94,7 @@ function Settings() {
         </p>
         <p>4. Marcá «Publicar sitio y recibir reservas» y guardá los cambios.</p>
       </section>
-      <fieldset className="space-y-6" disabled={save.isPending}>
+      <fieldset className="space-y-6" disabled={readOnly || save.isPending}>
         <section className="grid gap-4 rounded-2xl border p-5 text-sm sm:grid-cols-2">
           <label className="space-y-2">
             Nombre público

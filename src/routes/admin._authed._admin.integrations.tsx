@@ -21,13 +21,16 @@ type Settings = FunctionReturnType<typeof api.integrations.settings>;
 type Provider = "payment" | "whatsapp";
 
 function Integrations() {
-  const { orgId, isPrimary, restaurantName } = Route.useRouteContext();
+  const { orgId, isPrimary, restaurantName, initialPage } = Route.useRouteContext();
   const { isAuthenticated } = useConvexAuth();
-  const { data, isError } = useQuery(
-    adminTabQuery(api.integrations.settings, isAuthenticated ? {} : "skip"),
-  );
-  if (isError) return <p role="alert">No pudimos cargar las integraciones.</p>;
-  if (!data || orgId !== data.orgId) return <p role="status">Cargando…</p>;
+  const { data, isError, isPlaceholderData } = useQuery({
+    ...adminTabQuery(api.integrations.settings, isAuthenticated ? {} : "skip"),
+    placeholderData: initialPage?.kind === "integrations" ? initialPage.data : undefined,
+  });
+  if (isError || (data && orgId !== data.orgId)) {
+    return <p role="alert">No pudimos cargar las integraciones. Volvé a entrar al panel.</p>;
+  }
+  if (!data) return <p role="status">Cargando…</p>;
   return (
     <div className="space-y-5 ph-mask">
       <header>
@@ -57,8 +60,9 @@ function Integrations() {
             Solo los administradores pueden cambiar las credenciales. Se guardan cifradas. Dejá los
             campos de clave vacíos para mantener las actuales.
           </p>
-          <IntegrationForm data={data} provider="payment" />
-          <IntegrationForm data={data} provider="whatsapp" />
+          {/* Replace uncontrolled defaults once, before staff can edit. */}
+          <IntegrationForm key={`payment-${isPlaceholderData}`} data={data} provider="payment" readOnly={isPlaceholderData} />
+          <IntegrationForm key={`whatsapp-${isPlaceholderData}`} data={data} provider="whatsapp" readOnly={isPlaceholderData} />
           {!isPrimary && (
             <Link to="/admin/restaurant" className="inline-block text-sm underline">
               Volver al sitio del restaurante
@@ -116,12 +120,17 @@ function Secret({ name, label, saved }: { name: string; label: string; saved?: b
   );
 }
 
-function IntegrationForm({ data, provider }: { data: Settings; provider: Provider }) {
+function IntegrationForm({ data, provider, readOnly }: { data: Settings; provider: Provider; readOnly: boolean }) {
   const router = useRouter();
   const save = useAction(api.integrations.save);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
+  // The inputs are uncontrolled. Keep the version they were edited against
+  // so a live update can't silently authorize an overwrite of newer settings.
+  const [draftVersion, setDraftVersion] = useState<number>();
+  const version = draftVersion ?? data.version;
+  const conflict = version !== data.version && !pending;
   const payment = provider === "payment";
   const p = data.payment;
   const w = data.messaging;
@@ -129,7 +138,7 @@ function IntegrationForm({ data, provider }: { data: Settings; provider: Provide
   const configured = payment ? data.payments : data.whatsapp || data.orderWhatsapp;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || readOnly || conflict) return;
     const form = event.currentTarget;
     const fields = new FormData(form);
     const field = (key: string) => String(fields.get(key) ?? "").trim();
@@ -139,7 +148,7 @@ function IntegrationForm({ data, provider }: { data: Settings; provider: Provide
     try {
       await save({
         expectedOrgId: data.orgId,
-        version: data.version,
+        version,
         input: payment
           ? {
               payment: {
@@ -164,6 +173,7 @@ function IntegrationForm({ data, provider }: { data: Settings; provider: Provide
       });
       for (const el of form.querySelectorAll<HTMLInputElement>('input[type="password"]'))
         el.value = "";
+      setDraftVersion(undefined);
       setSaved(true);
       void router.invalidate();
     } catch (e) {
@@ -182,6 +192,7 @@ function IntegrationForm({ data, provider }: { data: Settings; provider: Provide
       onSubmit={submit}
       autoComplete="off"
       onChange={() => {
+        setDraftVersion(version);
         setSaved(false);
         setError("");
       }}
@@ -202,7 +213,7 @@ function IntegrationForm({ data, provider }: { data: Settings; provider: Provide
       ) : (
         <p role="alert">No hay una URL de webhook disponible en este entorno.</p>
       )}
-      <fieldset className="grid min-w-0 gap-4 sm:grid-cols-2" disabled={pending}>
+      <fieldset key={version} className="grid min-w-0 gap-4 sm:grid-cols-2" disabled={pending || readOnly}>
         <Secret
           label={payment ? "Access token" : "API key"}
           name={payment ? "token" : "key"}
@@ -288,7 +299,18 @@ function IntegrationForm({ data, provider }: { data: Settings; provider: Provide
           </>
         )}
       </fieldset>
-      <Button type="submit" disabled={pending}>
+      {conflict && (
+        <div role="alert" className="space-y-2">
+          <p>Las integraciones cambiaron mientras editabas. Descartá tus cambios para ver los datos actuales.</p>
+          <Button type="button" variant="outline" onClick={() => {
+            setDraftVersion(undefined);
+            setError("");
+          }}>
+            Descartar mis cambios
+          </Button>
+        </div>
+      )}
+      <Button type="submit" disabled={pending || readOnly || conflict}>
         {pending ? "Guardando…" : payment ? "Guardar Mercado Pago" : "Guardar YCloud"}
       </Button>
       {error && (
