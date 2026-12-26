@@ -18,13 +18,17 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { listRestaurants } from "#/server/functions";
 
-export function useRestaurants(userId: string, enabled: boolean) {
+export function useRestaurants(userId: string, enabled: boolean, pickerOrgId?: string) {
   // Listing can claim pending memberships. Only check on entry or explicit retry.
   return useQuery({
-    queryKey: ["restaurants", userId],
+    queryKey: ["restaurants", userId, pickerOrgId],
     queryFn: () => listRestaurants(),
     enabled,
     networkMode: "always",
+    // Reopening the picker shouldn't repeat a successful directory scan.
+    // Leave partial results and failures immediately retryable.
+    staleTime: ({ state }) =>
+      pickerOrgId && state.status === "success" && state.data?.incomplete === false ? 10_000 : 0,
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
@@ -166,7 +170,7 @@ export function RestaurantSwitcher({
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const { data, isError, isFetching, refetch } = useRestaurants(userId, open);
+  const { data, isError, isFetching, refetch } = useRestaurants(userId, open, orgId);
   const restaurants = data?.restaurants ?? [];
   const filter = restaurants.length > 1 ? search.trim().toLocaleLowerCase("es") : "";
   const matches = restaurants.filter((restaurant) =>
