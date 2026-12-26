@@ -361,28 +361,30 @@ function ReservationForm({
     },
   });
 
-  const values = useStore(form.store, (state) => state.values);
+  // Contact fields update independently of the calendar and time picker.
+  const selectedISO = useStore(form.store, (state) => state.values.date);
+  const selectedTime = useStore(form.store, (state) => state.values.time);
   const isSubmitting = useStore(form.store, (state) => state.isSubmitting);
   const selectedDate = useMemo(
-    () => (values.date ? parseLocalDate(values.date) : null),
-    [values.date],
+    () => (selectedISO ? parseLocalDate(selectedISO) : null),
+    [selectedISO],
   );
-  const selectedWeekday = values.date ? weekdayOf(values.date) : null;
+  const selectedWeekday = selectedISO ? weekdayOf(selectedISO) : null;
   const isClosedDay =
     selectedWeekday !== null && CLOSED_WEEKDAYS.has(selectedWeekday);
-  const slotClosure = findClosure(closures, values.date);
+  const slotClosure = findClosure(closures, selectedISO);
   const fullyClosed = slotClosure?.services.length === 2;
 
   // A date change or live closure can disable or remove the selected time.
   useEffect(() => {
-    if (!values.time) return;
+    if (!selectedTime) return;
     if (
-      isClosedSlot(slotClosure, values.time) ||
-      isPastSlot(values.date, values.time, clock)
+      isClosedSlot(slotClosure, selectedTime) ||
+      isPastSlot(selectedISO, selectedTime, clock)
     ) {
       form.setFieldValue("time", "");
     }
-  }, [clock, form, slotClosure, values.date, values.time]);
+  }, [clock, form, slotClosure, selectedISO, selectedTime]);
 
   return (
     <Card className="border-[#7c6344]/15 bg-white/70 shadow-lg backdrop-blur-md">
@@ -782,7 +784,7 @@ function ReservationForm({
                       closure={slotClosure}
                       onChangeDate={() => setIsDatePickerOpen(true)}
                       isDisabled={(slot) =>
-                        isClosedDay || isPastSlot(values.date, slot, clock)
+                        isClosedDay || isPastSlot(selectedISO, slot, clock)
                       }
                       invalid={Boolean(error)}
                     />

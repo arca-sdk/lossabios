@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, useBlocker } from "@tanstack/react-router";
@@ -165,35 +165,32 @@ function MenuEditorPage() {
     disabled: !dirty,
   });
 
-  const draft = edit?.draft ?? saved;
-  if (data === undefined || draft === undefined) {
-    return (
-      <>
-        <PageHeader />
-        {isError ? (
-          <Alert variant="destructive">
-            <AlertTitle>No se pudo cargar el menú</AlertTitle>
-            <AlertDescription>Recargá la página para reintentar.</AlertDescription>
-          </Alert>
-        ) : (
-          <p className="text-sm text-muted-foreground">Cargando…</p>
-        )}
-      </>
-    );
-  }
-  const version = data.version;
-  const savedContent = data.content;
-  const shown = draft;
-
-  function change(update: (current: MenuDraft) => MenuDraft) {
-    save.reset();
+  // Preserve the identity of the other sections' props during each keystroke.
+  // Always apply a change to the latest draft, including any completed uploads.
+  const resetSave = save.reset;
+  const change = useCallback((update: (current: MenuDraft) => MenuDraft) => {
+    if (!saved || !data || isPlaceholderData) return;
+    resetSave();
     setBadPrice(false);
     setEdit((current) =>
       current
         ? { ...current, draft: update(current.draft) }
-        : { draft: update(shown), version },
+        : { draft: update(saved), version: data.version },
     );
-  }
+  }, [data, saved, isPlaceholderData, resetSave]);
+
+  const editors = useMemo(() => {
+    function section<K extends keyof MenuDraft>(key: K) {
+      return (value: MenuDraft[K]) => change((d) => ({ ...d, [key]: value }));
+    }
+    return {
+      buffet: section("buffet"),
+      ramen: section("ramen"),
+      planchas: section("planchas"),
+      beverages: section("beverages"),
+      asianBeverages: section("asianBeverages"),
+    };
+  }, [change]);
 
   function discard() {
     for (const controller of uploads.values()) controller.abort();
@@ -217,7 +214,8 @@ function MenuEditorPage() {
    * on the flavor once it's in the store. Starting it is a change, so leaving
    * the page asks first; the menu can't be saved until it ends.
    */
-  function uploadPhoto(key: string, file: File) {
+  const uploadPhoto = useCallback((key: string, file: File) => {
+    if (!data || isPlaceholderData) return;
     const controller = new AbortController();
     change((d) => d);
     setUploads((current) => new Map(current).set(key, controller));
@@ -256,14 +254,34 @@ function MenuEditorPage() {
           return next;
         });
       });
-  }
+  }, [data, isPlaceholderData, change]);
 
-  const photos: PhotoUploads = {
+  const photos = useMemo<PhotoUploads>(() => ({
     uploading: (key) => uploads.has(key),
     error: (key) => photoErrors[key],
     upload: uploadPhoto,
-  };
+  }), [uploads, photoErrors, uploadPhoto]);
   const uploading = uploads.size > 0;
+
+  const draft = edit?.draft ?? saved;
+  if (data === undefined || draft === undefined) {
+    return (
+      <>
+        <PageHeader />
+        {isError ? (
+          <Alert variant="destructive">
+            <AlertTitle>No se pudo cargar el menú</AlertTitle>
+            <AlertDescription>Recargá la página para reintentar.</AlertDescription>
+          </Alert>
+        ) : (
+          <p className="text-sm text-muted-foreground">Cargando…</p>
+        )}
+      </>
+    );
+  }
+  const version = data.version;
+  const savedContent = data.content;
+  const shown = draft;
 
   function onSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -327,32 +345,30 @@ function MenuEditorPage() {
         >
           <BuffetCard
             buffet={shown.buffet}
-            onChange={(buffet) => change((d) => ({ ...d, buffet }))}
+            onChange={editors.buffet}
           />
           <DeferredItems>
             <RamenCard
               items={shown.ramen}
-              onChange={(ramen) => change((d) => ({ ...d, ramen }))}
+              onChange={editors.ramen}
             />
             <DishesCard
               items={shown.planchas}
-              onChange={(planchas) => change((d) => ({ ...d, planchas }))}
+              onChange={editors.planchas}
             />
             <BeveragesCard
               title="Bebidas"
               description="Las gaseosas, el agua, las limonadas y el té. Cada bebida tiene un precio para todos sus sabores."
               items={shown.beverages}
               photos={photos}
-              onChange={(beverages) => change((d) => ({ ...d, beverages }))}
+              onChange={editors.beverages}
             />
             <BeveragesCard
               title="Bebidas asiáticas"
               description="Van bajo su propio título. Si todas tienen el mismo precio, el menú dice «Todas a $…»."
               items={shown.asianBeverages}
               photos={photos}
-              onChange={(asianBeverages) =>
-                change((d) => ({ ...d, asianBeverages }))
-              }
+              onChange={editors.asianBeverages}
             />
           </DeferredItems>
         </fieldset>
@@ -466,7 +482,7 @@ function formatMoment(ms: number): string {
  * Buffet
  * ------------------------------------------------------------------------ */
 
-function BuffetCard({
+const BuffetCard = memo(function BuffetCard({
   buffet,
   onChange,
 }: {
@@ -512,7 +528,7 @@ function BuffetCard({
       </CardContent>
     </Card>
   );
-}
+});
 
 function SlotEditor({
   id,
@@ -574,7 +590,7 @@ function SlotEditor({
  * Ramen and planchas
  * ------------------------------------------------------------------------ */
 
-function RamenCard({
+const RamenCard = memo(function RamenCard({
   items,
   onChange,
 }: {
@@ -632,9 +648,9 @@ function RamenCard({
       })}
     </ListCard>
   );
-}
+});
 
-function DishesCard({
+const DishesCard = memo(function DishesCard({
   items,
   onChange,
 }: {
@@ -685,13 +701,13 @@ function DishesCard({
       })}
     </ListCard>
   );
-}
+});
 
 /* --------------------------------------------------------------------------
  * Drinks
  * ------------------------------------------------------------------------ */
 
-function BeveragesCard({
+const BeveragesCard = memo(function BeveragesCard({
   title,
   description,
   items,
@@ -763,7 +779,7 @@ function BeveragesCard({
       })}
     </ListCard>
   );
-}
+});
 
 /**
  * A drink's flavors. If any has a photo, /menu shows them all as photo
