@@ -186,7 +186,7 @@ it("opens all five staff tabs from live data without another access or list requ
     ["Navidad", "Todavía no hay pedidos."],
     ["Cierres", "No hay cierres programados."],
     ["Reservas", "No hay reservas de hoy en adelante."],
-    ["Menú", "Bebidas asiáticas"],
+    ["Menú", "Asiáticas"],
   ]) {
     // A mobile tap used to run the guard for both intent and navigation.
     const link = screen.getByRole("link", { name });

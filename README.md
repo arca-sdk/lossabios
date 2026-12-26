@@ -179,14 +179,21 @@ by the kilo, or closed), the ramen, the planchas and the drinks with their
 flavors. Anything can be marked **Agotado**: `/menu` keeps it, crossed out,
 so customers know it exists. A section left empty disappears from the page.
 
-The staff edit a copy and save it whole (`menu.save`). Each save names the
+The five category tabs show one list at a time. Search filters the entire
+draft in the browser, including flavors, Chinese names and buffet days.
+Words can match across a drink and its flavor. Case and accents are ignored.
+The **Disponible** switch changes availability directly. Tap an item to
+edit it, then **Listo** to apply the changes to the draft. Switching tabs or
+clearing the search keeps the changes.
+
+**Guardar menú** saves the whole draft (`menu.save`). Each save names the
 version it was edited from, and one made from an older version is refused,
 so two people editing at once never undo each other's changes: the second
 one is asked to discard theirs and redo them.
 
 **Flavor photos.** The staff upload a flavor's photo with **Subir foto**
-next to the flavor, from a phone or a computer; **Cambiar foto** uploads
-another in its place and **Quitar foto** leaves the flavor without one. The
+under **Foto y nombre en chino** in the flavor editor. **Cambiar foto**
+replaces it and **Quitar foto** leaves the flavor without one. The
 page shows the photo itself and never a name for it.
 
 The browser shrinks the photo to 640 pixels on its longest side, as WebP
@@ -197,8 +204,9 @@ only issues tokens to the restaurant's staff, for a random name under
 `menu/`. The photo goes into the menu as its Blob URL, like any other
 change: `/menu` shows it once the menu is saved, and `menu.save` only takes
 URLs of public Blob stores under `menu/` (`isUploadedPhoto`), so the menu
-never shows another site's image. The menu can't be saved while a photo is
-still on its way.
+never shows another site's image. **Listo** waits for the upload.
+Canceling the editor aborts a pending upload and removes a newly uploaded
+photo without touching earlier edits.
 
 Before the staff could upload, a flavor's photo was picked from the files in
 `public/drinks`, and the menu as it was in code (`DEFAULT_MENU`) and the
@@ -261,6 +269,8 @@ expiration and the live query still bring the new menu. Other hosts and
 | `src/routes/menu.tsx` | /menu. |
 | `src/lib/isr.ts` | The ISR pages; `vite.config.ts` configures them for Vercel. |
 | `src/routes/admin._authed._admin.menu.tsx` | /admin/menu. |
+| `src/components/menu-browser.tsx`, `src/components/menu-item-editor.tsx` | Category tabs, search results and single-item editing. |
+| `src/lib/menu-items.ts` | Search and update menu entries by draft key. |
 | `src/lib/menu-draft.ts` | The menu as /admin/menu edits it: prices as typed, a key per row. |
 | `src/server/menu-photos.ts` | Where a flavor's uploaded photo goes in Vercel Blob, and which photos may be deleted; `src/server/functions.ts` has the server functions. |
 | `src/lib/menu-photo-upload.ts`, `src/lib/image.ts` | Shrinking a photo in the browser and uploading it to Vercel Blob. |
