@@ -1,5 +1,9 @@
 import { ConvexError, v } from "convex/values";
+import type { Doc } from "./_generated/dataModel";
+import { ordersOpen } from "./lib/christmasPickup";
 import { restaurantDomain } from "./lib/domains";
+import { EMPTY_MENU } from "./lib/menu";
+import { publicClosures, savedMenu } from "./lib/siteContent";
 import {
   internalMutation,
   internalQuery,
@@ -53,13 +57,23 @@ export const setDomain = internalMutation({
   },
 });
 
+const address = { slug: v.optional(v.string()), domain: v.optional(v.string()) };
+
+export async function publishedRestaurant(
+  ctx: QueryCtx,
+  { slug, domain }: { slug?: string; domain?: string },
+) {
+  if ((slug === undefined) === (domain === undefined)) return null;
+  const row = domain !== undefined ? await byDomain(ctx, domain) : await bySlug(ctx, slug!);
+  return row?.profile.published && row.orgId !== (await restaurantOrgId(ctx))
+    ? row
+    : null;
+}
+
 /** An absent slug is the original website. Unknown or unpublished slugs never fall back. */
 export async function publicOrg(ctx: QueryCtx, slug?: string) {
   if (slug === undefined) return await restaurantOrgId(ctx);
-  const row = await bySlug(ctx, slug);
-  return row?.profile.published && row.orgId !== (await restaurantOrgId(ctx))
-    ? row.orgId
-    : undefined;
+  return (await publishedRestaurant(ctx, { slug }))?.orgId;
 }
 
 /** Token links still work after unpublishing. Never return integration secrets. */
@@ -84,17 +98,45 @@ export const lookup = internalQuery({
   handler: async (ctx, { slug }) => (await bySlug(ctx, slug))?.orgId ?? null,
 });
 
+async function publicProfile(ctx: QueryCtx, row: Doc<"restaurants">) {
+  return {
+    ...row.profile,
+    domain: row.domain ?? null,
+    payments: (await readiness(ctx, row.orgId)).payments,
+  };
+}
+
 export const get = query({
-  args: { slug: v.optional(v.string()), domain: v.optional(v.string()) },
-  handler: async (ctx, { slug, domain }) => {
-    if ((slug === undefined) === (domain === undefined)) return null;
-    const row = domain !== undefined ? await byDomain(ctx, domain) : await bySlug(ctx, slug!);
-    if (!row?.profile.published || row.orgId === (await restaurantOrgId(ctx))) return null;
-    return {
-      ...row.profile,
-      domain: row.domain ?? null,
-      payments: (await readiness(ctx, row.orgId)).payments,
-    };
+  args: address,
+  handler: async (ctx, args) => {
+    const row = await publishedRestaurant(ctx, args);
+    return row ? publicProfile(ctx, row) : null;
+  },
+});
+
+/** Resolve the published address once and read the requested view in the
+ * same snapshot. The browser keeps using the individual live queries. */
+export const page = query({
+  args: {
+    ...address,
+    vista: v.optional(v.union(v.literal("reserva"), v.literal("navidad"))),
+    from: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const row = await publishedRestaurant(ctx, args);
+    if (!row) return null;
+    if (args.vista === "reserva") {
+      const [profile, closures] = await Promise.all([
+        publicProfile(ctx, row), publicClosures(ctx, row.orgId, args.from),
+      ]);
+      return { kind: "reserva" as const, profile, closures };
+    }
+    const profile = await publicProfile(ctx, row);
+    if (args.vista === "navidad" && profile.christmas && profile.payments && ordersOpen(Date.now())) {
+      return { kind: "navidad" as const, profile };
+    }
+    const menu = (await savedMenu(ctx, row.orgId))?.content ?? EMPTY_MENU;
+    return { kind: "menu" as const, profile, menu };
   },
 });
 

@@ -28,30 +28,8 @@ import {
 import { PromoBanner } from "@/components/promo-banner";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { withTimeout } from "@/lib/with-timeout";
 import { COUNTRY_RESTRICTION_GUEST } from "@/lib/whatsapp-messages";
-
-type Address = { slug: string } | { domain: string };
-type View = "reserva" | "navidad";
-export function siteSearch(input: Record<string, unknown>): { vista?: View } {
-  return input.vista === "reserva" || input.vista === "navidad" ? { vista: input.vista } : {};
-}
-
-export const profileQuery = (address: Address) => convexQuery(api.restaurants.get, address);
-
-export function siteHead({
-  loaderData,
-}: {
-  loaderData?: { name: string; description: string; domain?: string | null };
-}) {
-  return {
-    links: loaderData?.domain ? [{ rel: "canonical", href: `https://${loaderData.domain}/` }] : [],
-    meta: [
-      { title: loaderData?.name ?? "Restaurante" },
-      { name: "description", content: loaderData?.description ?? "" },
-    ],
-  };
-}
+import { profileQuery, type Address, type View } from "@/lib/restaurant-site-data";
 
 export function Unavailable() {
   return <p className="p-12 text-center">El sitio de este restaurante no está disponible.</p>;
@@ -270,6 +248,12 @@ function Details() {
   );
 }
 
+// The menu doesn't need the submission timeout runtime. Start downloading
+// it while the guest fills in either form, before they can submit it.
+function prepareSubmission() {
+  void import("@/lib/with-timeout").catch(() => {});
+}
+
 function details(event: FormEvent<HTMLFormElement>) {
   event.preventDefault();
   const fields = new FormData(event.currentTarget);
@@ -288,10 +272,13 @@ function errorMessage(error: unknown) {
 
 function Booking({ site, clock }: { site: Profile; clock: ReturnType<typeof restaurantNow> }) {
   const { convexClient } = useRouter().options.context;
-  const [date, setDate] = useState(clock.date);
-  const [time, setTime] = useState("");
+  // Let an untouched form follow midnight. Once a guest picks a date or
+  // time, never move that choice to another day on their behalf.
+  const [selection, setSelection] = useState<{ date: string; time: string }>();
+  const date = selection?.date ?? clock.date;
+  const time = selection?.time ?? "";
   const [people, setPeople] = useState(MIN_PARTY_SIZE);
-  const { data: closures } = useQuery(
+  const { data: closures, isError, isFetching, refetch } = useQuery(
     convexQuery(api.bookingClosures.listUpcoming, { slug: site.slug, from: clock.date }),
   );
   const times = availableTimes(
@@ -300,9 +287,15 @@ function Booking({ site, clock }: { site: Profile; clock: ReturnType<typeof rest
     clock,
     closures?.find((c) => c.date === date),
   );
+  const validTime = times.includes(time);
+  useEffect(() => {
+    if (time && !validTime) setSelection({ date, time: "" });
+  }, [date, time, validTime]);
+  const available = !!closures && !isError && validTime;
   const save = useMutation({
     networkMode: "always",
     mutationFn: async (customer: ReturnType<typeof details>) => {
+      const { withTimeout } = await import("@/lib/with-timeout");
       const result = await withTimeout(
         convexClient.mutation(api.reservations.create, {
           ...customer,
@@ -342,7 +335,14 @@ function Booking({ site, clock }: { site: Profile; clock: ReturnType<typeof rest
       </section>
     );
   return (
-    <form className={panel + " ph-mask"} onSubmit={(event) => save.mutate(details(event))}>
+    <form
+      className={panel + " ph-mask"}
+      onFocus={prepareSubmission}
+      onSubmit={(event) => {
+        const customer = details(event);
+        if (available && !save.isPending) save.mutate(customer);
+      }}
+    >
       <h2 className="mb-5 flex items-center gap-2 text-xl font-semibold">
         <CalendarDays />
         Reservá tu mesa
@@ -356,10 +356,7 @@ function Booking({ site, clock }: { site: Profile; clock: ReturnType<typeof rest
             min={clock.date}
             max={addDays(clock.date, BOOKING_WINDOW_DAYS)}
             value={date}
-            onChange={(e) => {
-              setDate(e.target.value);
-              setTime("");
-            }}
+            onChange={(e) => setSelection({ date: e.target.value, time: "" })}
           />
         </label>
         <label>
@@ -378,8 +375,8 @@ function Booking({ site, clock }: { site: Profile; clock: ReturnType<typeof rest
           <select
             className={select}
             required
-            value={times.includes(time) ? time : ""}
-            onChange={(e) => setTime(e.target.value)}
+            value={validTime ? time : ""}
+            onChange={(e) => setSelection({ date, time: e.target.value })}
           >
             <option value="">
               {times.length ? "Elegí un horario" : "Sin horarios disponibles. Elegí otra fecha."}
@@ -390,7 +387,14 @@ function Booking({ site, clock }: { site: Profile; clock: ReturnType<typeof rest
           </select>
         </label>
         <Details />
-        {!closures && (
+        {isError ? (
+          <div role="alert" className="space-y-2 sm:col-span-2">
+            <p>No pudimos verificar los horarios. Revisá tu conexión o consultanos por WhatsApp.</p>
+            <Button type="button" variant="outline" disabled={isFetching} onClick={() => void refetch()}>
+              Reintentar
+            </Button>
+          </div>
+        ) : !closures && (
           <p role="status" className="sm:col-span-2">
             Verificando horarios… Si no aparecen, consultanos por WhatsApp.
           </p>
@@ -402,7 +406,7 @@ function Booking({ site, clock }: { site: Profile; clock: ReturnType<typeof rest
         )}
         <Button
           className="h-11 sm:col-span-2"
-          disabled={!times.includes(time) || !closures || save.isPending}
+          disabled={!available || save.isPending}
           type="submit"
         >
           {save.isPending ? "Reservando…" : "Confirmar reserva"}
@@ -420,6 +424,7 @@ function Orders({ site }: { site: Profile }) {
   const save = useMutation({
     networkMode: "always",
     mutationFn: async (customer: ReturnType<typeof details>) => {
+      const { withTimeout } = await import("@/lib/with-timeout");
       const input = { ...customer, slug: site.slug, lines, pickupTime };
       const key = JSON.stringify(input);
       if (last.current?.key !== key)
@@ -436,7 +441,7 @@ function Orders({ site }: { site: Profile }) {
     },
   });
   return (
-    <form className={panel + " ph-mask"} onSubmit={(event) => save.mutate(details(event))}>
+    <form className={panel + " ph-mask"} onFocus={prepareSubmission} onSubmit={(event) => save.mutate(details(event))}>
       <h2 className="mb-5 text-xl font-semibold">Navidad para llevar</h2>
       <fieldset
         disabled={save.isPending || save.isSuccess}
