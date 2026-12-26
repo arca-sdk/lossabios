@@ -138,11 +138,11 @@ it("resolves the latest failed send from the notice and keeps undo in the bookin
     data["reservations:listUpcoming"] = list(resolved);
     refresh();
   });
-  fireEvent.click(notice.getByRole("button", { name: "Marcar como resuelta" }));
+  fireEvent.click(notice.getByRole("button", { name: "Quitar de pendientes" }));
   const undo = await screen.findByRole("button", { name: "Deshacer" });
   expect(save.mock.calls[0][0]).toEqual({ id: "repeat", expectedStatus: "failed", resolved: true });
   expect(screen.queryByRole("region", { name: "Confirmaciones pendientes" })).toBeNull();
-  expect(screen.getByText("Resuelta")).toBeTruthy();
+  expect(screen.getByText("No le llegó el WhatsApp automático.")).toBeTruthy();
   fireEvent.click(undo);
   await screen.findByRole("region", { name: "Confirmaciones pendientes" });
   expect(save.mock.calls[1][0].resolved).toBe(false);
@@ -150,9 +150,19 @@ it("resolves the latest failed send from the notice and keeps undo in the bookin
   // Another staff member resolved it. The original reason and undo remain in the row.
   data["reservations:listUpcoming"] = list(true);
   refresh();
-  fireEvent.click(screen.getByRole("button", { name: /Ana.*Resuelta/ }));
-  expect(screen.getByText(/Brasil \(\+55\).*marcó el aviso como resuelto/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Ana.*No le llegó el WhatsApp automático/ }));
+  expect(screen.getByText(/Brasil \(\+55\).*quitó el aviso de la lista de pendientes/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Deshacer" })).toBeTruthy();
+});
+
+it("distinguishes an unsent WhatsApp from failed delivery after follow-up", () => {
+  data["reservations:listUpcoming"] = { bookings: [{
+    _id: "one", _creationTime: 1, name: "Ana", people: 2, phone, date: "2026-12-15",
+    time: "12:00", status: "confirmed", whatsappStatus: "not_configured", repeats: [],
+    confirmationResolvedAt: Date.now(),
+  }] };
+  renderAdmin(Bookings.options.component as ComponentType);
+  expect(screen.getByText("No se envió el WhatsApp automático.")).toBeTruthy();
 });
 
 it("keeps the warning and offers retry when saving fails", async () => {
@@ -162,7 +172,7 @@ it("keeps the warning and offers retry when saving fails", async () => {
   }] };
   save.mockRejectedValueOnce(new Error("offline"));
   renderAdmin(Bookings.options.component as ComponentType);
-  const button = screen.getByRole<HTMLButtonElement>("button", { name: "Marcar como resuelta" });
+  const button = screen.getByRole<HTMLButtonElement>("button", { name: "Quitar de pendientes" });
   fireEvent.click(button);
   await screen.findByText(/No se pudo guardar/);
   await waitFor(() => expect(button.disabled).toBe(false));
@@ -186,7 +196,7 @@ it("lists only outstanding confirmations and lets staff reach every warning", ()
   expect(notice.getByRole("heading", { name: /A 4 clientes/ })).toBeTruthy();
   expect(notice.getAllByRole("listitem")).toHaveLength(3);
   fireEvent.click(notice.getByRole("button", { name: "Ver 1 más" }));
-  expect(notice.getAllByRole("button", { name: "Marcar como resuelta" })).toHaveLength(4);
+  expect(notice.getAllByRole("button", { name: "Quitar de pendientes" })).toHaveLength(4);
   expect(notice.getByRole("group", { name: "Confirmación de Dani" })).toBeTruthy();
   expect(notice.queryByText(/Eva|Flor|Inés/)).toBeNull();
 });

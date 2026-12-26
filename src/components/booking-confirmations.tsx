@@ -81,7 +81,7 @@ function ResolveButton({ submission, disabled, onSaved }: ActionProps) {
         }
       >
         {resolved ? <Undo2 /> : <CircleCheck />}
-        {pending ? "Guardando…" : resolved ? "Deshacer" : "Marcar como resuelta"}
+        {pending ? "Guardando…" : resolved ? "Deshacer" : "Quitar de pendientes"}
       </Button>
       {save.isError && (
         <span role="alert" className="text-sm text-destructive">
@@ -209,7 +209,7 @@ export function ConfirmationAlerts({ bookings }: { bookings: Booking[] }) {
       {recent && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm">
           <span role="status" className="min-w-0 flex-1 wrap-anywhere">
-            Aviso de {recent.name} resuelto.
+            La confirmación de {recent.name} ya no figura como pendiente.
           </span>
           <ResolveButton
             key={recent._id}
