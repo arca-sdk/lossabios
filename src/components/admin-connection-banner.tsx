@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { useConvexAuth, useConvexConnectionState } from "convex/react";
+import { useConvex, useConvexAuth, useConvexConnectionState } from "convex/react";
 import { WifiOff } from "lucide-react";
+import { api } from "../../convex/_generated/api";
 
 function subscribeToNetwork(notify: () => void) {
   window.addEventListener("offline", notify);
@@ -28,6 +29,7 @@ function measureBanner(node: HTMLDivElement | null) {
 
 /** Mount only in the browser. Reading Convex's connection starts its socket. */
 export function AdminConnectionBanner() {
+  const convex = useConvex();
   const online = useSyncExternalStore(subscribeToNetwork, () => navigator.onLine);
   const { isWebSocketConnected, hasEverConnected, connectionRetries } = useConvexConnectionState();
   const { isLoading, isRefreshing } = useConvexAuth();
@@ -36,18 +38,27 @@ export function AdminConnectionBanner() {
   // Convex resets retries after catching up on the previous subscriptions.
   const connected = !starting && isWebSocketConnected && connectionRetries === 0 && !isRefreshing;
   const [visible, setVisible] = useState(false);
+  const [needsCheck, setNeedsCheck] = useState(false);
 
   useEffect(() => {
-    // A phone can report a network loss before the socket notices. Coming
-    // back online alone doesn't mean the live lists have caught up.
+    // A brief outage can leave the old socket marked open. Wait for a fresh
+    // update on that socket, or let Convex's normal reconnect take over.
+    if (!online || !isWebSocketConnected) {
+      setNeedsCheck(!online && isWebSocketConnected);
+    } else if (needsCheck) {
+      return convex.watchQuery(api.access.checkConnection).onUpdate(() => setNeedsCheck(false));
+    }
+  }, [convex, online, isWebSocketConnected, needsCheck]);
+
+  useEffect(() => {
     if (!online || connected) {
-      setVisible(!online);
+      setVisible(!online || needsCheck);
       return;
     }
     // Don't flash a warning during startup or a short automatic reconnect.
     const timer = setTimeout(() => setVisible(true), starting ? 8000 : 1000);
     return () => clearTimeout(timer);
-  }, [online, connected, starting]);
+  }, [online, connected, starting, needsCheck]);
 
   if (!visible) return null;
   return (

@@ -4,6 +4,12 @@ import { readiness } from "./lib/restaurantConfig";
 import { query } from "./_generated/server";
 import { requireOrg, restaurantOrgId } from "./auth";
 
+/** A fresh subscription can confirm a round trip without reading any staff data. */
+export const checkConnection = query({
+  args: {},
+  handler: () => null,
+});
+
 /** The server checks the same membership and role as staff queries and mutations. */
 export const adminAccess = query({
   args: {},

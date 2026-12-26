@@ -25,7 +25,10 @@ import { api } from "../convex/_generated/api";
 import { EMPTY_MENU } from "../convex/lib/menu";
 import { restaurantNow } from "../convex/lib/reservationRules";
 
-const { getAuthState } = vi.hoisted(() => ({ getAuthState: vi.fn() }));
+const { getAuthState, convex } = vi.hoisted(() => ({
+  getAuthState: vi.fn(),
+  convex: { watchQuery: vi.fn() },
+}));
 const staff = {
   userId: "user_1",
   orgId: "org_1",
@@ -48,6 +51,7 @@ vi.mock("@clerk/tanstack-react-start", () => ({
 }));
 vi.mock("convex/react", async (original) => ({
   ...(await original<typeof import("convex/react")>()),
+  useConvex: () => convex,
   useConvexAuth: () => useContext(Session),
   useConvexConnectionState: () => useContext(Session),
 }));
@@ -222,6 +226,27 @@ it("warns immediately when offline and keeps the warning across tabs until Conve
   expect(screen.queryByRole("alert")).toBeNull();
   expect(getAuthState).toHaveBeenCalledTimes(1);
   expect(queryFn).toHaveBeenCalledTimes(6);
+});
+
+it("keeps the offline warning until the still-open socket answers after going online", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const unsubscribe = vi.fn();
+  const onUpdate = vi.fn<(callback: () => void) => () => void>().mockReturnValue(unsubscribe);
+  convex.watchQuery.mockReturnValue({ onUpdate });
+  const { queryFn } = await open();
+  await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(6));
+
+  online.mockReturnValue(false);
+  fireEvent(window, new Event("offline"));
+  const warning = screen.getByRole("alert");
+  expect(convex.watchQuery).not.toHaveBeenCalled();
+  online.mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  expect(screen.getByRole("alert")).toBe(warning);
+  expect(onUpdate).toHaveBeenCalledTimes(1);
+  act(() => onUpdate.mock.calls[0][0]());
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
 });
 
 it("ignores short socket reconnects and warns on sustained loss even with internet", async () => {
