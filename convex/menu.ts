@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "./lib/httpClient";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import { internalAction, mutation, query, type QueryCtx } from "./_generated/server";
+import { internalAction, mutation, query } from "./_generated/server";
 import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
 import {
   DEFAULT_MENU,
@@ -15,6 +15,7 @@ import {
   validateMenu,
 } from "./lib/menu";
 import { readSiteUrl } from "./lib/mercadoPago";
+import { savedMenu } from "./lib/siteContent";
 import { report, type Report } from "./monitoring";
 
 /** Convex exposes deployment env vars on `process.env`, without Node's types. */
@@ -30,13 +31,6 @@ declare const process: { env: Record<string, string | undefined> };
  * save shows up everywhere within seconds, without a deploy (README, "The
  * menu").
  */
-
-function savedMenu(ctx: QueryCtx, orgId: string) {
-  return ctx.db
-    .query("menus")
-    .withIndex("by_org", (q) => q.eq("orgId", orgId))
-    .unique();
-}
 
 /**
  * The menu /menu shows: the one the staff saved, or `DEFAULT_MENU` until

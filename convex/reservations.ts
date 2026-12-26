@@ -1,4 +1,4 @@
-import { byOrg, contact, publicOrg } from "./restaurants";
+import { byOrg, contact, publicOrg, publishedRestaurant } from "./restaurants";
 import { availableTimes } from "./lib/restaurant";
 import { readiness } from "./lib/restaurantConfig";
 import { ConvexError, v } from "convex/values";
@@ -79,7 +79,8 @@ export const create = mutation({
     // Every booking belongs to the restaurant's organization, like every
     // other row. Without it the admin couldn't list the booking, so refuse
     // rather than save one nobody sees.
-    const orgId = await publicOrg(ctx, args.slug);
+    const site = args.slug === undefined ? null : await publishedRestaurant(ctx, { slug: args.slug });
+    const orgId = args.slug === undefined ? await restaurantOrgId(ctx) : site?.orgId;
     if (!orgId) {
       if (args.slug !== undefined) reject({ kind: "unavailable", message: "Este restaurante no está disponible." });
       reject({
@@ -96,7 +97,7 @@ export const create = mutation({
       .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).eq("date", args.date))
       .unique();
 
-    const profile = args.slug === undefined ? null : (await byOrg(ctx, orgId))?.profile;
+    const profile = site?.profile;
     const timeError = profile
       ? availableTimes(profile, args.date, clock, closure ?? undefined).includes(args.time)
         ? undefined : "Elegí un horario disponible."

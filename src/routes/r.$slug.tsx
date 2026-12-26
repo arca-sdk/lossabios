@@ -1,16 +1,12 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
-import {
-  RestaurantSite,
-  Unavailable,
-  profileQuery,
-  siteHead,
-  siteSearch,
-} from "@/components/restaurant-site";
+import { RestaurantSite, Unavailable } from "@/components/restaurant-site";
+import { loadSite, siteHead, siteSearch } from "@/lib/restaurant-site-data";
 
 export const Route = createFileRoute("/r/$slug")({
   validateSearch: siteSearch,
-  loader: async ({ context, params }) => {
-    const profile = await context.queryClient.ensureQueryData(profileQuery({ slug: params.slug }));
+  loaderDeps: ({ search }) => ({ vista: search.vista }),
+  loader: async ({ deps, context, params }) => {
+    const profile = await loadSite(context.queryClient, { slug: params.slug }, deps.vista);
     if (!profile) throw notFound();
     return { name: profile.name, description: profile.description, domain: profile.domain };
   },
