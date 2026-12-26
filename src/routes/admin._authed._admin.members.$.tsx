@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { OrganizationProfile } from "@clerk/tanstack-react-start";
+import { OrganizationProfile, useAuth } from "@clerk/tanstack-react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { format } from "date-fns";
@@ -143,10 +143,14 @@ function AddMemberCard({ onAdded }: { onAdded: () => void }) {
 /** Who the owner added but hasn't signed in yet, each removable. */
 function PendingMembers() {
   const queryClient = useQueryClient();
-  const { orgId } = Route.useRouteContext();
+  const { orgId, userId } = Route.useRouteContext();
+  const { sessionId } = useAuth();
   const { data: pending, isError } = useQuery({
-    queryKey: pendingKey(orgId),
+    queryKey: [...pendingKey(orgId), userId, sessionId],
     queryFn: () => listPendingMembers({ data: { orgId } }),
+    enabled: !!sessionId,
+    staleTime: 10_000,
+    gcTime: 10_000,
   });
   const remove = useMutation({
     mutationFn: (email: string) => removePendingMember({ data: { email, orgId } }),

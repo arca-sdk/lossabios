@@ -471,7 +471,12 @@ it("reuses pending candidates across switches but checks current Clerk membershi
     },
     organizations: { ...clerk.organizations, getOrganizationList },
   };
-  const result = await restaurantsForUser(directory, ana.id);
+  const request = restaurantsForUser(directory, ana.id);
+  // The independent reads start before either result is available.
+  expect(directory.users.getOrganizationMembershipList).toHaveBeenCalledTimes(1);
+  expect(directory.users.getUser).toHaveBeenCalledTimes(1);
+  const result = await request;
+  expect(directory.users.getUser).toHaveBeenCalledTimes(1);
   expect(result.restaurants.map((r) => r.id)).toEqual(["org_0", "org_1", "org_2"]);
   expect(result.incomplete).toBe(false);
   expect(getOrganizationList).toHaveBeenCalledTimes(2);
@@ -487,4 +492,49 @@ it("reuses pending candidates across switches but checks current Clerk membershi
   vi.advanceTimersByTime(30_001);
   await Promise.all([restaurantsForUser(directory, ana.id), restaurantsForUser(directory, ana.id)]);
   expect(getOrganizationList).toHaveBeenCalledTimes(4);
+  expect(directory.users.getUser).toHaveBeenCalledTimes(4);
+});
+
+it("doesn't claim an invitation when the membership list fails", async () => {
+  const { clerk, createOrganizationMembership } = fakeClerk({
+    pending: { "ana@example.com": { addedAt: 1 } },
+  });
+  const directory = {
+    users: {
+      ...clerk.users,
+      getOrganizationMembershipList: vi.fn().mockRejectedValue(new Error("unavailable")),
+    },
+    organizations: {
+      ...clerk.organizations,
+      getOrganizationList: vi.fn().mockResolvedValue({
+        data: [{ id: ORG, privateMetadata: { pendingMembers: { "ana@example.com": {} } } }],
+        totalCount: 1,
+      }),
+    },
+  };
+  await expect(restaurantsForUser(directory, ana.id)).rejects.toThrow("unavailable");
+  expect(createOrganizationMembership).not.toHaveBeenCalled();
+  expect(clerk.organizations.updateOrganizationMetadata).not.toHaveBeenCalled();
+});
+
+it("keeps the user's existing restaurants when the verified-address read fails", async () => {
+  const { clerk, getUser } = fakeClerk();
+  getUser.mockRejectedValueOnce(new Error("unavailable"));
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const organization = { id: ORG, name: "Centro" };
+  const directory = {
+    users: {
+      ...clerk.users,
+      getOrganizationMembershipList: vi.fn().mockResolvedValue({ data: [{ organization }], totalCount: 1 }),
+    },
+    organizations: { ...clerk.organizations, getOrganizationList: vi.fn() },
+  };
+  try {
+    await expect(restaurantsForUser(directory, ana.id)).resolves.toEqual({
+      restaurants: [organization], incomplete: true,
+    });
+    expect(directory.organizations.getOrganizationList).not.toHaveBeenCalled();
+  } finally {
+    error.mockRestore();
+  }
 });

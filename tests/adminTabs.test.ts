@@ -26,12 +26,15 @@ import { EMPTY_MENU } from "../convex/lib/menu";
 import { newProfile } from "../convex/lib/restaurant";
 import { restaurantNow } from "../convex/lib/reservationRules";
 
-const { getAuthState, convex } = vi.hoisted(() => ({
+const { getAuthState, convex, listPendingMembers, removePendingMember } = vi.hoisted(() => ({
   getAuthState: vi.fn(),
   convex: { watchQuery: vi.fn() },
+  listPendingMembers: vi.fn(),
+  removePendingMember: vi.fn(),
 }));
 const staff = {
   userId: "user_1",
+  sessionId: "session_1",
   orgId: "org_1",
   orgRole: "org:member",
   isLoaded: true,
@@ -44,10 +47,11 @@ const staff = {
 };
 const Session = createContext(staff);
 const saveSettings = vi.fn();
-vi.mock("#/server/functions", () => ({ getAuthState }));
+vi.mock("#/server/functions", () => ({ getAuthState, listPendingMembers, removePendingMember }));
 vi.mock("@/components/restaurant-switcher", () => ({ RestaurantSwitcher: () => null }));
 vi.mock("@clerk/tanstack-react-start", () => ({
   UserButton: () => null,
+  OrganizationProfile: () => null,
   useAuth: () => useContext(Session),
   useOrganization: () => ({ organization: { name: "Centro" } }),
 }));
@@ -447,6 +451,27 @@ it("keeps a settings draft tied to the version staff actually edited", async () 
   expect(screen.getByDisplayValue("Mi cambio")).toBeTruthy();
   fireEvent.click(discard);
   expect(screen.getByDisplayValue("Norte")).toBeTruthy();
+});
+
+it("reuses pending members only in this session and refreshes after a removal", async () => {
+  const owner = { ...staff, orgRole: "org:admin" };
+  const { setSession } = await open({ ...member, role: "admin" }, owner);
+  listPendingMembers.mockResolvedValue([{ email: "ana@example.com", addedAt: 0 }]);
+  for (let i = 0; i < 2; i++) {
+    fireEvent.click(screen.getByRole("link", { name: "Equipo" }));
+    await screen.findByText("ana@example.com");
+    if (i === 0) {
+      fireEvent.click(screen.getByRole("link", { name: "Reservas" }));
+      await screen.findByText("No hay reservas de hoy en adelante.");
+    }
+  }
+  expect(listPendingMembers).toHaveBeenCalledTimes(1);
+  listPendingMembers.mockResolvedValue([]);
+  fireEvent.click(screen.getByRole("button", { name: "Quitar" }));
+  await waitFor(() => expect(screen.queryByText("ana@example.com")).toBeNull());
+  expect(listPendingMembers).toHaveBeenCalledTimes(2);
+  setSession({ ...owner, sessionId: "session_2" });
+  await waitFor(() => expect(listPendingMembers).toHaveBeenCalledTimes(3));
 });
 
 it("uses live restaurant changes and falls back to the server if access is lost", async () => {
