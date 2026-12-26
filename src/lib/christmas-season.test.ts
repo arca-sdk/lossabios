@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { NAVIDAD_INIT_SCRIPT } from "./christmas-season";
+import { inChristmasSeason, NAVIDAD_INIT_SCRIPT } from "./christmas-season";
 
 /** Runs the head's script at `now` as a browser would, and says what it wrote. */
-function run(now: string) {
+function run(now: string, name = "data-navidad") {
   const attributes: Record<string, string> = {};
   new Function("document", "Date", NAVIDAD_INIT_SCRIPT)(
     {
@@ -15,10 +15,24 @@ function run(now: string) {
     },
     { now: () => Date.parse(now) },
   );
-  return attributes["data-navidad"];
+  return attributes[name];
 }
 
 describe("whether a page shows what is only for Christmas orders", () => {
+  it.each([
+    ["2026-11-30", false],
+    ["2026-12-01", true],
+    ["2026-12-24", true],
+    ["2026-12-25", true],
+    ["2026-12-26", false],
+    ["2027-01-01", false],
+  ] as const)("decorates and warms the kitchen together on %s", (date, visible) => {
+    expect(inChristmasSeason(date)).toBe(visible);
+    for (const time of ["00:00:00", "23:59:59"]) {
+      expect(run(`${date}T${time}-03:00`, "data-christmas") !== undefined).toBe(visible);
+    }
+  });
+
   it("does while orders are taken", () => {
     expect(run("2026-12-04T12:00:00-03:00")).toBe("pedidos");
     expect(run("2026-12-21T23:59:59.999-03:00")).toBe("pedidos");
