@@ -543,10 +543,14 @@ function OrderForm() {
     },
   });
 
-  const values = useStore(form.store, (state) => state.values);
+  // While typing, only the fields and changes to which steps are available
+  // need to render. The payment review is the only step showing all details.
+  const quantities = useStore(form.store, (state) => state.values.order.quantities);
+  const details = useStore(form.store, (state) =>
+    asked === "pago" ? state.values.details : undefined,
+  );
   const isSubmitting = useStore(form.store, (state) => state.isSubmitting);
-  const { details } = values;
-  const lines = linesOf(values.order.quantities);
+  const lines = linesOf(quantities);
   const total = orderTotal(lines);
   const busy = isSubmitting || redirecting;
   // For what can't be written twice on the page: placeholders and the
@@ -556,7 +560,9 @@ function OrderForm() {
   // An address can ask for a step the form isn't ready for: a link to
   // `?paso=pago`, or a reload, which empties the form. Then the form shows
   // the furthest step it can, and the address follows it.
-  const furthest = furthestStep({ lines, ...details });
+  const furthest = useStore(form.store, ({ values }) =>
+    furthestStep({ lines: linesOf(values.order.quantities), ...values.details }),
+  );
   const step = stepToShow(asked, furthest);
   useEffect(() => {
     if (asked !== step) void goTo(step, { replace: true });
@@ -980,7 +986,7 @@ function OrderForm() {
       )}
 
       {/* ----- 3. Review and payment ----- */}
-      {step === "pago" && (
+      {step === "pago" && details && (
         <form onSubmit={submitWith(form.handleSubmit)} noValidate>
           <Card className={cardClass}>
             <CardHeader>
