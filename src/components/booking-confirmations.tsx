@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { useConvexMutation } from "@convex-dev/react-query";
 import { useIsMutating, useMutation } from "@tanstack/react-query";
 import { useRouteContext } from "@tanstack/react-router";
-import { useConvexAuth } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { CircleAlert, CircleCheck, MessageCircle, Undo2 } from "lucide-react";
 
@@ -21,6 +20,10 @@ import { Button, buttonVariants } from "@/components/ui/button";
 
 type Booking = FunctionReturnType<typeof api.reservations.listUpcoming>["bookings"][number];
 type Submission = Booking["repeats"][number];
+
+/** Authentication can finish while the page still shows the server copy.
+ * Wait for live rows before changing a booking or confirming it to a guest. */
+export const BookingsLive = createContext(false);
 
 /** The delivery history stays accurate after staff resolve a warning. */
 const CONFIRMATION_DETAILS: Record<WhatsappStatus, string> = {
@@ -56,7 +59,7 @@ type ActionProps = {
 };
 
 function ResolveButton({ submission, disabled, onSaved }: ActionProps) {
-  const { isAuthenticated } = useConvexAuth();
+  const live = useContext(BookingsLive);
   const resolved = submission.confirmationResolvedAt !== undefined;
   const mutationFn = useConvexMutation(api.reservations.setConfirmationResolved);
   // The notice and the expanded row can both show the same action.
@@ -71,7 +74,7 @@ function ResolveButton({ submission, disabled, onSaved }: ActionProps) {
         size="sm"
         variant="outline"
         className={resolved ? undefined : actionClass}
-        disabled={disabled || !isAuthenticated || pending}
+        disabled={disabled || !live || pending}
         onClick={() =>
           save.mutate({
             id: submission._id,
@@ -94,6 +97,7 @@ function ResolveButton({ submission, disabled, onSaved }: ActionProps) {
 
 /** Opening the chat only prepares a draft. Staff decide when to resolve the warning. */
 export function ConfirmationActions({ submission, disabled, onSaved }: ActionProps) {
+  const live = useContext(BookingsLive);
   const { isPrimary, restaurantName } = useRouteContext({ from: "/admin/_authed" });
   const { name, phone, date, time, people } = submission;
   const restaurant = isPrimary ? RESTAURANT_NAME : (restaurantName ?? "nuestro restaurante");
@@ -101,7 +105,7 @@ export function ConfirmationActions({ submission, disabled, onSaved }: ActionPro
 
   return (
     <>
-      {phone && submission.confirmationResolvedAt === undefined && (
+      {live && phone && submission.confirmationResolvedAt === undefined && (
         <a
           href={customerChatUrl(
             phone,

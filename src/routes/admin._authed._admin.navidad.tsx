@@ -107,22 +107,24 @@ const toneClass = {
 const PaymentMarked = createContext<{
   ids: ReadonlySet<Id<"christmasOrders">>;
   add: (id: Id<"christmasOrders">) => void;
-}>({ ids: new Set(), add: () => {} });
+  readOnly: boolean;
+}>({ ids: new Set(), add: () => {}, readOnly: true });
 
 const viewLinkClass =
   "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-muted-foreground transition-colors hover:text-foreground data-[status=active]:bg-background data-[status=active]:text-foreground data-[status=active]:shadow-sm";
 
 /** The Christmas take-away orders from /navidad, and those the staff add. */
 function ChristmasOrdersPage() {
-  const { isPrimary } = Route.useRouteContext();
+  const { isPrimary, initialPage } = Route.useRouteContext();
   const kitchen = Route.useSearch().vista === "cocina";
   // Wait for Convex to have the Clerk token: asked before, `list` would
   // fail as signed out. "skip", not React Query's `enabled`: the Convex
   // adapter subscribes to every query it sees, enabled or not.
   const { isAuthenticated } = useConvexAuth();
-  const { data: orders, isError } = useQuery(
-    adminTabQuery(api.christmasOrders.list, isAuthenticated ? {} : "skip"),
-  );
+  const { data: orders, isError, isPlaceholderData } = useQuery({
+    ...adminTabQuery(api.christmasOrders.list, isAuthenticated ? {} : "skip"),
+    placeholderData: initialPage?.kind === "orders" ? initialPage.data : undefined,
+  });
 
   const stages = useMemo(() => {
     const byStage = { active: [] as Order[], checkout: [] as Order[], cancelled: [] as Order[] };
@@ -141,10 +143,11 @@ function ChristmasOrdersPage() {
   const paymentMarkedValue = useMemo(
     () => ({
       ids: paymentMarked,
+      readOnly: isPlaceholderData,
       add: (id: Id<"christmasOrders">) =>
         setPaymentMarked((ids) => new Set(ids).add(id)),
     }),
-    [paymentMarked],
+    [paymentMarked, isPlaceholderData],
   );
 
   // `adding` outlives `addOpen` while the dialog animates out; each opening
@@ -200,6 +203,7 @@ function ChristmasOrdersPage() {
         {!kitchen ? (
           <Button
             type="button"
+            disabled={!isAuthenticated || isPlaceholderData}
             onClick={() => {
               setAdded(undefined);
               setAdding(true);
@@ -231,7 +235,7 @@ function ChristmasOrdersPage() {
           </Link>
         </nav>
         {!kitchen && (
-          <ChristmasOrdersExport orders={isError ? [] : orders ?? []} includeVoucher={isPrimary} />
+          <ChristmasOrdersExport orders={isError || isPlaceholderData ? [] : orders ?? []} includeVoucher={isPrimary} />
         )}
       </div>
 
@@ -267,7 +271,7 @@ function ChristmasOrdersPage() {
         </Alert>
       ) : null}
 
-      {orders === undefined ? (
+      {isError ? null : orders === undefined ? (
         <p className="text-sm text-muted-foreground">Cargando…</p>
       ) : kitchen ? (
         <ChristmasKitchen days={days} />
@@ -612,13 +616,14 @@ function OrderRow({
           </p>
         </div>
       ) : null}
-      <ChristmasOrderNotes id={order._id} notes={order.notes} compact={!showDetails} />
+      <ChristmasOrderNotes id={order._id} notes={order.notes} compact={!showDetails || paymentMarked.readOnly} />
       <WhatsappLine order={order} compact={!showDetails} />
 
       <OrderWarnings order={order} />
       <RefundLine order={order} />
 
-      {confirming ? (
+      {/* Wait for live payment data before offering actions or payment links. */}
+      {paymentMarked.readOnly ? null : confirming ? (
         <ConfirmAction
           order={order}
           action={confirming}
@@ -803,7 +808,7 @@ function OrderRow({
         </p>
       ) : null}
 
-      {editingPickup ? (
+      {editingPickup && !paymentMarked.readOnly ? (
         <PickupEditor
           id={order._id}
           pickup={order.pickup}

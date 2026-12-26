@@ -123,11 +123,12 @@ interface PhotoUploads {
  * menu live (`convex/menu.ts`).
  */
 function MenuEditorPage() {
-  // Wait for Convex to have the Clerk token, as in Cierres.
+  const { initialPage } = Route.useRouteContext();
   const { isAuthenticated } = useConvexAuth();
-  const { data, isError } = useQuery(
-    adminTabQuery(api.menu.forStaff, isAuthenticated ? {} : "skip"),
-  );
+  const { data, isError, isPlaceholderData } = useQuery({
+    ...adminTabQuery(api.menu.forStaff, isAuthenticated ? {} : "skip"),
+    placeholderData: initialPage?.kind === "menu" ? initialPage.data : undefined,
+  });
   const saved = useMemo(() => (data ? toDraft(data.content) : undefined), [data]);
 
   // The staff's changes, made to version `version` of the menu. Null while
@@ -266,7 +267,7 @@ function MenuEditorPage() {
 
   function onSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (!edit || save.isPending || uploading) return;
+    if (!edit || isPlaceholderData || save.isPending || uploading) return;
     const content = fromDraft(edit.draft);
     if (!content) {
       setBadPrice(true);
@@ -321,7 +322,7 @@ function MenuEditorPage() {
 
       <form onSubmit={onSubmit} className="flex flex-col gap-6">
         <fieldset
-          disabled={save.isPending}
+          disabled={isPlaceholderData || save.isPending}
           className="flex min-w-0 flex-col gap-6"
         >
           <BuffetCard
@@ -359,7 +360,7 @@ function MenuEditorPage() {
         <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center gap-3 border-t bg-background/95 px-4 py-3 backdrop-blur">
           <Button
             type="submit"
-            disabled={!dirty || save.isPending || conflict || uploading}
+            disabled={isPlaceholderData || !dirty || save.isPending || conflict || uploading}
           >
             {save.isPending
               ? "Guardando…"

@@ -23,6 +23,7 @@ import { Route as Integrations } from "@/routes/admin._authed._admin.integration
 import { Route as Site } from "@/routes/admin._authed._admin.restaurant";
 import { api } from "../convex/_generated/api";
 import { EMPTY_MENU } from "../convex/lib/menu";
+import { newProfile } from "../convex/lib/restaurant";
 import { restaurantNow } from "../convex/lib/reservationRules";
 
 const { getAuthState, convex } = vi.hoisted(() => ({
@@ -42,6 +43,7 @@ const staff = {
   connectionRetries: 0,
 };
 const Session = createContext(staff);
+const saveSettings = vi.fn();
 vi.mock("#/server/functions", () => ({ getAuthState }));
 vi.mock("@/components/restaurant-switcher", () => ({ RestaurantSwitcher: () => null }));
 vi.mock("@clerk/tanstack-react-start", () => ({
@@ -52,6 +54,7 @@ vi.mock("@clerk/tanstack-react-start", () => ({
 vi.mock("convex/react", async (original) => ({
   ...(await original<typeof import("convex/react")>()),
   useConvex: () => convex,
+  useAction: () => saveSettings,
   useConvexAuth: () => useContext(Session),
   useConvexConnectionState: () => useContext(Session),
 }));
@@ -70,7 +73,7 @@ const member = {
   whatsappReady: false,
 };
 
-async function open(access = member, session = staff) {
+async function open(access = member, session = staff, entry?: { path: string; initialPage: unknown }) {
   // Already the next day in UTC, still the 25th at the restaurant.
   vi.setSystemTime(new Date("2026-12-26T01:30:00Z"));
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
@@ -79,7 +82,7 @@ async function open(access = member, session = staff) {
     userId: staff.userId,
     isAdmin: access.role === "admin",
     hasAccess: true,
-    initialBookings: {
+    initialPage: entry?.initialPage ?? {
       kind: "upcoming",
       from: restaurantNow().date,
       data: { bookings: [] },
@@ -111,7 +114,7 @@ async function open(access = member, session = staff) {
   const tabs = Shell.addChildren(pages.map(([route]) => route));
   const router = createRouter({
     routeTree: root.addChildren([admin.addChildren([Guard.addChildren([tabs]), denied])]),
-    history: createMemoryHistory({ initialEntries: ["/admin"] }),
+    history: createMemoryHistory({ initialEntries: [entry?.path ?? "/admin"] }),
     defaultPreload: "intent",
     defaultPreloadStaleTime: 0,
   });
@@ -155,6 +158,75 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.resetAllMocks();
+});
+
+const connecting = { ...staff, isLoading: true, isAuthenticated: false };
+
+it.each([
+  ["menu", { kind: "menu", data: { content: EMPTY_MENU, version: 1 } }, "Tenedor libre y comida por peso"],
+  ["cierres", { kind: "closures", from: "2026-12-25", data: [] }, "No hay cierres programados."],
+  ["avisos", { kind: "notices", from: "2026-12-25", data: [] }, "No hay avisos."],
+  ["navidad", { kind: "orders", data: [] }, "Todavía no hay pedidos."],
+  ["integrations", { kind: "integrations", data: { orgId: staff.orgId, canSave: false } }, "Integraciones"],
+  ["restaurant", { kind: "site", data: { profile: newProfile("Centro") } }, "Sitio del restaurante"],
+] as const)("shows the requested %s page until Convex connects and clears it on rejection", async (path, initialPage, content) => {
+  const session = { ...connecting, orgRole: "org:admin" };
+  const { queryFn, setSession, client } = await open(
+    { ...member, role: "admin", isPrimary: false },
+    session,
+    { path: "/admin/" + path, initialPage },
+  );
+  expect(screen.getAllByText(content).length).toBeGreaterThan(0);
+  expect(screen.queryByText("Cargando…")).toBeNull();
+  expect(queryFn).not.toHaveBeenCalled();
+  expect(client.getQueryCache().getAll().every((q) => q.state.data === undefined)).toBe(true);
+  setSession({ ...session, isLoading: false });
+  expect(screen.getByRole("alert").textContent).toContain("No se pudo verificar tu sesión.");
+  expect(screen.queryByText(content)).toBeNull();
+});
+
+it.each(["org:member", "org:viewer"])("hides owner settings when Clerk changes the role to %s", async (orgRole) => {
+  const { setSession } = await open(
+    { ...member, role: "admin", isPrimary: false },
+    { ...connecting, orgRole: "org:admin" },
+    { path: "/admin/restaurant", initialPage: { kind: "site", data: { profile: newProfile("Centro") } } },
+  );
+  expect(screen.getByText("Sitio del restaurante")).toBeTruthy();
+  setSession({ ...connecting, orgRole });
+  expect(screen.getByText(/Cambió tu sesión/)).toBeTruthy();
+  expect(screen.queryByText("Sitio del restaurante")).toBeNull();
+});
+
+it("closes an owner page when the live access check reports a demotion", async () => {
+  const access = { ...member, role: "admin", isPrimary: false };
+  const { client } = await open(access, { ...staff, orgRole: "org:admin" });
+  const key = convexQuery(api.access.adminAccess, {}).queryKey;
+  const settings = convexQuery(api.restaurants.forStaff, {}).queryKey;
+  await waitFor(() => expect(client.getQueryData(settings)).toBeDefined());
+  client.setQueryData(settings, { profile: newProfile("Centro") });
+  fireEvent.click(screen.getByRole("link", { name: "Sitio" }));
+  await screen.findByText("Sitio del restaurante");
+  client.setQueryData(key, { ...access, role: "member" });
+  await screen.findByText(/Cambió tu sesión/);
+  expect(screen.queryByText("Sitio del restaurante")).toBeNull();
+  await waitFor(() => expect(client.getQueryState(settings)).toBeUndefined());
+});
+
+it("waits for live orders before offering payment actions", async () => {
+  const order = {
+    _id: "order", _creationTime: 1, name: "Luz", number: 1, phone: "5491112345678",
+    pickup: { date: "2026-12-25", time: "15:00" }, lines: [], total: 123,
+    paymentMethod: "transfer", paymentStatus: "unpaid", status: "active",
+  };
+  const { client, setSession } = await open(member, connecting, {
+    path: "/admin/navidad", initialPage: { kind: "orders", data: [order] },
+  });
+  expect(screen.getByText(/#1 · Luz/)).toBeTruthy();
+  expect(screen.queryByText("Recibí el pago")).toBeNull();
+  setSession(staff);
+  await screen.findByText("Todavía no hay pedidos.");
+  client.setQueryData(convexQuery(api.christmasOrders.list, {}).queryKey, [order]);
+  expect(await screen.findByText("Recibí el pago")).toBeTruthy();
 });
 
 it("opens all five staff tabs from live data without another access or list request", async () => {
@@ -334,6 +406,26 @@ it.each([true, false])(
   },
 );
 
+it("keeps a settings draft tied to the version staff actually edited", async () => {
+  const { client } = await open({ ...member, role: "admin" }, { ...staff, orgRole: "org:admin" });
+  const key = convexQuery(api.integrations.settings, {}).queryKey;
+  await waitFor(() => expect(client.getQueryState(key)?.status).toBe("success"));
+  const settings = (version: number, descriptor: string) => ({
+    orgId: staff.orgId, version, canSave: true, payment: { descriptor, hasToken: true, hasSecret: true },
+  });
+  client.setQueryData(key, settings(1, "Centro"));
+  fireEvent.click(screen.getByRole("link", { name: "Integraciones" }));
+  const field = await screen.findByDisplayValue("Centro");
+  fireEvent.change(field, { target: { value: "Mi cambio" } });
+  client.setQueryData(key, settings(2, "Norte"));
+  const discard = await screen.findByRole("button", { name: "Descartar mis cambios" });
+  fireEvent.submit(field.closest("form")!);
+  expect(saveSettings).not.toHaveBeenCalled();
+  expect(screen.getByDisplayValue("Mi cambio")).toBeTruthy();
+  fireEvent.click(discard);
+  expect(screen.getByDisplayValue("Norte")).toBeTruthy();
+});
+
 it("uses live restaurant changes and falls back to the server if access is lost", async () => {
   const { client, router } = await open();
   const key = convexQuery(api.access.adminAccess, {}).queryKey;
@@ -346,15 +438,17 @@ it("uses live restaurant changes and falls back to the server if access is lost"
   expect(router.state.matches.at(-1)?.context).toMatchObject({
     restaurantName: "Norte",
     whatsappReady: true,
-    initialBookings: undefined,
+    initialPage: undefined,
   });
   expect(getAuthState).toHaveBeenCalledTimes(1);
 
   client.setQueryData(key, null);
   const orders = convexQuery(api.christmasOrders.list, {}).queryKey;
+  await screen.findByText(/Cambió tu sesión/);
+  expect(screen.queryByText("Tenedor libre y comida por peso")).toBeNull();
   await waitFor(() => expect(client.getQueryData(orders)).toBeUndefined());
   getAuthState.mockResolvedValue({ ...staff, hasAccess: false });
-  fireEvent.click(screen.getByRole("link", { name: "Avisos" }));
+  await act(() => router.navigate({ to: "/admin/avisos" }));
   expect(await screen.findByText("Sin acceso")).toBeTruthy();
   expect(getAuthState).toHaveBeenCalledTimes(2);
 });

@@ -40,7 +40,7 @@ function AdminShell() {
   const { isAdmin, orgId, userId, isPrimary, site, liveSession } = Route.useRouteContext();
   const auth = useAuth();
   const { organization } = useOrganization();
-  const { isAuthenticated, isRefreshing } = useConvexAuth();
+  const { isAuthenticated, isLoading, isRefreshing } = useConvexAuth();
   const sameSession = auth.userId === userId && auth.orgId === orgId;
   const ready =
     auth.isLoaded &&
@@ -55,14 +55,14 @@ function AdminShell() {
     ready && isSuccess && access?.orgId === orgId && (access.role === "admin") === isAdmin;
 
   // Share only this mounted session with the guard, before the links preload.
-  // The server's booking snapshot belongs to the initial document alone.
+  // The server's page snapshot belongs to the initial document alone.
   useLayoutEffect(() => {
     if (!live) return;
     liveSession.current = {
       userId,
       orgId,
       ...restaurantAccess(access),
-      initialBookings: undefined,
+      initialPage: undefined,
     };
     return () => {
       liveSession.current = null;
@@ -71,13 +71,28 @@ function AdminShell() {
 
   // A session change outside the picker must never leave the old forms
   // available with the new organization's credentials.
-  if (auth.isLoaded && !sameSession) {
+  const clerkChanged = auth.isLoaded && (!sameSession || (isAdmin && auth.orgRole !== "org:admin"));
+  const lostAccess = ready && isSuccess &&
+    (access?.orgId !== orgId || (isAdmin && access.role !== "admin"));
+  if (clerkChanged || lostAccess) {
     return (
       <div className="py-16 text-center">
         Cambió tu sesión.{" "}
         <a href="/admin" className="underline">
           Volver al panel
         </a>
+      </div>
+    );
+  }
+  // A rejected token will never start a "skip" query. A reconnect or
+  // background refresh, on the other hand, must preserve the current draft.
+  if (auth.isLoaded && !isLoading && !isAuthenticated) {
+    return (
+      <div className="py-16 text-center" role="alert">
+        No se pudo verificar tu sesión.{" "}
+        <button type="button" className="underline" onClick={() => window.location.reload()}>
+          Volver a intentar
+        </button>
       </div>
     );
   }
