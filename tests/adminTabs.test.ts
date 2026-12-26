@@ -121,6 +121,10 @@ async function open(access = member, session = staff) {
         return access;
       case "reservations:listUpcoming":
         return { bookings: [] };
+      case "reservations:listForDay":
+        return { bookings: [], truncated: false };
+      case "bookingClosures:forDay":
+        return null;
       case "menu:forStaff":
         return { content: EMPTY_MENU, version: 0, updatedAt: null };
       default:
@@ -367,6 +371,88 @@ it.each([{ isRefreshing: true }, { orgRole: "org:admin" }])(
     expect(getAuthState).toHaveBeenCalledTimes(2);
   },
 );
+
+it("uses live upcoming data for covered days and releases exact queries when leaving a past day", async () => {
+  const { client, router, queryFn } = await open();
+  const from = restaurantNow().date;
+  const upcoming = convexQuery(api.reservations.listUpcoming, { from }).queryKey;
+  const closures = convexQuery(api.bookingClosures.list, { from }).queryKey;
+  await waitFor(() => expect(client.getQueryData(closures)).toEqual([]));
+  const booking = {
+    _id: "a", _creationTime: 1, name: "Luz", date: from, time: "12:00", people: 3,
+    status: "confirmed", whatsappStatus: "skipped", repeats: [],
+  };
+  client.setQueryData(upcoming, { bookings: [booking], missingFrom: null });
+  await screen.findByText("Luz");
+  queryFn.mockClear();
+  fireEvent.click(screen.getByRole("link", { name: "Por día" }));
+  await screen.findByRole("button", { name: "Día siguiente" });
+  expect(screen.getByText("Luz")).toBeTruthy();
+  expect(screen.queryByText("Cargando…")).toBeNull();
+  client.setQueryData(closures, [
+    { date: from, reason: "private_event", services: ["dinner"], note: "Fiesta" },
+  ]);
+  await screen.findByText("Fiesta");
+  client.setQueryData(upcoming, { bookings: [], missingFrom: null });
+  await waitFor(() => expect(screen.queryByText("Luz")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Día siguiente" }));
+  await waitFor(() => expect(screen.queryByText("Fiesta")).toBeNull());
+  expect(screen.getAllByText("Sin reservas.")).toHaveLength(2);
+  expect(queryFn).not.toHaveBeenCalled();
+
+  const date = "2026-12-24";
+  await act(() => router.navigate({ to: "/admin", search: { dia: date } }));
+  const day = convexQuery(api.reservations.listForDay, { date }).queryKey;
+  const event = convexQuery(api.bookingClosures.forDay, { date }).queryKey;
+  await waitFor(() => expect(client.getQueryData(event)).toBeNull());
+  expect(client.getQueryData(day)).toEqual({ bookings: [], truncated: false });
+  fireEvent.click(screen.getByRole("link", { name: "Próximas" }));
+  await waitFor(() => {
+    expect(client.getQueryState(day)).toBeUndefined();
+    expect(client.getQueryState(event)).toBeUndefined();
+  });
+  expect(getAuthState).toHaveBeenCalledTimes(1);
+});
+
+it("stops showing loading and empty summaries when the selected day fails", async () => {
+  const { queryFn, router } = await open();
+  await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(6));
+  queryFn.mockRejectedValue(new Error("Unavailable"));
+  await act(() => router.navigate({ to: "/admin", search: { dia: "2026-12-24" } }));
+  await screen.findByText("No se pudieron cargar las reservas");
+  expect(screen.queryAllByText("Cargando…")).toHaveLength(0);
+  expect(screen.queryAllByText("Sin reservas.")).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "Hoy" })).toBeTruthy();
+});
+
+it("rolls default notice dates forward at midnight without replacing typed values", async () => {
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  await open();
+  fireEvent.click(screen.getByRole("link", { name: "Avisos" }));
+  await screen.findByText("No hay avisos.");
+  const start = screen.getByLabelText<HTMLInputElement>("Desde el");
+  const end = screen.getByLabelText<HTMLInputElement>("Hasta el (incluido)");
+  fireEvent.change(screen.getByLabelText("Aviso"), { target: { value: "Abrimos tarde" } });
+  fireEvent.change(end, { target: { value: "30/12/2026" } });
+  fireEvent.blur(end);
+  expect(start.value).toBe("25/12/2026");
+  vi.setSystemTime(new Date("2026-12-26T03:00:15Z"));
+  await act(async () => {
+    for (const [tick, ms] of intervals.mock.calls) if (ms === 60_000 && typeof tick === "function") tick();
+  });
+  expect(start.value).toBe("26/12/2026");
+  expect(end.value).toBe("30/12/2026");
+  expect(screen.getByDisplayValue("Abrimos tarde")).toBeTruthy();
+});
+
+it("doesn't start a second guard on touch before Convex connects", async () => {
+  const { preload } = await open(member, { ...staff, isLoading: true, isAuthenticated: false });
+  for (const name of ["Por día", "Próximas"]) {
+    fireEvent.touchStart(screen.getByRole("link", { name }));
+  }
+  expect(preload).not.toHaveBeenCalled();
+  expect(getAuthState).toHaveBeenCalledTimes(1);
+});
 
 it("checks the server again on invalidation and respects a denial", async () => {
   const { router, queryFn } = await open();

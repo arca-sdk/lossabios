@@ -1,11 +1,45 @@
 import { describe, expect, it } from "vitest";
+import { MAX_BOOKINGS_PER_DAY_LIST, MAX_UPCOMING_CLOSURES } from "../../convex/lib/upcoming";
 import {
+  dayFromUpcoming,
   groupByDate,
   serviceHoursWarning,
   serviceOf,
   serviceTotals,
   upcomingDays,
 } from "./admin-bookings";
+
+describe("dayFromUpcoming", () => {
+  const today = "2026-12-25";
+  const next = "2026-12-26";
+  const row = { date: today, repeats: [] };
+  const list = { bookings: [row], missingFrom: null };
+  const closure = { date: next, reason: "private_event" };
+
+  it("distinguishes a complete empty day from one outside either list", () => {
+    expect(dayFromUpcoming(next, today, list, [closure])).toEqual({
+      data: { bookings: [], truncated: false }, closure,
+    });
+    expect(dayFromUpcoming(today, today, list, [])).toEqual({
+      data: { bookings: [row], truncated: false }, closure: null,
+    });
+    expect(dayFromUpcoming(today, next, list, [])).toBeUndefined();
+    expect(dayFromUpcoming(next, today, { ...list, missingFrom: next }, [])).toBeUndefined();
+    expect(dayFromUpcoming(next, today, list, undefined)).toBeUndefined();
+    expect(dayFromUpcoming(next, today, undefined, [closure])).toBeUndefined();
+  });
+
+  it("respects the raw submission limit and the last known closure date", () => {
+    const repeats = Array.from({ length: MAX_BOOKINGS_PER_DAY_LIST }, () => ({}));
+    const crowded = { ...list, bookings: [{ ...row, repeats }] };
+    expect(dayFromUpcoming(today, today, crowded, [])).toBeUndefined();
+    repeats.pop();
+    expect(dayFromUpcoming(today, today, crowded, [])?.data.bookings).toEqual(crowded.bookings);
+    const full = Array.from({ length: MAX_UPCOMING_CLOSURES }, () => closure);
+    expect(dayFromUpcoming(next, today, list, full)?.closure).toBe(closure);
+    expect(dayFromUpcoming("2026-12-27", today, list, full)).toBeUndefined();
+  });
+});
 
 function booking(
   time: string,
