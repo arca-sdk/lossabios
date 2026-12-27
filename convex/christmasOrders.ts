@@ -1,4 +1,4 @@
-import { byOrg, contact, publicOrg } from "./restaurants";
+import { byOrg, contact, publishedRestaurant } from "./restaurants";
 import { paymentFor, readiness } from "./lib/restaurantConfig";
 import { ConvexError, v } from "convex/values";
 import {
@@ -63,6 +63,7 @@ import {
   orderPageUrl,
   readSiteUrl,
   refundCheckout,
+  type MercadoPagoConfig,
 } from "./lib/mercadoPago";
 import { formatWhatsappNumber, normalizeWhatsappNumber } from "./lib/phone";
 import { restaurantNow, validateName, validateNotes } from "./lib/reservationRules";
@@ -165,9 +166,9 @@ export const insert = internalMutation({
     ctx,
     args,
   ): Promise<{ orderId: Id<"christmasOrders">; token: string; paymentMethod: string }> => {
-    const orgId = await publicOrg(ctx, args.slug);
-    if (!orgId || !(await readiness(ctx, orgId)).payments ||
-        (args.slug !== undefined && !(await byOrg(ctx, orgId))?.profile.christmas)) {
+    const site = args.slug === undefined ? null : await publishedRestaurant(ctx, { slug: args.slug });
+    const orgId = args.slug === undefined ? await restaurantOrgId(ctx) : site?.orgId;
+    if (!orgId || (site && !site.profile.christmas) || !(await readiness(ctx, orgId)).payments) {
       reject({ kind: "unavailable", message: ONLINE_PAYMENT_OFF });
     }
     const nowMs = Date.now();
@@ -176,11 +177,13 @@ export const insert = internalMutation({
     const phoneResult = normalizeWhatsappNumber(args.phone);
     const requestId = args.requestId && REQUEST_ID.test(args.requestId) ? args.requestId : undefined;
 
-    // The same submission again: the order it saved (see `place`).
-    if (requestId && phoneResult.ok) {
-      const saved = await savedByRequest(ctx, orgId, phoneResult.e164, requestId, nowMs);
-      if (saved) return { orderId: saved._id, token: saved.token, paymentMethod: saved.paymentMethod };
-    }
+    // A retry still succeeds past the deadline or phone limit. The same
+    // 24-hour window also tells us the count for a new submission.
+    const recent = requestId && phoneResult.ok
+      ? await phoneOrders(ctx, orgId, phoneResult.e164, nowMs).collect()
+      : undefined;
+    const saved = recent?.find((order) => order.requestId === requestId);
+    if (saved) return { orderId: saved._id, token: saved.token, paymentMethod: saved.paymentMethod };
 
     // The page stops offering the form by itself; a stale page or a direct
     // call must not get an order in.
@@ -200,12 +203,8 @@ export const insert = internalMutation({
     }
     const phone = phoneResult.e164;
 
-    const recentForPhone = await ctx.db
-      .query("christmasOrders")
-      .withIndex("by_org_and_phone", (q) =>
-        q.eq("orgId", orgId).eq("phone", phone).gt("_creationTime", nowMs - 24 * HOUR_MS),
-      )
-      .take(MAX_ORDERS_PER_PHONE_PER_DAY);
+    const recentForPhone = recent ??
+      await phoneOrders(ctx, orgId, phone, nowMs).take(MAX_ORDERS_PER_PHONE_PER_DAY);
     if (recentForPhone.length >= MAX_ORDERS_PER_PHONE_PER_DAY) {
       reject({
         kind: "rate_limited",
@@ -246,24 +245,20 @@ export const insert = internalMutation({
 });
 
 /**
- * The order a form submission saved in the last 24 h, found by its phone
- * and `requestId`. Mutations are serializable, so a retry racing the first
- * call still sees it.
+ * Orders saved for this phone and restaurant in the last 24 hours. Mutations
+ * are serializable, so a retry racing the first call still sees it.
  */
-async function savedByRequest(
+function phoneOrders(
   ctx: MutationCtx,
   orgId: string,
   phone: string,
-  requestId: string,
   nowMs: number,
-): Promise<Doc<"christmasOrders"> | undefined> {
-  const recent = await ctx.db
+) {
+  return ctx.db
     .query("christmasOrders")
     .withIndex("by_org_and_phone", (q) =>
       q.eq("orgId", orgId).eq("phone", phone).gt("_creationTime", nowMs - 24 * HOUR_MS),
-    )
-    .collect();
-  return recent.find((order) => order.requestId === requestId);
+    );
 }
 
 /** The next order's number. Mutations are serializable, so two orders never get the same. */
@@ -333,7 +328,9 @@ export const insertByStaff = internalMutation({
     // An action's answer can be lost after it saved (the phone's connection
     // drops), and the staff then save again: the order it saved.
     if (requestId && phone.ok) {
-      const saved = await savedByRequest(ctx, orgId, phone.e164, requestId, nowMs);
+      const saved = await phoneOrders(ctx, orgId, phone.e164, nowMs)
+        .filter((q) => q.eq(q.field("requestId"), requestId))
+        .first();
       if (saved) return { number: saved.number, phone: saved.phone };
     }
 
@@ -533,8 +530,8 @@ async function openCheckout(
 
   const openId = order.mercadoPago.checkoutId;
   if (openId) {
-    const synced = await syncMercadoPagoCheckout(ctx, openId, order.orgId, orderId);
-    if (synced === "error" || synced === "not_configured") return unavailable;
+    const synced = await syncWithConfig(ctx, config, openId, order.orgId, orderId);
+    if (synced === "error") return unavailable;
     // Mercado Pago doesn't have it (made with other credentials), or it
     // isn't this order's: nothing to reuse.
     if (synced !== "applied") {
@@ -677,6 +674,18 @@ export async function syncMercadoPagoCheckout(
 ): Promise<SyncResult> {
   const config = await paymentFor(ctx, orgId);
   if (!config) return "not_configured";
+  return syncWithConfig(ctx, config, checkoutId, orgId, expectedOrderId);
+}
+
+/** Reuse the same account for a provider operation and its follow-up read.
+ * Webhooks, returns and later attempts still load their own credentials. */
+async function syncWithConfig(
+  ctx: ActionCtx,
+  config: MercadoPagoConfig,
+  checkoutId: string,
+  orgId: string,
+  expectedOrderId?: Id<"christmasOrders">,
+): Promise<Exclude<SyncResult, "not_configured">> {
   const result = await fetchCheckout(config, checkoutId);
   if (result.kind === "not_found") return "not_found";
   if (result.kind === "error") {
@@ -792,7 +801,7 @@ export const endCheckout = reportedInternalAction("christmasOrders:endCheckout",
     if (result.kind === "in_use") {
       // The lookup can fail too. A later attempt gets "in use" again and
       // looks it up again.
-      retry = (await syncMercadoPagoCheckout(ctx, checkoutId, orgId)) === "error";
+      retry = (await syncWithConfig(ctx, config, checkoutId, orgId)) === "error";
     } else {
       console.error(
         `Ending Mercado Pago checkout ${checkoutId} failed (attempt ${attempt}): ${result.message}`,
@@ -1161,7 +1170,7 @@ export const sendRefund = reportedInternalAction("christmasOrders:sendRefund", {
           // One that can't be retried is what the staff need to read.
           if (!failure || failure.retryable) failure = result;
         }
-        await syncMercadoPagoCheckout(ctx, checkoutId, run.orgId, orderId);
+        await syncWithConfig(ctx, config, checkoutId, run.orgId, orderId);
       }
 
       await end({

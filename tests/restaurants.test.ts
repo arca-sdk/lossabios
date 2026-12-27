@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import { newProfile } from "../convex/lib/restaurant";
 import { originalYCloud, sendingFor, paymentFor, webhookSecret } from "../convex/lib/restaurantConfig";
+import * as restaurantConfig from "../convex/lib/restaurantConfig";
 
 import { DEFAULT_MENU, EMPTY_MENU } from "../convex/lib/menu";
 import schema from "../convex/schema";
@@ -36,6 +37,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 it("uses the active Clerk membership without a deployment allowlist", async () => {
@@ -134,6 +137,59 @@ it("keeps order retries and numbers local even with the same phone and request I
   expect(first.map((o) => o.number)).toEqual([1]);
   expect(other.map((o) => o.number)).toEqual([1]);
   expect(first[0]._id).not.toEqual(other[0]._id);
+});
+
+const online = {
+  name: booking.name,
+  phone: booking.phone,
+  pickupTime: "15:00",
+  token: "a".repeat(43),
+  requestId: "a".repeat(32),
+  lines: [{ combo: "sushi" as const, quantity: 1, vegan: false }],
+};
+
+it("returns a retry even at the phone limit while refusing new orders with or without an id", async () => {
+  const { t, primary } = setup();
+  vi.stubEnv("MERCADOPAGO_ACCESS_TOKEN", "original");
+  const first = await t.mutation(internal.christmasOrders.insert, online);
+  for (const letter of ["b", "c"]) {
+    await t.mutation(internal.christmasOrders.insert, {
+      ...online, requestId: letter.repeat(32), token: letter.repeat(43),
+    });
+  }
+  const retry = { ...online, token: "d".repeat(43) };
+  await expect(t.mutation(internal.christmasOrders.insert, retry)).resolves.toEqual(first);
+  for (const requestId of [undefined, "d".repeat(32)]) {
+    await expect(t.mutation(internal.christmasOrders.insert, { ...retry, requestId }))
+      .rejects.toThrow("varios pedidos");
+  }
+  expect(await primary.query(api.christmasOrders.list)).toHaveLength(3);
+});
+
+it("loads credentials once per checkout attempt and rechecks payment before reusing its URL", async () => {
+  const { t } = setup();
+  vi.stubEnv("MERCADOPAGO_ACCESS_TOKEN", "original");
+  const { token, orderId } = await t.mutation(internal.christmasOrders.insert, online);
+  const checkoutId = "ORD01EXAMPLE00000000000000001";
+  const checkoutUrl = "https://example.com/checkout";
+  await t.run((ctx) => ctx.db.patch(orderId, {
+    mercadoPago: { checkoutId, checkoutUrl, checkouts: [] },
+  }));
+  const order = await t.query(internal.christmasOrders.load, { orderId });
+  const config = vi.spyOn(restaurantConfig, "paymentFor");
+  const response = (status: string) => Response.json({
+    id: checkoutId, external_reference: orderId, status, currency: "ARS",
+    total_amount: String(order!.total),
+    status_detail: status === "processed" ? "accredited" : undefined,
+  });
+  const provider = vi.fn().mockResolvedValueOnce(response("created")).mockResolvedValueOnce(response("processed"));
+  vi.stubGlobal("fetch", provider);
+  await expect(t.action(api.christmasOrders.checkout, { token })).resolves.toEqual({ checkoutUrl });
+  expect(config).toHaveBeenCalledTimes(1);
+  await expect(t.action(api.christmasOrders.checkout, { token })).rejects.toThrow("pago en curso");
+  expect(config).toHaveBeenCalledTimes(2);
+  expect(provider).toHaveBeenCalledTimes(2);
+  expect(await t.query(api.christmasOrders.byToken, { token })).toMatchObject({ paymentStatus: "paid" });
 });
 
 it("keeps the public menu and notices separate from additional restaurants", async () => {
