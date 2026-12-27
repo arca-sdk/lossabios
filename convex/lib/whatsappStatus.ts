@@ -43,6 +43,9 @@ type Submission = {
  * with the newest submission so staff see its failure reason. */
 export function bookingDelivery<T extends Submission>(booking: T & { repeats: T[] }) {
   const latest = latestSubmission<T>(booking);
+  if (booking.repeats.length === 0) {
+    return { latest, status: latest.whatsappStatus, error: latest.whatsappError };
+  }
   const [best] = [booking, ...booking.repeats]
     .filter((b) => b.name === latest.name && b.people === latest.people)
     .sort((a, b) =>
