@@ -86,7 +86,7 @@ app, in the chat with the customer, and their replies arrive there as usual.
 
 When an automatic confirmation fails, both views show the reason above the
 bookings. **Escribirle por WhatsApp** opens a draft. Once staff have handled
-it, **Marcar como resuelta** clears that warning for the restaurant. The
+it, **Quitar de pendientes** clears that warning for the restaurant. The
 booking stays confirmed and keeps its original delivery result. **Deshacer**
 is available briefly above the list and remains in the booking details.
 A repeat submission has its own confirmation and can raise a fresh warning.

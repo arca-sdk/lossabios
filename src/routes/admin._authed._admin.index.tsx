@@ -4,7 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { ChevronDown, ChevronLeft, ChevronRight, CircleCheck, Plus, TriangleAlert } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, MessageSquareOff, Plus, TriangleAlert } from "lucide-react";
 
 import {
   BookingDialog,
@@ -841,7 +841,13 @@ function BookingRow({
             <ConfirmationMark
               status={delivery.status}
               mark={resolvedAt !== undefined
-                ? { label: "Resuelta", icon: CircleCheck, tone: "pending" }
+                ? {
+                    label: delivery.status === "not_configured"
+                      ? "No se envió el WhatsApp automático."
+                      : "No le llegó el WhatsApp automático.",
+                    icon: MessageSquareOff,
+                    tone: "pending",
+                  }
                 : undefined}
             />
           )}
@@ -878,7 +884,7 @@ function BookingRow({
                 <span title={undelivered ? delivery.error : undefined}>
                   {confirmationText(booking, delivery)}
                   {resolvedAt !== undefined && (
-                    <> El equipo marcó el aviso como resuelto {formatMoment(resolvedAt)}.</>
+                    <> El equipo quitó el aviso de la lista de pendientes {formatMoment(resolvedAt)}.</>
                   )}
                 </span>
               </Detail>
