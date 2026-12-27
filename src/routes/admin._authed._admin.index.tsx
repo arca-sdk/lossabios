@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { convexQuery, useConvexMutation } from "@convex-dev/react-query";
+import { useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
@@ -39,6 +39,7 @@ import {
 import { adminTabQuery } from "@/lib/admin-tab-query";
 import {
   customerChatUrl,
+  dayFromUpcoming,
   isPrivateEvent,
   serviceHoursWarning,
   serviceOf,
@@ -186,6 +187,7 @@ function BookingsPage() {
         {/* `exact` compares the search too: active only on its own view. */}
         <Link
           to="/admin"
+          preload={false}
           activeOptions={{ exact: true }}
           className={viewLinkClass}
         >
@@ -193,6 +195,7 @@ function BookingsPage() {
         </Link>
         <Link
           to="/admin"
+          preload={false}
           search={{ dia: dia ?? today }}
           activeOptions={{ exact: true }}
           className={viewLinkClass}
@@ -490,26 +493,34 @@ function DayView({
   const { initialBookings: snapshot } = Route.useRouteContext();
   const initial =
     snapshot?.kind === "day" && snapshot.date === date ? snapshot : undefined;
-  const { data, isError } = useQuery({
-    ...convexQuery(
-      api.reservations.listForDay,
-      isAuthenticated ? { date } : "skip",
-    ),
+  // Direct entries keep their exact snapshot and live queries. On navigation,
+  // observe the shell's existing lists so edits and new events stay live.
+  const range = isAuthenticated && !initial && date >= today ? { from: today } : "skip";
+  const upcoming = useQuery(adminTabQuery(api.reservations.listUpcoming, range));
+  const closures = useQuery(adminTabQuery(api.bookingClosures.list, range));
+  const shared =
+    upcoming.isSuccess && closures.isSuccess
+      ? dayFromUpcoming(date, today, upcoming.data, closures.data)
+      : undefined;
+  const exact = isAuthenticated && !shared ? { date } : "skip";
+  const { data: dayData, isError } = useQuery({
+    ...adminTabQuery(api.reservations.listForDay, exact),
     placeholderData: initial?.data,
   });
-  const bookings = data?.bookings;
-  const { data: closure, isError: closureError } = useQuery({
-    ...convexQuery(
-      api.bookingClosures.forDay,
-      isAuthenticated ? { date } : "skip",
-    ),
+  const { data: dayClosure, isError: closureError } = useQuery({
+    ...adminTabQuery(api.bookingClosures.forDay, exact),
     placeholderData: initial?.closure,
   });
+  const data = shared ? shared.data : dayData;
+  const bookings = data?.bookings;
+  const closure = shared ? shared.closure : dayClosure;
   const event = closure && isPrivateEvent(closure) ? closure : undefined;
   // Both, like the upcoming list: a service with just an event mustn't say
   // "Sin reservas." until its event loads. `null` is a day without one.
   const loading =
     bookings === undefined || (closure === undefined && !closureError);
+  const failed = isError && bookings === undefined;
+  const emptyService = closureError ? "No se pudieron cargar los cierres." : "Sin reservas.";
 
   return (
     <>
@@ -560,7 +571,7 @@ function DayView({
         }
       />
 
-      {SERVICES.map((service) => {
+      {!failed && SERVICES.map((service) => {
         const list = (bookings ?? []).filter(
           (b) => serviceOf(b.time) === service,
         );
@@ -574,7 +585,7 @@ function DayView({
                 {loading
                   ? "Cargando…"
                   : list.length === 0 && !serviceEvent
-                    ? "Sin reservas."
+                    ? emptyService
                     : formatService(totals, serviceEvent !== undefined)}
               </CardDescription>
             </CardHeader>

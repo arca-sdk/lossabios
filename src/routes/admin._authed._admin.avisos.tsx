@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -14,7 +14,7 @@ import {
   noticeShowsOn,
   type NoticeField,
 } from "../../convex/lib/notices";
-import { restaurantNow } from "../../convex/lib/reservationRules";
+import { useRestaurantToday } from "@/lib/restaurant-day";
 import { NoticePromo } from "@/components/promos/notice-promo";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -69,7 +69,7 @@ function formatDays(startDate: string, endDate: string): string {
 function NoticesPage() {
   const { isPrimary } = Route.useRouteContext();
   const idPrefix = useId();
-  const today = useMemo(() => restaurantNow().date, []);
+  const today = useRestaurantToday();
 
   // Wait for Convex to have the Clerk token, as in Cierres.
   const { isAuthenticated } = useConvexAuth();
@@ -79,7 +79,9 @@ function NoticesPage() {
 
   // The notice being changed, or undefined for a new one.
   const [editing, setEditing] = useState<Doc<"notices">>();
-  const [form, setForm] = useState<FormValues>(() => emptyForm(today));
+  // Only defaults follow midnight. Keep typed fields and existing notices intact.
+  const [draft, setDraft] = useState<Partial<FormValues>>({});
+  const form = { ...emptyForm(today), ...draft };
   const formRef = useRef<HTMLDivElement>(null);
 
   const saveNotice = useConvexMutation(api.notices.save);
@@ -87,7 +89,7 @@ function NoticesPage() {
     mutationFn: saveNotice,
     onSuccess: () => {
       setEditing(undefined);
-      setForm(emptyForm(today));
+      setDraft({});
     },
   });
   const removeNotice = useConvexMutation(api.notices.remove);
@@ -95,7 +97,7 @@ function NoticesPage() {
     mutationFn: removeNotice,
     onSuccess: () => {
       setEditing(undefined);
-      setForm(emptyForm(today));
+      setDraft({});
     },
   });
 
@@ -108,7 +110,7 @@ function NoticesPage() {
     if (busy) return;
     save.reset();
     remove.reset();
-    setForm((current) => ({ ...current, ...values }));
+    setDraft((current) => ({ ...current, ...values }));
   }
 
   function startEditing(notice: Doc<"notices"> | undefined) {
@@ -116,7 +118,7 @@ function NoticesPage() {
     save.reset();
     remove.reset();
     setEditing(notice);
-    setForm(
+    setDraft(
       notice
         ? {
             message: notice.message,
@@ -124,7 +126,7 @@ function NoticesPage() {
             startDate: notice.startDate,
             endDate: notice.endDate,
           }
-        : emptyForm(today),
+        : {},
     );
   }
 
