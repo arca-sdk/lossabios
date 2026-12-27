@@ -45,9 +45,9 @@ const upcoming = {
 };
 const day = { kind: "day", date, data: { bookings: [booking] }, closure: null };
 
-async function open(path: string, initialBookings?: typeof day | typeof upcoming) {
+async function open(path: string, initialPage?: typeof day | typeof upcoming) {
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
-  const root = createRootRoute({ beforeLoad: () => ({ initialBookings, isPrimary: true }) });
+  const root = createRootRoute({ beforeLoad: () => ({ initialPage, isPrimary: true }) });
   Object.assign(Route.options, { getParentRoute: () => root, path: "/admin" });
   const router = createRouter({
     routeTree: root.addChildren([Route]),
@@ -106,6 +106,19 @@ it("shows a day without an event and drops its data if authentication fails", as
   expect(screen.queryByText("Cargando…")).toBeNull();
   expect(screen.getByText("No se pudieron cargar las reservas")).toBeTruthy();
 });
+
+it.each([["/admin", upcoming], [`/admin?dia=${date}`, day]] as const)(
+  "keeps a snapshot read-only at %s even after sign-in until the live rows arrive",
+  async (path, snapshot) => {
+    const { queryFn, setAuth } = await open(path, snapshot);
+    queryFn.mockImplementation(() => new Promise(() => {}));
+    setAuth(connected);
+    fireEvent.click(screen.getByRole("button", { name: /Ana/ }));
+    for (const name of ["Modificar reserva", "Cancelar reserva"]) {
+      expect(screen.getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(true);
+    }
+  },
+);
 
 it.each([
   ["/admin", { ...upcoming, from: "2020-01-01" }],

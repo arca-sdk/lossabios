@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useContext, useId, useState } from "react";
 import { useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
@@ -12,6 +12,7 @@ import {
   type BookingToEdit,
 } from "@/components/booking-form";
 import {
+  BookingsLive,
   ConfirmationActions,
   ConfirmationAlerts,
   confirmationText,
@@ -156,7 +157,7 @@ function BookingsPage() {
             Tocá una para ver los datos, modificarla o cancelarla.
           </p>
         </div>
-        <Button type="button" onClick={() => openForm({ kind: "add" })}>
+        <Button type="button" disabled={!isAuthenticated} onClick={() => openForm({ kind: "add" })}>
           <Plus />
           Agregar reserva
         </Button>
@@ -253,10 +254,10 @@ function UpcomingView({
   // Keep the server's result on screen while Clerk connects. Placeholder
   // data doesn't seed the shared "skip" key or start an anonymous subscription.
   const { isAuthenticated } = useConvexAuth();
-  const { initialBookings: snapshot } = Route.useRouteContext();
+  const { initialPage: snapshot } = Route.useRouteContext();
   const initial =
     snapshot?.kind === "upcoming" && snapshot.from === today ? snapshot : undefined;
-  const { data, isError } = useQuery({
+  const { data, isError, isPlaceholderData } = useQuery({
     ...adminTabQuery(
       api.reservations.listUpcoming,
       isAuthenticated ? { from: today } : "skip",
@@ -281,7 +282,7 @@ function UpcomingView({
     data === undefined || (closures === undefined && !closuresError);
 
   return (
-    <>
+    <BookingsLive.Provider value={isAuthenticated && !isPlaceholderData && !isError}>
       <ListAlerts
         isError={isError || closuresError}
         bookings={data?.bookings}
@@ -405,7 +406,7 @@ function UpcomingView({
           ))}
         </>
       )}
-    </>
+    </BookingsLive.Provider>
   );
 }
 
@@ -490,7 +491,7 @@ function DayView({
     navigate({ search: { dia: next }, replace: true });
 
   const { isAuthenticated } = useConvexAuth();
-  const { initialBookings: snapshot } = Route.useRouteContext();
+  const { initialPage: snapshot } = Route.useRouteContext();
   const initial =
     snapshot?.kind === "day" && snapshot.date === date ? snapshot : undefined;
   // Direct entries keep their exact snapshot and live queries. On navigation,
@@ -503,7 +504,7 @@ function DayView({
       ? dayFromUpcoming(date, today, upcoming.data, closures.data)
       : undefined;
   const exact = isAuthenticated && !shared ? { date } : "skip";
-  const { data: dayData, isError } = useQuery({
+  const { data: dayData, isError, isPlaceholderData } = useQuery({
     ...adminTabQuery(api.reservations.listForDay, exact),
     placeholderData: initial?.data,
   });
@@ -523,7 +524,7 @@ function DayView({
   const emptyService = closureError ? "No se pudieron cargar los cierres." : "Sin reservas.";
 
   return (
-    <>
+    <BookingsLive.Provider value={isAuthenticated && !isPlaceholderData && !isError}>
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
@@ -602,7 +603,7 @@ function DayView({
           </Card>
         );
       })}
-    </>
+    </BookingsLive.Provider>
   );
 }
 
@@ -757,9 +758,7 @@ function BookingRow({
   const remove = useMutation({ mutationFn: removeBooking });
   const pending = setStatus.isPending;
   const removing = remove.isPending;
-  // The server-rendered rows can be opened before the socket can accept writes.
-  const { isAuthenticated } = useConvexAuth();
-  const canChange = isAuthenticated && !pending && !removing;
+  const canChange = useContext(BookingsLive) && !pending && !removing;
   const error = setStatus.isError
     ? "No se pudo guardar. Revisá la conexión y probá de nuevo."
     : remove.isError

@@ -67,15 +67,15 @@ function formatDays(startDate: string, endDate: string): string {
  * for an event, anything the customers should know for some days.
  */
 function NoticesPage() {
-  const { isPrimary } = Route.useRouteContext();
+  const { isPrimary, initialPage } = Route.useRouteContext();
   const idPrefix = useId();
   const today = useRestaurantToday();
 
-  // Wait for Convex to have the Clerk token, as in Cierres.
   const { isAuthenticated } = useConvexAuth();
-  const { data: notices, isError } = useQuery(
-    adminTabQuery(api.notices.list, isAuthenticated ? { from: today } : "skip"),
-  );
+  const { data: notices, isError, isPlaceholderData } = useQuery({
+    ...adminTabQuery(api.notices.list, isAuthenticated ? { from: today } : "skip"),
+    placeholderData: initialPage?.kind === "notices" && initialPage.from === today ? initialPage.data : undefined,
+  });
 
   // The notice being changed, or undefined for a new one.
   const [editing, setEditing] = useState<Doc<"notices">>();
@@ -104,7 +104,7 @@ function NoticesPage() {
   // While a save or removal is on its way the form is disabled, and these
   // wait: resetting the mutation would re-enable "Publicar aviso" (a second
   // notice), and its `onSuccess` would still clear the form afterwards.
-  const busy = save.isPending || remove.isPending;
+  const busy = !isAuthenticated || isPlaceholderData || save.isPending || remove.isPending;
 
   function set(values: Partial<FormValues>) {
     if (busy) return;
@@ -318,7 +318,7 @@ function NoticesPage() {
           <CardTitle>Avisos de hoy en adelante</CardTitle>
         </CardHeader>
         <CardContent>
-          {notices === undefined ? (
+          {isError ? null : notices === undefined ? (
             <p className="text-sm text-muted-foreground">Cargando…</p>
           ) : notices.length === 0 ? (
             <p className="text-sm text-muted-foreground">

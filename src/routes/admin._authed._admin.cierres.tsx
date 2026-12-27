@@ -166,7 +166,7 @@ const blockNavigation = () => true;
 
 /** Closes online booking for a lunch, a dinner or a whole day. */
 function ClosuresPage() {
-  const { isPrimary } = Route.useRouteContext();
+  const { isPrimary, initialPage } = Route.useRouteContext();
   const today = useRestaurantToday();
   const firstBookableDay = useMemo(() => parseLocalDate(today), [today]);
 
@@ -174,12 +174,10 @@ function ClosuresPage() {
   // fail as signed out. "skip", not React Query's `enabled`: the Convex
   // adapter subscribes to every query it sees, enabled or not.
   const { isAuthenticated } = useConvexAuth();
-  const { data: closures, isError } = useQuery(
-    adminTabQuery(
-      api.bookingClosures.list,
-      isAuthenticated ? { from: today } : "skip",
-    ),
-  );
+  const { data: closures, isError, isPlaceholderData } = useQuery({
+    ...adminTabQuery(api.bookingClosures.list, isAuthenticated ? { from: today } : "skip"),
+    placeholderData: initialPage?.kind === "closures" && initialPage.from === today ? initialPage.data : undefined,
+  });
 
   const [mode, setMode] = useState<Mode>("day");
   const [selection, setSelection] = useState<Selection>();
@@ -221,7 +219,7 @@ function ClosuresPage() {
   const removeClosure = useConvexMutation(api.bookingClosures.remove);
   const remove = useMutation({ mutationFn: removeClosure });
   // One request at a time: each resets the other's result when it starts.
-  const busy = save.isPending || remove.isPending;
+  const busy = isPlaceholderData || !isAuthenticated || save.isPending || remove.isPending;
 
   function editValues(changes: Partial<FormValues>) {
     setValues((current) => ({ ...current, ...changes }));
@@ -346,7 +344,7 @@ function ClosuresPage() {
   // reset the form.
   const openedDia = useRef<string>(undefined);
   useEffect(() => {
-    if (!dia || closures === undefined || openedDia.current === dia) return;
+    if (!dia || isPlaceholderData || closures === undefined || openedDia.current === dia) return;
     openedDia.current = dia;
     const day = parseLocalDate(dia);
     if (day && dia >= today && (!isPrimary || !CLOSED_WEEKDAYS.has(day.getDay()))) {
@@ -417,7 +415,7 @@ function ClosuresPage() {
     // Picked before the closures load, a date would open with the defaults
     // and saving would overwrite its closure.
     disabled: (day: Date) =>
-      closures === undefined ||
+      isPlaceholderData || closures === undefined ||
       (firstBookableDay !== null && day < firstBookableDay) ||
       (isPrimary && CLOSED_WEEKDAYS.has(day.getDay())),
     modifiers: { closed: closedDates },
@@ -709,7 +707,7 @@ function ClosuresPage() {
           <CardTitle>Próximos cierres</CardTitle>
         </CardHeader>
         <CardContent>
-          {closures === undefined ? (
+          {isError ? null : closures === undefined ? (
             <p className="text-sm text-muted-foreground">Cargando…</p>
           ) : closures.length === 0 ? (
             <p className="text-sm text-muted-foreground">
@@ -747,6 +745,7 @@ function ClosuresPage() {
                       type="button"
                       variant="outline"
                       size="sm"
+                      disabled={busy}
                       onClick={() =>
                         pick({
                           mode: run.length > 1 ? "range" : "day",

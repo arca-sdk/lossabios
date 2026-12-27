@@ -28,7 +28,7 @@ export const getAuthState = createServerFn({ method: "GET" }).handler(
       userId,
       orgId: orgId ?? null,
       ...restaurantAccess(access),
-      initialBookings: access?.initialBookings,
+      initialPage: access?.initialPage,
     };
   },
 );
