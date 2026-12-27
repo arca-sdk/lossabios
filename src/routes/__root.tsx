@@ -72,7 +72,7 @@ function RootLayout() {
 
 function RootDocument({ children }: { children: React.ReactNode }) {
   return (
-    // The scripts below set `data-lang` and `data-navidad` before React takes
+    // The scripts below set the language and seasonal attributes before React takes
     // the page over.
     <html lang="es" suppressHydrationWarning>
       <head>

@@ -41,7 +41,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { ChristmasEffect } from "@/components/christmas-effects";
+import { ChristmasDecoration } from "@/components/christmas-decoration";
 import { NavidadLink } from "@/components/promos/navidad-promo";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -628,7 +628,7 @@ function Menu() {
         className="pointer-events-none fixed inset-0 z-0 bg-linear-to-b from-[#f7f1e2]/30 via-transparent to-[#f7f1e2]/40"
       />
 
-      <ChristmasEffect />
+      <ChristmasDecoration />
 
       <div className="relative z-10 mx-auto max-w-5xl px-4 py-12 sm:px-6 sm:py-16">
         {/* ----- Hero ----- */}
