@@ -191,14 +191,18 @@ export const removePendingMember = Effect.fn("Members.removePendingMember")(func
  * addresses is pending there, and takes it off the list. Only verified
  * addresses count (Google's are), so nobody joins by typing someone else's.
  */
-export const claimPendingMembership = Effect.fn("Members.claimPendingMembership")(function* ({
-  organizationId,
-  userId,
-}: MemberAccount) {
+export const claimPendingMembership = Effect.fn("Members.claimPendingMembership")(function* (
+  { organizationId, userId }: MemberAccount,
+  currentUser?: ClerkUser,
+) {
   const pending = yield* listPendingMembers(organizationId);
   if (pending.length === 0) return { joined: false };
 
-  const verified = verifiedEmails(yield* call("getUser", (clerk) => clerk.users.getUser(userId)));
+  // The directory already read this user from Clerk in the same request.
+  const user = currentUser?.id === userId
+    ? currentUser
+    : yield* call("getUser", (clerk) => clerk.users.getUser(userId));
+  const verified = verifiedEmails(user);
   const matched = pending.filter((p) => verified.includes(p.email));
   if (matched.length === 0) return { joined: false };
 
@@ -211,11 +215,11 @@ export const claimPendingMembership = Effect.fn("Members.claimPendingMembership"
  * was pending: what "Ya me agregaron" asks, answered by Clerk itself rather
  * than by the browser's cached list of memberships.
  */
-export const checkMembership = Effect.fn("Members.checkMembership")(function* ({
-  organizationId,
-  userId,
-}: MemberAccount) {
-  yield* claimPendingMembership({ organizationId, userId });
+export const checkMembership = Effect.fn("Members.checkMembership")(function* (
+  { organizationId, userId }: MemberAccount,
+  currentUser?: ClerkUser,
+) {
+  yield* claimPendingMembership({ organizationId, userId }, currentUser);
   const { data } = yield* call("listMemberships", (clerk) =>
     clerk.organizations.getOrganizationMembershipList({
       organizationId,
@@ -286,32 +290,51 @@ function pendingCandidates(clerk: Directory) {
   return value;
 }
 
-export async function restaurantsForUser(clerk: Directory, userId: string) {
+async function currentRestaurants(clerk: Directory, userId: string) {
   const restaurants = new Map<string, { id: string; name: string }>();
-  let incomplete = false;
   for await (const { organization } of pages((page) =>
     clerk.users.getOrganizationMembershipList({ userId, ...page }),
   )) {
     const { id, name } = organization;
     restaurants.set(id, { id, name });
   }
-  // Recheck matching teams in Clerk before joining, including removals
-  // on another worker since the index was built.
-  try {
-    const emails = verifiedEmails(await clerk.users.getUser(userId));
-    const index = emails.length ? await pendingCandidates(clerk) : new Map<string, string[]>();
-    for (const id of new Set(emails.flatMap((email) => index.get(email) ?? []))) {
-      try {
-        const joined = await run(clerk, checkMembership({ organizationId: id, userId }));
-        if (joined) restaurants.set(id, joined);
-      } catch (error) {
-        incomplete = true;
-        console.error("Could not claim a pending membership:", error);
-      }
+  return restaurants;
+}
+
+async function pendingForUser(clerk: Directory, userId: string) {
+  const user = await clerk.users.getUser(userId);
+  const emails = verifiedEmails(user);
+  const ids = new Set<string>();
+  if (emails.length) {
+    const index = await pendingCandidates(clerk);
+    for (const email of emails) {
+      for (const id of index.get(email) ?? []) ids.add(id);
     }
-  } catch (error) {
-    incomplete = true;
-    console.error("Could not check pending memberships:", error);
+  }
+  return { user, ids };
+}
+
+export async function restaurantsForUser(clerk: Directory, userId: string) {
+  // Only the reads are independent. Don't change a membership if the
+  // authoritative list failed, or discard that list on an invitation error.
+  const [restaurants, pending] = await Promise.all([
+    currentRestaurants(clerk, userId),
+    pendingForUser(clerk, userId).catch((error) => {
+      console.error("Could not check pending memberships:", error);
+      return null;
+    }),
+  ]);
+  if (!pending) return { restaurants: [...restaurants.values()], incomplete: true };
+  let incomplete = false;
+  // Recheck each team in Clerk, including removals since the index was built.
+  for (const id of pending.ids) {
+    try {
+      const joined = await run(clerk, checkMembership({ organizationId: id, userId }, pending.user));
+      if (joined) restaurants.set(id, joined);
+    } catch (error) {
+      incomplete = true;
+      console.error("Could not claim a pending membership:", error);
+    }
   }
   return { restaurants: [...restaurants.values()], incomplete };
 }
