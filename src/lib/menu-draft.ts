@@ -215,30 +215,6 @@ export const newFlavor = (): DraftFlavor => ({
   outOfStock: false,
 });
 
-/**
- * `draft` with the photo of the flavor whose key is `key` set to `image`, in
- * whichever list of drinks it is now. An upload ends after the staff may have
- * moved its flavor, or removed it: then nothing changes.
- */
-export function withFlavorImage(draft: MenuDraft, key: string, image: string): MenuDraft {
-  const inList = (beverages: DraftBeverage[]) =>
-    beverages.map((beverage) =>
-      beverage.flavors.some((flavor) => flavor.key === key)
-        ? {
-            ...beverage,
-            flavors: beverage.flavors.map((flavor) =>
-              flavor.key === key ? { ...flavor, image } : flavor,
-            ),
-          }
-        : beverage,
-    );
-  return {
-    ...draft,
-    beverages: inList(draft.beverages),
-    asianBeverages: inList(draft.asianBeverages),
-  };
-}
-
 /** `list` with its `index`th item replaced by `item`. */
 export function replaceAt<T>(list: readonly T[], index: number, item: T): T[] {
   return list.map((current, i) => (i === index ? item : current));
@@ -248,11 +224,12 @@ export function removeAt<T>(list: readonly T[], index: number): T[] {
   return list.filter((_, i) => i !== index);
 }
 
-/** `list` with its `index`th item moved one place up (-1) or down (1). */
-export function moveAt<T>(list: readonly T[], index: number, delta: -1 | 1): T[] {
+/** `list` with its `index`th item moved by `delta` places. */
+export function moveAt<T>(list: readonly T[], index: number, delta: number): T[] {
   const target = index + delta;
   if (target < 0 || target >= list.length) return [...list];
   const next = [...list];
-  [next[index], next[target]] = [next[target], next[index]];
+  next.splice(index, 1);
+  next.splice(target, 0, list[index]);
   return next;
 }
