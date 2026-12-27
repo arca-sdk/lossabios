@@ -100,6 +100,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/reserva")({
+  // Warm availability on booking intent. This page is prerendered, so its
+  // static document must never contain a build-time list of available dates.
+  loader: ({ context }) => {
+    if (!import.meta.env.SSR) {
+      void context.queryClient.prefetchQuery(
+        convexQuery(api.bookingClosures.listUpcoming, { from: restaurantNow().date }),
+      );
+    }
+  },
   head: () => ({
     meta: [
       { title: "Reservas - Los Sabios" },

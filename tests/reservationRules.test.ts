@@ -106,6 +106,8 @@ describe("validateTime", () => {
   });
 
   it("rejects slots that already started today", () => {
+    expect(isPastSlot("", "13:30", clock)).toBe(false);
+    expect(isPastSlot("2026-10-21", "19:30", clock)).toBe(true);
     expect(isPastSlot("2026-10-22", "13:30", clock)).toBe(true);
     expect(isPastSlot("2026-10-22", "14:00", clock)).toBe(true);
     expect(validateTime("13:30", "2026-10-22", clock, undefined)).toMatch(/ya pasó/);

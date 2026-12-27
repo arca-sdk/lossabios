@@ -74,6 +74,14 @@ export const Route = createFileRoute("/menu")({
   // Returns nothing: the menu reaches the page through the query cache, and
   // returned it would go into the HTML a second time, as loader data.
   loader: async ({ context }) => {
+    if (import.meta.env.SSR) {
+      // This ISR document has one public read. A shared snapshot timestamp
+      // would add a round trip without a second query to share it with.
+      const { ConvexHttpClient } = await import("convex/browser");
+      const http = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
+      context.queryClient.setQueryData(menuQuery.queryKey, await http.query(api.menu.get, {}));
+      return;
+    }
     await context.queryClient.ensureQueryData(menuQuery);
   },
   component: Menu,

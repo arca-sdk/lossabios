@@ -169,6 +169,36 @@ const profile = {
 const saveSite = { profile, expectedOrgId: "org_2" };
 const slug = profile.slug;
 
+it("renders only the requested public content for one published address", async () => {
+  const { t, owner } = setup();
+  const domain = "norte.example";
+  await owner.mutation(api.restaurants.save, saveSite);
+  await t.mutation(internal.restaurants.setDomain, { slug, domain });
+  const content = { ...EMPTY_MENU, planchas: DEFAULT_MENU.planchas };
+  await owner.mutation(api.menu.save, { content, version: 0 });
+  await owner.mutation(api.bookingClosures.save, {
+    from: date, to: date, services: ["lunch"], reason: "private_event", note: "Staff only",
+  });
+  const site = await t.query(api.restaurants.get, { slug });
+  for (const address of [{ slug }, { domain }]) {
+    const args = { ...address, from: date };
+    const menu = { kind: "menu", profile: site, menu: content };
+    expect(await t.query(api.restaurants.page, args)).toEqual(menu);
+    expect(await t.query(api.restaurants.page, { ...args, vista: "navidad" })).toEqual(menu);
+    expect(await t.query(api.restaurants.page, { ...args, vista: "reserva" })).toEqual({
+      kind: "reserva", profile: site, closures: [{ date, services: ["lunch"], reason: "private_event" }],
+    });
+  }
+  for (const address of [{}, { slug, domain }, { domain: "unknown.example" }, { slug: "other" }]) {
+    expect(await t.query(api.restaurants.page, { ...address, from: date })).toBeNull();
+  }
+  await owner.mutation(api.restaurants.save, {
+    ...saveSite, profile: { ...profile, published: false },
+  });
+  expect(await t.query(api.restaurants.page, { domain, from: date })).toBeNull();
+  expect(await t.query(api.restaurants.page, { slug, vista: "reserva", from: date })).toBeNull();
+});
+
 it("only allows the active owner to publish and keeps each URL permanently assigned", async () => {
   const { t, primary, second, owner, thirdOwner } = setup();
   await expect(
@@ -303,6 +333,9 @@ it("keeps primary payment credentials and checks the restaurant on payment updat
     christmas: true,
     domain: null,
     payments: true,
+  });
+  expect(await t.query(api.restaurants.page, { slug, vista: "navidad", from: date })).toEqual({
+    kind: "navidad", profile: { ...profile, christmas: true, domain: null, payments: true },
   });
   const saved = await t.mutation(internal.christmasOrders.insert, order);
   const domain = "norte.example";

@@ -158,7 +158,9 @@ export function validateDate(value: string, clock: RestaurantClock, legacySchedu
 
 /** True when `time` on `date` has already started at the restaurant. */
 export function isPastSlot(date: string, time: string, clock: RestaurantClock): boolean {
-  return date === clock.date && slotMinutes(time) <= clock.minutes;
+  // The shared booking form lets guests choose a time before a date.
+  if (!date) return false;
+  return date < clock.date || (date === clock.date && slotMinutes(time) <= clock.minutes);
 }
 
 /** `closure` is the date's closure from /admin, if it has one. */

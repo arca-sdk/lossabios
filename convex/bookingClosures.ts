@@ -5,6 +5,7 @@ import { MAX_CLOSURE_DAYS, closableDays, daysInSpan } from "../src/lib/booking-c
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import { closureReasonValidator, serviceValidator } from "./schema";
 import { MAX_UPCOMING_CLOSURES } from "./lib/upcoming";
+import { publicClosures } from "./lib/siteContent";
 
 const MAX_NOTE_LENGTH = 200;
 const ISO_DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
@@ -26,12 +27,7 @@ export const listUpcoming = query({
   args: { from: v.string(), slug: v.optional(v.string()) },
   handler: async (ctx, { from, slug }) => {
     const orgId = await publicOrg(ctx, slug);
-    if (!orgId) return [];
-    const rows = await ctx.db
-      .query("bookingClosures")
-      .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", from))
-      .take(MAX_UPCOMING_CLOSURES);
-    return rows.map(({ date, services, reason }) => ({ date, services, reason }));
+    return orgId ? publicClosures(ctx, orgId, from) : [];
   },
 });
 
