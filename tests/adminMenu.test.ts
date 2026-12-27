@@ -152,27 +152,36 @@ it("aborts a cancelled photo upload, cleans a late result and keeps the draft un
   expect(screen.queryByRole("button", { name: "Guardar menú" })).toBeNull();
 });
 
-it("keeps the new photo on the right flavor when reordering from filtered results", async () => {
+it.each(["before", "after"])("keeps edits when reordering a filtered flavor %s its upload finishes", async (timing) => {
   const photo = "https://abc123.public.blob.vercel-storage.com/menu/1b2c.webp";
-  upload.mockResolvedValue(photo);
+  let finish!: (url: string) => void;
+  upload.mockReturnValue(new Promise<string>((resolve) => { finish = resolve; }));
   await openMenu();
+  click(/Lunes/);
+  fill("Precio por kilo", "31000");
+  click("Listo");
   search("menta jengibre");
   click(/Editar Con Menta y Jengibre/);
   fireEvent.click(screen.getByText("Foto y nombre en chino"));
   fireEvent.change(document.querySelector("input[type=file]")!, {
     target: { files: [new File(["photo"], "flavor.jpg", { type: "image/jpeg" })] },
   });
-  await screen.findByText("Cambiar foto");
+  if (timing === "after") await act(async () => finish(photo));
+  fill("Nombre del sabor", "Con Menta extra y Jengibre");
   fireEvent.click(screen.getByText("Ordenar o quitar"));
   click("Subir");
   click("Subir");
+  if (timing === "before") await act(async () => finish(photo));
+  expect(screen.getByText("Cambiar foto")).toBeTruthy();
   click("Listo");
   expect(remove).not.toHaveBeenCalled();
   click("Guardar menú");
   await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
   const { content } = save.mock.calls[0][0];
+  expect(content.buffet.mon.lunch.amount).toBe(31000);
   expect(content.beverages[1].flavors[1]).toEqual({
     ...DEFAULT_MENU.beverages[1].flavors[3],
+    name: "Con Menta extra y Jengibre",
     image: photo,
   });
   expect(content.asianBeverages).toEqual(DEFAULT_MENU.asianBeverages);
