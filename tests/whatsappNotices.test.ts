@@ -36,6 +36,7 @@ vi.mock("@tanstack/react-router", () => ({
     options,
     useSearch: () => ({}),
     useParams: () => ({ token: "test" }),
+    useLoaderData: () => undefined,
     useRouteContext: () => ({
       isPrimary: true,
       convexClient: { mutation: async () => ({ reservationId: "test", phone }) },
