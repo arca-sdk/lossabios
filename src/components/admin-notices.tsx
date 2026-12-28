@@ -1,12 +1,13 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { useBlocker } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import { ConvexError } from "convex/values";
 import { AppWindow, Eye, PanelTop, Plus } from "lucide-react";
 
 import { api } from "../../convex/_generated/api";
-import type { Doc } from "../../convex/_generated/dataModel";
+import type { Doc, Id } from "../../convex/_generated/dataModel";
 import type { NoticeError } from "../../convex/notices";
 import {
   NOTICE_MESSAGE_MAX_LENGTH,
@@ -50,6 +51,10 @@ const emptyForm = (today: string): FormValues => ({
   endDate: today,
 });
 
+function keepNoticeDraft() {
+  return !window.confirm("¿Descartar los cambios sin guardar en el aviso?");
+}
+
 /** "del sábado 10/10 al domingo 11/10", or "el sábado 10/10" for one day. */
 function formatDays(startDate: string, endDate: string): string {
   return startDate === endDate
@@ -63,11 +68,13 @@ export function AdminNotices({
   initialNotices,
   inClosures = false,
   selectedDays,
+  onDirtyChange,
 }: {
   today: string;
   initialNotices?: Doc<"notices">[];
   inClosures?: boolean;
   selectedDays?: { startDate: string; endDate: string };
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const idPrefix = useId();
   const { isAuthenticated } = useConvexAuth();
@@ -80,19 +87,37 @@ export function AdminNotices({
     placeholderData: initialNotices,
   });
 
-  // The notice being changed, or undefined for a new one.
-  const [editing, setEditing] = useState<Doc<"notices">>();
-  const [creating, setCreating] = useState(false);
+  // Snapshot the saved notice or prefilled dates when the editor opens.
+  // Neither a live update nor another calendar pick should change the baseline.
+  const [editor, setEditor] = useState<{
+    id?: Id<"notices">;
+    initial: Partial<FormValues>;
+  }>();
+  const editingId = editor?.id;
   const [preview, setPreview] = useState(false);
-  const showForm = !inClosures || creating || !!editing;
+  const showForm = !inClosures || !!editor;
   // Only defaults follow midnight. Keep typed fields and existing notices intact.
   const [draft, setDraft] = useState<Partial<FormValues>>({});
-  const form = { ...emptyForm(today), ...draft };
+  const initial = { ...emptyForm(today), ...editor?.initial };
+  const form = { ...initial, ...draft };
   const formRef = useRef<HTMLDivElement>(null);
 
+  const dirty =
+    form.display !== initial.display ||
+    form.message.trim() !== initial.message.trim() ||
+    form.shortMessage.trim() !== initial.shortMessage.trim() ||
+    form.startDate !== initial.startDate ||
+    form.endDate !== initial.endDate;
+
+  // Cierres has one prompt for both drafts. Avisos guards its own navigation.
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
+  useBlocker({
+    shouldBlockFn: keepNoticeDraft,
+    disabled: !dirty || inClosures,
+  });
+
   function resetForm() {
-    setEditing(undefined);
-    setCreating(false);
+    setEditor(undefined);
     setDraft({});
   }
 
@@ -120,13 +145,12 @@ export function AdminNotices({
   }
 
   function startEditing(notice?: Doc<"notices">) {
-    if (busy) return;
+    if (busy || (dirty && keepNoticeDraft())) return;
     save.reset();
     remove.reset();
-    setEditing(notice);
-    setCreating(!notice);
-    setDraft(
-      notice
+    setEditor({
+      id: notice?._id,
+      initial: notice
         ? {
             display: notice.display ?? "banner",
             message: notice.message,
@@ -135,7 +159,8 @@ export function AdminNotices({
             endDate: notice.endDate,
           }
         : (selectedDays ?? {}),
-    );
+    });
+    setDraft({});
     formRef.current?.scrollIntoView?.({ behavior: "smooth" });
   }
 
@@ -144,7 +169,7 @@ export function AdminNotices({
     if (busy) return;
     remove.reset();
     save.mutate({
-      id: editing?._id,
+      id: editingId,
       display: form.display,
       message: form.message,
       shortMessage: form.shortMessage || undefined,
@@ -175,7 +200,7 @@ export function AdminNotices({
       {showForm && (
         <Card ref={formRef}>
           <CardHeader>
-            <CardTitle>{editing ? "Cambiar el aviso" : "Nuevo aviso"}</CardTitle>
+            <CardTitle>{editingId ? "Cambiar el aviso" : "Nuevo aviso"}</CardTitle>
             <CardDescription>
               Publicar un aviso no cambia la disponibilidad de las reservas.
             </CardDescription>
@@ -318,13 +343,13 @@ export function AdminNotices({
                   <Button type="submit" disabled={save.isPending}>
                     {save.isPending
                       ? "Guardando…"
-                      : editing
+                      : editingId
                         ? inClosures
                           ? "Guardar aviso"
                           : "Guardar cambios"
                         : "Publicar aviso"}
                   </Button>
-                  {editing && (
+                  {editingId && (
                     <Button
                       type="button"
                       variant="destructive"
@@ -332,13 +357,13 @@ export function AdminNotices({
                       onClick={() => {
                         if (busy) return;
                         save.reset();
-                        remove.mutate({ id: editing._id });
+                        remove.mutate({ id: editingId });
                       }}
                     >
                       {remove.isPending ? "Quitando…" : "Quitar aviso"}
                     </Button>
                   )}
-                  {(editing || inClosures) && (
+                  {(editingId || inClosures) && (
                     <Button
                       type="button"
                       variant="ghost"

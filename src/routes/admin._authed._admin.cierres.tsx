@@ -262,12 +262,16 @@ function ClosuresPage() {
   // while it has unsaved changes waits here for "¿Descartar los cambios?".
   const [pendingPick, setPendingPick] = useState<Pick>();
   const [askDiscard, setAskDiscard] = useState(false);
+  // Picking a date only replaces the closure. Leaving can lose both drafts.
+  const [noticeDirty, setNoticeDirty] = useState(false);
+  const hasUnsavedChanges = isDirty || noticeDirty;
   // Leaving the page (another admin section, back, reload, closing the tab)
   // with unsaved changes asks the same. A reload or a closed tab gets the
   // browser's own prompt instead.
   const leaving = useBlocker({
     shouldBlockFn: blockNavigation,
-    disabled: !isDirty,
+    disabled: !hasUnsavedChanges,
+    enableBeforeUnload: hasUnsavedChanges,
     withResolver: true,
   });
 
@@ -443,6 +447,7 @@ function ClosuresPage() {
       <AdminNotices
         today={today}
         inClosures
+        onDirtyChange={setNoticeDirty}
         selectedDays={isOpen && from && to ? { startDate: from, endDate: to } : undefined}
       />
 
@@ -788,11 +793,11 @@ function ClosuresPage() {
           <DialogHeader>
             <DialogTitle>¿Descartar los cambios?</DialogTitle>
             <DialogDescription>
-              {!span
-                ? null
-                : existing
-                  ? `Cambiaste el cierre del ${span} y todavía no lo guardaste.`
-                  : `El cierre del ${span} todavía no está guardado.`}
+              {isDirty && span && (existing
+                ? `Cambiaste el cierre del ${span} y todavía no lo guardaste.`
+                : `El cierre del ${span} todavía no está guardado.`)}
+              {leaving.status === "blocked" && noticeDirty &&
+                " Tenés cambios sin guardar en el aviso."}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
