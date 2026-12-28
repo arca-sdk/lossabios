@@ -10,8 +10,8 @@ import { endOfDay, endOfToday, startOfDay } from "../../lib/restaurant-day";
 import { NavidadPromo } from "./navidad-promo";
 import { NoticePromo } from "./notice-promo";
 
-/** A scheduled banner row with its own dismissal cookie. */
-export type Promo = {
+/** A scheduled announcement with its own dismissal cookie. */
+type Schedule = {
   /** Stable identifier. Used to derive the dismissal cookie name. */
   id: string;
   /**
@@ -25,9 +25,15 @@ export type Promo = {
   endsAt?: Date;
   /** Pages (by pathname) that don't show it, e.g. the one it links to. */
   hiddenOn?: (pathname: string) => boolean;
+};
+
+export type BannerPromo = Schedule & {
+  display?: "banner";
   /** Renders the banner content. Must call `onDismiss` to dismiss. */
   render: (onDismiss: () => void) => ReactNode;
 };
+
+export type Promo = BannerPromo | (Schedule & { display: "popup"; message: string });
 
 /**
  * /navidad and the order pages under it: whoever is there has already found
@@ -73,19 +79,30 @@ export const PROMOS: Promo[] = [
 /** What the public pages get of a notice (`notices.current`). */
 export type Notice = Pick<
   Doc<"notices">,
-  "_id" | "message" | "shortMessage" | "startDate" | "endDate"
+  "_id" | "display" | "message" | "shortMessage" | "startDate" | "endDate"
 >;
 
 /**
  * A staff notice appears on every public page through its last day.
- * Dismissing it hides it for that entire period.
+ * A previously dismissed banner mustn't suppress a newly urgent popup.
  */
 export function noticePromo(notice: Notice): Promo {
   const endsAt = endOfDay(notice.endDate);
+  const startsAt = startOfDay(notice.startDate);
+  if (notice.display === "popup") {
+    return {
+      id: `aviso_popup_${notice._id}`,
+      display: "popup",
+      message: notice.message,
+      dismissUntil: endOfToday,
+      startsAt,
+      endsAt,
+    };
+  }
   return {
     id: `aviso_${notice._id}`,
     dismissUntil: () => endsAt,
-    startsAt: startOfDay(notice.startDate),
+    startsAt,
     endsAt,
     render: (onDismiss) => (
       <NoticePromo

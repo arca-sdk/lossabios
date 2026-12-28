@@ -5,6 +5,7 @@ import { createFileRoute, useBlocker } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import { es } from "react-day-picker/locale";
 
+import { AdminNotices } from "@/components/admin-notices";
 import { ClosureNotice } from "@/components/closure-notice";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -438,6 +439,12 @@ function ClosuresPage() {
             : "Cerrá un servicio o un día entero para las reservas online. Los eventos privados también aparecen en Reservas."}
         </p>
       </div>
+
+      <AdminNotices
+        today={today}
+        inClosures
+        selectedDays={isOpen && from && to ? { startDate: from, endDate: to } : undefined}
+      />
 
       {isError ? (
         <Alert variant="destructive">

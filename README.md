@@ -277,24 +277,29 @@ expiration and the live query still bring the new menu. Other hosts and
 
 ### Notices
 
-A notice is a line of text shown at the top of every public page from one
-day to another, both included: a late opening, a lunch closed for an event…
-The banner shows two rows by default, with a button to reveal any others.
-Scheduled promos (`src/components/promos/`) come first, followed by staff
-notices in order of expiry. Closing one leaves the others visible. A
-dismissed notice stays hidden through its last day. `/admin/avisos` previews
-it as customers see it, with the optional shorter version that phones show.
-To stop taking bookings for a day, the staff use **Cierres** instead.
+Staff manage the same public notices in **Avisos** and **Cierres**.
+In **Cierres**, select a date range before choosing **Nuevo aviso** to
+prefill the dates. Both dates are inclusive. The notice and booking
+availability are saved independently.
 
-The banner is drawn in the browser only (it depends on each visitor's
-cookies), so the prerendered pages don't hold notices: each page asks
-`notices.current` once it loads, and follows it live.
+- **Banner** is the default for new and existing notices. Scheduled promos
+  come first, followed by banners in order of expiry. Visitors can expand
+  the first two rows to see any others. Phones can show shorter text.
+  Closing a banner hides it through its last day.
+- **Ventana emergente** shows the full message, including on phones.
+  Simultaneous messages share one dialog. Closing it hides those messages
+  for the rest of the restaurant's day. Switching a banner to a popup
+  reaches visitors who already closed the banner.
+
+Both formats can be previewed before saving. Public pages follow
+`notices.current` live and check each visitor's dismissal cookies in
+the browser, keeping notices out of prerendered HTML.
 
 | File | What it does |
 | --- | --- |
 | `convex/lib/notices.ts` | What a notice may say and when. |
 | `convex/notices.ts` | `current` (public), and the admin's `list` / `save` / `remove`. |
-| `src/routes/admin._authed._admin.avisos.tsx` | /admin/avisos. |
+| `src/components/admin-notices.tsx` | Shared notice editor and previews in /admin/avisos and /admin/cierres. |
 | `src/components/promo-banner.tsx` | Shows promos and live staff notices together. |
 
 ## Christmas take-away orders

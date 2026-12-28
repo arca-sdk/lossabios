@@ -5,12 +5,13 @@ import type { Id } from "./_generated/dataModel";
 import { requireOrg, requireOrgId } from "./auth";
 import { normalizeNotice, validateNotice, type NoticeField } from "./lib/notices";
 import { restaurantNow } from "./lib/reservationRules";
+import { noticeDisplayValidator } from "./schema";
 
 /**
- * Notices ("Avisos") for the top of the public pages, which the staff manage
- * in /admin/avisos. What one may say and when is in `lib/notices.ts`.
+ * Staff manage public notices in Avisos and Cierres. What one may say and
+ * when is in `lib/notices.ts`.
  *
- * The banner is drawn in the browser only (it depends on the visitor's
+ * Each notice is drawn in the browser only (it depends on the visitor's
  * cookies), so the prerendered pages never hold a notice: each page asks
  * `current` once it loads, and follows it live.
  */
@@ -24,7 +25,7 @@ const MAX_NOTICES = 50;
 
 /**
  * Notices that show on `from` (`YYYY-MM-DD`, the visitor's today in the
- * restaurant's calendar), for the banner. Public.
+ * restaurant's calendar). Public.
  */
 export const current = query({
   args: { from: v.string(), slug: v.optional(v.string()) },
@@ -36,11 +37,12 @@ export const current = query({
       .withIndex("by_org_and_end", (q) => q.eq("orgId", orgId).gte("endDate", from))
       .take(MAX_NOTICES);
     // Not the ones still to come: they'd be in every visitor's data before
-    // their day. (A page left open past midnight gets them on its next load.)
+    // their day. The public pages update `from` after restaurant midnight.
     return rows
       .filter((row) => row.startDate <= from)
-      .map(({ _id, message, shortMessage, startDate, endDate }) => ({
+      .map(({ _id, display, message, shortMessage, startDate, endDate }) => ({
         _id,
+        display: display ?? "banner",
         message,
         shortMessage,
         startDate,
@@ -49,7 +51,7 @@ export const current = query({
   },
 });
 
-/** The same for /admin/avisos. */
+/** Current and future notices for the staff on both admin pages. */
 export const list = query({
   args: { from: v.string() },
   handler: async (ctx, { from }) => {
@@ -68,12 +70,13 @@ export type NoticeError = { field?: NoticeField; message: string };
 export const save = mutation({
   args: {
     id: v.optional(v.id("notices")),
+    display: v.optional(noticeDisplayValidator),
     message: v.string(),
     shortMessage: v.optional(v.string()),
     startDate: v.string(),
     endDate: v.string(),
   },
-  handler: async (ctx, { id, ...input }): Promise<Id<"notices">> => {
+  handler: async (ctx, { id, display, ...input }): Promise<Id<"notices">> => {
     const { orgId, userId } = await requireOrg(ctx);
     const notice = normalizeNotice(input);
     const invalid = validateNotice(notice, restaurantNow());
@@ -89,7 +92,7 @@ export const save = mutation({
           message: `Ya hay ${MAX_NOTICES} avisos. Borrá alguno antes de agregar otro.`,
         });
       }
-      return await ctx.db.insert("notices", { orgId, ...notice, createdBy: userId });
+      return await ctx.db.insert("notices", { orgId, ...notice, display, createdBy: userId });
     }
     const existing = await ctx.db.get(id);
     // Someone else's row reads as missing, not as forbidden.
@@ -97,7 +100,8 @@ export const save = mutation({
       throw new ConvexError<NoticeError>({ message: "Ese aviso ya no existe." });
     }
     // `shortMessage: undefined` (taken out) removes it.
-    await ctx.db.patch(id, { ...notice, updatedBy: userId });
+    // A form opened before display was configurable can still edit the text.
+    await ctx.db.patch(id, { ...notice, display: display ?? existing.display, updatedBy: userId });
     return id;
   },
 });
