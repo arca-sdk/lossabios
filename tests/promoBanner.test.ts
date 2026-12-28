@@ -12,7 +12,16 @@ const notice = {
   endDate: "2026-12-20",
 };
 
-let notices: (typeof notice)[] | undefined;
+const vacation = {
+  _id: "vacation",
+  message: "Del lunes 28 de diciembre al martes 5 de enero estamos cerrados por vacaciones",
+  shortMessage: "Cerrado por vacaciones",
+  startDate: "2026-12-28",
+  endDate: "2027-01-05",
+  display: "popup",
+};
+
+let notices: (typeof notice & { display?: string; shortMessage?: string })[] | undefined;
 let pathname: string;
 vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({ data: notices }) }));
 vi.mock("@convex-dev/react-query", () => ({ convexQuery: vi.fn() }));
@@ -98,4 +107,60 @@ it("expires the second row at restaurant midnight, then the Christmas offer", ()
   expect(screen.getByRole("link")).toBeTruthy();
   act(() => vi.advanceTimersByTime(86_400_000));
   expect(screen.queryByRole("region")).toBeNull();
+});
+
+it("shows the full popup even after dismissing its banner and remembers it for the local day", () => {
+  vi.setSystemTime(new Date("2026-12-28T23:30:00-03:00"));
+  notices = [{ ...vacation, display: "banner" }];
+  const view = render(createElement(PromoBanner));
+  fireEvent.click(screen.getByRole("button", { name: /Cerrar aviso/ }));
+
+  notices = [vacation];
+  view.rerender(createElement(PromoBanner));
+  expect(screen.getByRole("dialog", { name: "Aviso importante", description: vacation.message })).toBeTruthy();
+  expect(screen.queryByText(vacation.shortMessage)).toBeNull();
+  expect(screen.queryByRole("region", { hidden: true })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Entendido" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  view.unmount();
+
+  pathname = "/reserva";
+  const sameDay = render(createElement(PromoBanner));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  sameDay.unmount();
+
+  vi.setSystemTime(new Date("2026-12-29T00:01:00-03:00"));
+  render(createElement(PromoBanner));
+  expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
+it("combines simultaneous popups without using banner slots or dismissing other messages", () => {
+  const popup = { ...notice, display: "popup", _id: "special", message: "Cerramos temprano." };
+  notices = [popup, notice, { ...popup, _id: "other", message: "Abrimos mañana." }];
+  render(createElement(PromoBanner));
+  const dialog = screen.getByRole("dialog", { name: "Avisos importantes" });
+  expect(dialog.textContent).toContain(popup.message);
+  expect(dialog.textContent).toContain("Abrimos mañana.");
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getAllByRole("region")).toHaveLength(2);
+  expect(screen.getByRole("link")).toBeTruthy();
+  expect(screen.getByRole("region", { name: /Este domingo/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /más/ })).toBeNull();
+});
+
+it("removes an open popup when its notice changes or expires", () => {
+  vi.setSystemTime(new Date("2027-01-05T23:59:59-03:00"));
+  notices = [vacation];
+  const view = render(createElement(PromoBanner));
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  notices = [{ ...vacation, display: "banner" }];
+  view.rerender(createElement(PromoBanner));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("region")).toBeTruthy();
+  notices = [vacation];
+  view.rerender(createElement(PromoBanner));
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(1000));
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

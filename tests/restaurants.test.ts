@@ -216,6 +216,32 @@ it("keeps the public menu and notices separate from additional restaurants", asy
   expect(await second.query(api.notices.list, { from: date })).toHaveLength(1);
 });
 
+it("upgrades an existing notice to a popup for its inclusive dates, independently of booking closures", async () => {
+  const { t, primary, second } = setup();
+  const notice = {
+    message: "Del lunes 28 de diciembre al martes 5 de enero estamos cerrados por vacaciones",
+    shortMessage: "Cerrado por vacaciones",
+    startDate: "2026-12-28",
+    endDate: "2027-01-05",
+  };
+  const id = await primary.mutation(api.notices.save, notice);
+  const current = (from: string) => t.query(api.notices.current, { from });
+  expect(await current(notice.startDate)).toEqual([{ _id: id, ...notice, display: "banner" }]);
+  await expect(second.mutation(api.notices.save, { id, ...notice, display: "popup" })).rejects.toThrow("ya no existe");
+  await primary.mutation(api.notices.save, { id, ...notice, display: "popup" });
+  expect(await current("2026-12-27")).toEqual([]);
+  expect(await current(notice.startDate)).toEqual([{ _id: id, ...notice, display: "popup" }]);
+  expect(await current(notice.endDate)).toEqual([{ _id: id, ...notice, display: "popup" }]);
+  expect(await current("2027-01-06")).toEqual([]);
+  expect(await t.query(api.bookingClosures.listUpcoming, { from: notice.startDate })).toEqual([]);
+
+  // Editors that predate the new field leave the display intact.
+  await primary.mutation(api.notices.save, { id, ...notice });
+  expect(await primary.query(api.notices.list, { from: notice.startDate })).toMatchObject([{ display: "popup" }]);
+  await primary.mutation(api.notices.save, { id, ...notice, display: "banner" });
+  expect(await current(notice.startDate)).toEqual([{ _id: id, ...notice, display: "banner" }]);
+});
+
 const profile = {
   ...newProfile("Norte"),
   address: "Calle 123",

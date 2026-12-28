@@ -7,6 +7,8 @@ import { menuContentValidator } from "./lib/menu";
 /** The two services a day can be booked for (see `src/lib/booking.ts`). */
 export const serviceValidator = v.union(v.literal("lunch"), v.literal("dinner"));
 
+export const noticeDisplayValidator = v.union(v.literal("banner"), v.literal("popup"));
+
 /**
  * Why a service can't be booked online. Each one has its own wording on the
  * booking page (`src/lib/booking-closures.ts`):
@@ -161,14 +163,15 @@ export default defineSchema({
   }).index("by_org", ["orgId"]),
 
   /**
-   * Notices ("Avisos") the staff show at the top of the public pages for
-   * some days, from /admin/avisos (`notices.ts`, `lib/notices.ts`).
+   * Scheduled public notices, shared by Avisos and Cierres.
    */
   notices: defineTable({
     orgId: v.string(),
-    /** The notice, as the banner shows it from `sm` up. */
+    /** Existing notices without a display keep their banner. */
+    display: v.optional(noticeDisplayValidator),
+    /** The full message, including on phones for a popup. */
     message: v.string(),
-    /** What phones show instead; unset to show `message` there too. */
+    /** Optional shorter version for the mobile banner. */
     shortMessage: v.optional(v.string()),
     /** First and last day it shows (`YYYY-MM-DD`, Argentina), both included. */
     startDate: v.string(),

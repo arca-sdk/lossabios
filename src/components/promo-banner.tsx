@@ -5,11 +5,12 @@ import { useLocation } from "@tanstack/react-router";
 import { ChevronDown } from "lucide-react";
 
 import { api } from "../../convex/_generated/api";
-import { restaurantNow } from "../../convex/lib/reservationRules";
 import { useLang } from "@/lib/lang";
+import { useRestaurantToday } from "@/lib/restaurant-day";
 import { Button } from "./ui/button";
 import { isDismissed, markDismissed } from "./promos/cookies";
-import { PROMOS, noticePromo, type Promo } from "./promos/promos";
+import { NoticePopup } from "./promos/notice-popup";
+import { PROMOS, noticePromo, type BannerPromo, type Promo } from "./promos/promos";
 
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 const VISIBLE_ROWS = 2;
@@ -20,8 +21,10 @@ const VISIBLE_ROWS = 2;
  */
 export function PromoBanner({ slug }: { slug?: string } = {}) {
   const pathname = useLocation({ select: (location) => location.pathname });
-  const [from] = useState(() => restaurantNow().date);
-  const { data: notices } = useQuery(convexQuery(api.notices.current, slug ? { from, slug } : { from }));
+  const from = useRestaurantToday();
+  const { data: notices } = useQuery(
+    convexQuery(api.notices.current, slug ? { from, slug } : { from }),
+  );
   const [active, setActive] = useState<Promo[]>([]);
 
   // Check cookies only in the browser. A live update or a change of page
@@ -49,30 +52,46 @@ export function PromoBanner({ slug }: { slug?: string } = {}) {
     }
     refresh();
     return () => clearTimeout(timer);
-  }, [notices, pathname, slug]);
+  }, [from, notices, pathname, slug]);
 
-  function renderRow(promo: Promo) {
+  function dismiss(promos: Promo[]) {
+    const now = Date.now();
+    const ids = new Set(promos.map((promo) => promo.id));
+    for (const promo of promos) markDismissed(promo.id, promo.dismissUntil(now));
+    setActive((rows) => rows.filter((row) => !ids.has(row.id)));
+  }
+
+  function renderRow(promo: BannerPromo) {
     return (
       <Fragment key={promo.id}>
-        {promo.render(() => {
-          markDismissed(promo.id, promo.dismissUntil(Date.now()));
-          setActive((rows) => rows.filter((row) => row.id !== promo.id));
-        })}
+        {promo.render(() => dismiss([promo]))}
       </Fragment>
     );
   }
 
   if (!active.length) return null;
+  const banners = active.filter((promo) => promo.display !== "popup");
+  const popups = active.filter((promo) => promo.display === "popup");
   return (
-    <div className="relative z-60 divide-y divide-white/20 shadow-md">
-      {active.slice(0, VISIBLE_ROWS).map(renderRow)}
-      {active.length > VISIBLE_ROWS && (
-        <MoreAnnouncements
-          promos={active.slice(VISIBLE_ROWS)}
-          renderRow={renderRow}
+    <>
+      {banners.length > 0 && (
+        <div className="relative z-60 divide-y divide-white/20 shadow-md">
+          {banners.slice(0, VISIBLE_ROWS).map(renderRow)}
+          {banners.length > VISIBLE_ROWS && (
+            <MoreAnnouncements
+              promos={banners.slice(VISIBLE_ROWS)}
+              renderRow={renderRow}
+            />
+          )}
+        </div>
+      )}
+      {popups.length > 0 && (
+        <NoticePopup
+          messages={popups.map((popup) => popup.message)}
+          onDismiss={() => dismiss(popups)}
         />
       )}
-    </div>
+    </>
   );
 }
 
@@ -80,8 +99,8 @@ function MoreAnnouncements({
   promos,
   renderRow,
 }: {
-  promos: Promo[];
-  renderRow: (promo: Promo) => ReactNode;
+  promos: BannerPromo[];
+  renderRow: (promo: BannerPromo) => ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const zh = useLang() === "zh";
