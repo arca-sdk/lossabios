@@ -853,11 +853,16 @@ it("moves a closure and offers a reviewed update without replacing custom text a
 });
 
 it.each([
-  { change: "closure revision", closureRevision: 1, closureChangedAt: 200 },
-  { change: "pending review", closureRevision: 2, closureChangedAt: undefined },
-  { change: "linked dates", closureRevision: 1, closureChangedAt: undefined, rejected: true },
-])("preserves the draft and reloads a linked notice after a change to its $change alone", async (before) => {
-  const { client, noticesKey } = await openClosures();
+  { change: "only the closure revision changes", closureRevision: 1, closureChangedAt: 200 },
+  { change: "only the review status changes", closureRevision: 2, closureChangedAt: undefined },
+  {
+    change: "the closure moves from December to January during a save",
+    closureRevision: 1, closureChangedAt: undefined,
+    movedDates: ["2027-01-02", "2027-01-03"],
+    suggestion: "Del sábado 2 de enero al domingo 3 de enero estamos cerrados por vacaciones.",
+  },
+])("preserves the draft and reloads a linked notice when $change", async (before) => {
+  const { client, daysKey, noticesKey } = await openClosures();
   const notice = { ...publicNotice, version: 3 };
   client.setQueryData(noticesKey, [{
     ...notice, closureRevision: before.closureRevision, closureChangedAt: before.closureChangedAt,
@@ -867,12 +872,15 @@ it.each([
   const message = screen.getByLabelText<HTMLTextAreaElement>("Aviso");
   const save = screen.getByRole<HTMLButtonElement>("button", { name: "Guardar cambios" });
   fireEvent.change(message, { target: { value: "Nuevo texto" } });
-  if (before.rejected) {
+  if (before.movedDates) {
     saveNotice.mockRejectedValueOnce(new ConvexError({ kind: "conflict", message: "El cierre cambió." }));
     fireEvent.click(save);
     const waiting = await screen.findByRole<HTMLButtonElement>("button", { name: "Cargar última versión" });
     expect(waiting.disabled).toBe(true);
     expect(saveNotice.mock.calls[0][0]).toMatchObject({ id: notice._id, version: 3, closureRevision: 1 });
+    client.setQueryData(daysKey, before.movedDates.map((date) => ({
+      ...vacationDays[0], _id: date, date, noticeId: notice._id,
+    })));
   }
   client.setQueryData(noticesKey, [{ ...notice, closureRevision: 2, closureChangedAt: 200 }]);
   const reload = await screen.findByRole<HTMLButtonElement>("button", { name: "Cargar última versión" });
@@ -881,19 +889,34 @@ it.each([
   expect(save.disabled).toBe(true);
   expect(message.value).toBe("Nuevo texto");
   expect(screen.queryByRole("button", { name: /Usar texto/ })).toBeNull();
-  expect(saveNotice).toHaveBeenCalledTimes(before.rejected ? 1 : 0);
+  expect(saveNotice).toHaveBeenCalledTimes(before.movedDates ? 1 : 0);
   vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
   fireEvent.click(reload);
   expect(message.value).toBe("Nuevo texto");
   fireEvent.click(reload);
   expect(message.value).toBe(notice.message);
-  expect(screen.getByRole("button", { name: /Usar texto/ })).toBeTruthy();
+  const apply = screen.getByRole("button", { name: /Usar texto/ });
+  if (before.movedDates) {
+    expect(screen.getByText(before.suggestion)).toBeTruthy();
+    fireEvent.click(apply);
+    expect(message.value).toBe(before.suggestion);
+    expect(screen.getByLabelText<HTMLInputElement>("Desde el").value).toBe("25/12/2026");
+    expect(screen.getByLabelText<HTMLInputElement>("Hasta el (incluido)").value).toBe("03/01/2027");
+    expect(screen.getByLabelText<HTMLInputElement>("Mostrar indicador desde").value).toBe("02/01/2027");
+    expect(screen.getByLabelText<HTMLInputElement>("Mostrar indicador hasta (incluido)").value).toBe("03/01/2027");
+  }
   expect(save.disabled).toBe(false);
   fireEvent.click(save);
   await screen.findByText("Aviso guardado.");
   expect(saveNotice.mock.lastCall?.[0]).toMatchObject({
     id: "vacation", version: 3, closureRevision: 2, reviewedChange: 200,
   });
+  if (before.movedDates) {
+    expect(saveNotice.mock.lastCall?.[0]).toMatchObject({
+      message: before.suggestion, startDate: "2026-12-25", endDate: "2027-01-03",
+      indicator: { startDate: "2027-01-02", endDate: "2027-01-03" },
+    });
+  }
 });
 
 it.each([["Quitar solo el cierre", "keep"], ["Quitar cierre y aviso", "remove"]])(
