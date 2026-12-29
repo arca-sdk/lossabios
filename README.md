@@ -186,10 +186,16 @@ The **Disponible** switch changes availability directly. Tap an item to
 edit it, then **Listo** to apply the changes to the draft. Switching tabs or
 clearing the search keeps the changes.
 
-**Guardar menú** saves the whole draft (`menu.save`). Each save names the
-version it was edited from, and one made from an older version is refused,
-so two people editing at once never undo each other's changes: the second
-one is asked to discard theirs and redo them.
+Drag the six dots on the left of a dish or drink to reorder its category.
+Open a drink to move its flavors the same way. To move without dragging,
+tap the dots on one row and then on the destination row, or focus the dots
+and use the up and down arrow keys. Search results and buffet days have no
+drag handles.
+
+**Guardar menú** saves the whole draft, including the order (`menu.save`).
+Each save names the version it was edited from. If someone else has already
+saved a newer version, the second editor is asked to discard their changes
+and redo them.
 
 **Flavor photos.** The staff upload a flavor's photo with **Subir foto**
 under **Foto y nombre en chino** in the flavor editor. **Cambiar foto**
@@ -270,6 +276,7 @@ expiration and the live query still bring the new menu. Other hosts and
 | `src/lib/isr.ts` | The ISR pages; `vite.config.ts` configures them for Vercel. |
 | `src/routes/admin._authed._admin.menu.tsx` | /admin/menu. |
 | `src/components/menu-browser.tsx`, `src/components/menu-item-editor.tsx` | Category tabs, search results and single-item editing. |
+| `src/components/menu-order.tsx` | Reordering dishes, drinks and flavors within their lists. |
 | `src/lib/menu-items.ts` | Search and update menu entries by draft key. |
 | `src/lib/menu-draft.ts` | The menu as /admin/menu edits it: prices as typed, a key per row. |
 | `src/server/menu-photos.ts` | Where a flavor's uploaded photo goes in Vercel Blob, and which photos may be deleted; `src/server/functions.ts` has the server functions. |

@@ -30,7 +30,6 @@ function MenuEditorPage() {
     ...adminTabQuery(api.menu.forStaff, isAuthenticated ? {} : "skip"),
     placeholderData: initialPage?.kind === "menu" ? initialPage.data : undefined,
   });
-  const saved = useMemo(() => (data ? toDraft(data.content) : undefined), [data]);
 
   // One draft across all tabs and search results. Pin the version when an
   // editor opens, even if someone else saves before the staff tap "Listo".
@@ -53,7 +52,12 @@ function MenuEditorPage() {
     disabled: !dirty,
   });
 
-  const draft = edit?.draft ?? saved;
+  // Restoring the saved menu also gives it fresh row keys, so controls
+  // opened on the discarded draft close even when the version hasn't changed.
+  const draft = useMemo(
+    () => edit?.draft ?? (data ? toDraft(data.content) : undefined),
+    [edit, data],
+  );
   if (data === undefined || draft === undefined) {
     return (
       <>

@@ -58,6 +58,112 @@ const search = (value: string) =>
 const fill = (name: string, value: string) =>
   fireEvent.change(screen.getByLabelText(name), { target: { value } });
 
+const expand = (name: RegExp) =>
+  fireEvent.click(screen.getByRole("button", { name, expanded: false }));
+
+function drag(from: HTMLElement, to: HTMLElement, cancel = false) {
+  // Give the real pointer sensor and collision detector the layout jsdom lacks.
+  const list = from.closest("ul")!;
+  const rows = Array.from(list.children);
+  vi.spyOn(list, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 340, 72 * rows.length));
+  rows.forEach((row, i) => {
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 72 * i, 340, 72));
+  });
+  const start = from.closest("li")!.getBoundingClientRect().top + 36;
+  const end = to.closest("li")!.getBoundingClientRect().top + 36;
+  const pointer = { isPrimary: true, pointerId: 1, pointerType: "touch", button: 0, clientX: 20 };
+  fireEvent.pointerDown(from, { ...pointer, clientY: start });
+  fireEvent.pointerMove(document, { ...pointer, clientY: start + 10 });
+  fireEvent.pointerMove(document, { ...pointer, clientY: end });
+  // Finish the sensor's post-drag click suppression before the next interaction.
+  vi.useFakeTimers();
+  try {
+    if (cancel) fireEvent.pointerCancel(document, pointer);
+    else fireEvent.pointerUp(document, { ...pointer, clientY: end });
+    act(() => vi.runOnlyPendingTimers());
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+it("drags dishes directly on their grips and saves the reordered draft with other edits", async () => {
+  await openMenu();
+  tab("Ramen");
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(screen.queryByText("Reordenar")).toBeNull();
+  expand(/Miso/);
+  fireEvent.click(screen.getByRole("switch", { name: "Disponible · Miso" }));
+  fireEvent.click(screen.getByRole("button", { name: /Miso/, expanded: true }));
+  drag(button("Mover Miso"), button("Mover Tomate"));
+  expect(screen.getAllByRole("listitem")[3].textContent).toContain("Miso");
+  expect(screen.queryByRole("switch")).toBeNull();
+  tab("Planchas");
+  click("Mover Tofu a la plancha");
+  click("Mover Melena de León a la plancha");
+  click("Guardar menú");
+  const expected = structuredClone(DEFAULT_MENU);
+  expected.ramen[1].outOfStock = true;
+  expected.ramen.push(...expected.ramen.splice(1, 1));
+  expected.planchas.unshift(expected.planchas.pop()!);
+  await waitFor(() => expect(save.mock.calls[0]?.[0]).toEqual({ content: expected, version: 3 }));
+});
+
+it("cancels a touch drag without opening a row or dirtying the menu", async () => {
+  await openMenu();
+  tab("Ramen");
+  drag(button("Mover Miso"), button("Mover Tomate"), true);
+  expect(screen.getAllByRole("listitem")[1].textContent).toContain("Miso");
+  expect(screen.queryByRole("switch")).toBeNull();
+  expect(screen.queryByText("Guardar menú")).toBeNull();
+});
+
+it("drags a flavor only within its drink and moves the whole drink with its photos", async () => {
+  await openMenu();
+  tab("Bebidas");
+  expand(/Gaseosas y agua/);
+  drag(button(/Mover Coca-Cola Zero/), button(/Mover Coca-Cola Sabor Original/));
+  expect(screen.getAllByRole("switch")[0].getAttribute("aria-label")).toContain("Coca-Cola Zero");
+  const drink = button(/Mover Gaseosas y agua/);
+  fireEvent.keyDown(drink, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(drink);
+  expect(screen.getByRole("button", { name: /Gaseosas y agua/, expanded: true })).toBeTruthy();
+  tab("Bebidas asiáticas");
+  fireEvent.keyDown(button(/Mover Jugos/), { key: "ArrowUp" });
+  click("Guardar menú");
+  const expected = structuredClone(DEFAULT_MENU);
+  const [soda, lemonade, tea] = expected.beverages;
+  [soda.flavors[0], soda.flavors[1]] = [soda.flavors[1], soda.flavors[0]];
+  expected.beverages = [lemonade, soda, tea];
+  expected.asianBeverages.unshift(...expected.asianBeverages.splice(1, 1));
+  await waitFor(() => expect(save.mock.calls[0]?.[0]).toEqual({ content: expected, version: 3 }));
+});
+
+it("keeps handles off fixed, single and filtered lists and restores the order on discard", async () => {
+  await openMenu({
+    ...DEFAULT_MENU,
+    planchas: [],
+    beverages: DEFAULT_MENU.beverages.slice(0, 1),
+  });
+  for (const name of ["Buffet", "Planchas", "Bebidas"]) {
+    tab(name);
+    expect(screen.queryByRole("button", { name: /^Mover / })).toBeNull();
+  }
+  tab("Ramen");
+  fireEvent.keyDown(button("Mover Salsa de soja"), { key: "ArrowUp" });
+  click("Mover Miso");
+  click("Mover Miso");
+  expect(screen.queryByText("Guardar menú")).toBeNull();
+  fireEvent.keyDown(button("Mover Miso"), { key: "ArrowUp" });
+  search("ramen");
+  expect(screen.queryByRole("button", { name: /^Mover / })).toBeNull();
+  click("Borrar búsqueda");
+  expect(screen.getAllByRole("listitem")[0].textContent).toContain("Miso");
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  click("Descartar");
+  expect(screen.getAllByRole("listitem")[0].textContent).toContain("Salsa de soja");
+  expect(save).not.toHaveBeenCalled();
+});
+
 it("searches across tabs, changes only the matching flavor and saves all edits together", async () => {
   await openMenu();
   expect(screen.getAllByRole("tab")).toHaveLength(5);
@@ -71,7 +177,7 @@ it("searches across tabs, changes only the matching flavor and saves all edits t
   tab("Bebidas");
   expect(screen.queryByText("Con Menta")).toBeNull();
   expect(screen.queryAllByRole("textbox")).toHaveLength(0);
-  click(/Limonada Jarra/);
+  expand(/Limonada Jarra/);
   expect(screen.getAllByRole("switch")).toHaveLength(4);
   expect(
     screen.getByRole("switch", { name: "Disponible · Con Menta", checked: false }),
@@ -83,7 +189,7 @@ it("searches across tabs, changes only the matching flavor and saves all edits t
   fill("Precio para todos los sabores", "13.500");
   click("Listo");
   tab("Ramen");
-  click(/Miso/);
+  expand(/Miso/);
   click("Editar ramen");
   fill("Combo", "30.000");
   click("Listo");

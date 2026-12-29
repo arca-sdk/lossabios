@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import {
   BottleWine,
@@ -43,6 +43,7 @@ import {
 } from "@/lib/menu-items";
 import { cn } from "@/lib/utils";
 import { Availability, PhotoThumb } from "./menu-controls";
+import { OrderableList } from "./menu-order";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 
@@ -68,7 +69,10 @@ type BrowserProps = {
   onChange: (draft: MenuDraft) => void;
 };
 
-type Actions = Pick<BrowserProps, "onEdit"> & { toggle: (entry: Entry) => void };
+type Actions = Pick<BrowserProps, "onEdit" | "disabled"> & {
+  toggle: (entry: Entry) => void;
+  move: (entry: Entry, index: number) => void;
+};
 
 export function MenuBrowser({
   draft,
@@ -87,6 +91,8 @@ export function MenuBrowser({
   const results = query.trim() ? searchMenu(draft, query) : null;
   const actions: Actions = {
     onEdit,
+    disabled,
+    move: (entry, index) => onChange(updateEntry(draft, entry, index)),
     toggle: (entry) =>
       onChange(
         updateEntry(
@@ -249,17 +255,21 @@ export function MenuBrowser({
                 </ul>
               </>
             ) : draft[section].length ? (
-              <ul className="grid gap-2.5">
-                {entries(draft, section).map((entry) => (
+              <OrderableList
+                items={entries(draft, section)}
+                disabled={disabled}
+                onMove={actions.move}
+              >
+                {(entry, handle, dragging) => (
                   <ItemRow
-                    key={entry.item.key}
                     entry={entry}
+                    handle={handle}
                     actions={actions}
-                    open={expanded === entry.item.key}
+                    open={!dragging && expanded === entry.item.key}
                     onExpand={onExpand}
                   />
-                ))}
-              </ul>
+                )}
+              </OrderableList>
             ) : (
               <p className="py-8 text-center text-sm text-muted-foreground">
                 Esta categoría está vacía. Agregá{" "}
@@ -325,11 +335,13 @@ function DayRow({
 
 function ItemRow({
   entry,
+  handle,
   open,
   onExpand,
   actions,
 }: {
   entry: Entry;
+  handle: ReactNode;
   open: boolean;
   onExpand: BrowserProps["onExpand"];
   actions: Actions;
@@ -339,59 +351,58 @@ function ItemRow({
   const flavors = drink?.flavors.length ?? 0;
   const unavailable = drink?.flavors.filter((f) => f.outOfStock).length ?? 0;
   return (
-    <li className={cn("min-w-0 rounded-xl border bg-card", open && "border-[#7c6344]/50")}>
-      <button
-        className={cn(
-          "flex min-h-[68px] w-full items-center gap-2 rounded-xl p-3 text-left hover:bg-muted sm:gap-3",
-          open && "rounded-b-none bg-[#7c6344]/[0.08]",
-        )}
-        aria-expanded={open}
-        onClick={() => onExpand(open ? null : item.key)}
-      >
-        <SymbolIcon section={section} drink={drink} />
-        <span className="min-w-0 flex-1">
-          <span className="block text-[15px] font-semibold tracking-tight wrap-anywhere sm:text-base">
-            {item.name}
-          </span>
-          {flavors > 0 && (
-            <span className="block text-xs text-muted-foreground">
-              {flavors === 1 ? "1 sabor" : flavors + " sabores"}
-              {!open &&
-                !item.outOfStock &&
-                unavailable > 0 &&
-                (unavailable === 1 ? " · 1 agotado" : " · " + unavailable + " agotados")}
-            </span>
+    <div className={cn("rounded-xl border bg-card", open && "border-[#7c6344]/50")}>
+      <div className={cn("flex rounded-xl", open && "rounded-b-none bg-[#7c6344]/[0.08]")}>
+        {handle}
+        <button
+          className={cn(
+            "flex min-h-[68px] min-w-0 flex-1 items-center gap-2 rounded-xl p-3 text-left hover:bg-muted sm:gap-3",
+            handle && "pl-0",
+            open && "rounded-b-none",
           )}
-          {item.outOfStock && <SoldOut />}
-        </span>
-        <Price entry={entry} />
-        <ChevronDown
-          className={cn("size-4 shrink-0 text-muted-foreground", open && "rotate-180")}
-          aria-hidden="true"
-        />
-      </button>
+          aria-expanded={open}
+          onClick={() => onExpand(open ? null : item.key)}
+        >
+          <span className={handle ? "max-[370px]:hidden" : undefined}>
+            <SymbolIcon section={section} drink={drink} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-semibold tracking-tight wrap-anywhere sm:text-base">
+              {item.name}
+            </span>
+            {flavors > 0 && (
+              <span className="block text-xs text-muted-foreground">
+                {flavors === 1 ? "1 sabor" : flavors + " sabores"}
+                {!open &&
+                  !item.outOfStock &&
+                  unavailable > 0 &&
+                  (unavailable === 1 ? " · 1 agotado" : " · " + unavailable + " agotados")}
+              </span>
+            )}
+            {item.outOfStock && <SoldOut />}
+          </span>
+          <Price entry={entry} />
+          <ChevronDown
+            className={cn("size-4 shrink-0 text-muted-foreground", open && "rotate-180")}
+            aria-hidden="true"
+          />
+        </button>
+      </div>
       {open && (
         <>
           {isDrink(entry) ? (
             <div className="px-3">
-              {entry.item.flavors.length > 0 && (
-                <>
-                  <div className="flex justify-between pt-3 pb-1 text-xs font-medium text-muted-foreground">
-                    <span>Sabores</span>
-                    <span>Disponible</span>
-                  </div>
-                  <ul className="divide-y">
-                    {entry.item.flavors.map((flavor) => (
-                      <li key={flavor.key}>
-                        <QuickEdit
-                          entry={{ section: entry.section, parent: entry.item, item: flavor }}
-                          actions={actions}
-                        />
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
+              <OrderableList
+                items={entry.item.flavors.map((item) => ({
+                  section: entry.section,
+                  parent: entry.item,
+                  item,
+                }))}
+                disabled={actions.disabled}
+                onMove={actions.move}
+              >
+                {(flavor, grip) => <QuickEdit entry={flavor} handle={grip} actions={actions} />}
+              </OrderableList>
               <div className="flex flex-wrap items-center justify-between border-t py-1">
                 <Button variant="ghost" className={action} onClick={() => actions.onEdit(entry)}>
                   <Pencil /> Editar bebida
@@ -423,7 +434,7 @@ function ItemRow({
           )}
         </>
       )}
-    </li>
+    </div>
   );
 }
 
@@ -488,10 +499,12 @@ function SoldOut() {
 function QuickEdit({
   entry,
   actions,
+  handle,
   search = false,
 }: {
   entry: Entry;
   actions: Actions;
+  handle?: ReactNode;
   search?: boolean;
 }) {
   const { item, parent, section } = entry;
@@ -499,8 +512,14 @@ function QuickEdit({
   const label = [item.name, "zh" in item && item.zh, parent?.name].filter(Boolean).join(" · ");
   return (
     <div className="flex min-h-12 items-center gap-2 py-0.5">
+      {handle}
       {"image" in item && item.image && (
-        <PhotoThumb value={item.image} name={item.name} uploading={false} />
+        <PhotoThumb
+          value={item.image}
+          name={item.name}
+          uploading={false}
+          className={handle ? "max-[370px]:size-14" : undefined}
+        />
       )}
       <button
         aria-label={`Editar ${label}`}
