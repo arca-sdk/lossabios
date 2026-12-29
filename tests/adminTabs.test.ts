@@ -2,6 +2,7 @@
 import { createContext, createElement, useContext } from "react";
 import { convexQuery } from "@convex-dev/react-query";
 import { getFunctionName, type FunctionReference } from "convex/server";
+import { ConvexError } from "convex/values";
 import { QueryClient, QueryClientProvider, type QueryFunctionContext } from "@tanstack/react-query";
 import {
   createMemoryHistory,
@@ -671,6 +672,42 @@ it("edits and previews the original vacation notice from the Avisos tab without 
   expect(screen.getByRole("radio", { name: "Ventana emergente", checked: true })).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: "Banner" }));
   expect(screen.getByDisplayValue(notice.shortMessage)).toBeTruthy();
+});
+
+it.each(["live update", "rejected save"])("keeps the notice draft until staff reload after a %s", async (source) => {
+  const { client } = await open();
+  const key = convexQuery(api.notices.list, { from: restaurantNow().date }).queryKey;
+  await waitFor(() => expect(client.getQueryData(key)).toEqual([]));
+  const notice = { ...publicNotice, version: 2 };
+  client.setQueryData(key, [notice]);
+  await openNotices();
+  fireEvent.click(screen.getByRole("button", { name: "Editar" }));
+  const message = screen.getByLabelText<HTMLTextAreaElement>("Aviso");
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: "Guardar cambios" });
+  fireEvent.change(message, { target: { value: "Mi borrador" } });
+  if (source === "rejected save") {
+    saveNotice.mockRejectedValueOnce(new ConvexError({ kind: "conflict", message: "El aviso cambió." }));
+    fireEvent.click(save);
+    await screen.findByText(/El aviso cambió/);
+    expect(saveNotice.mock.calls[0][0]).toMatchObject({ id: notice._id, version: 2 });
+    expect(save.disabled).toBe(true);
+  }
+  client.setQueryData(key, [{ ...notice, version: 3, message: "Texto actualizado" }]);
+  const reload = await screen.findByRole<HTMLButtonElement>("button", { name: "Cargar última versión" });
+  await waitFor(() => expect(reload.disabled).toBe(false));
+  expect(save.disabled).toBe(true);
+  expect(message.value).toBe("Mi borrador");
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  fireEvent.click(reload);
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(message.value).toBe("Mi borrador");
+  fireEvent.click(reload);
+  expect(message.value).toBe("Texto actualizado");
+  expect(save.disabled).toBe(false);
+  fireEvent.change(message, { target: { value: "Texto revisado" } });
+  fireEvent.click(save);
+  await screen.findByText("Aviso guardado.");
+  expect(saveNotice.mock.lastCall?.[0]).toMatchObject({ id: notice._id, version: 3, message: "Texto revisado" });
 });
 
 it("edits a banner indicator from Avisos, guards its draft and lets staff remove it", async () => {

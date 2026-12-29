@@ -68,12 +68,13 @@ export const list = query({
 });
 
 /** Shape of `ConvexError.data` thrown by `save` and `remove`; the form shows `message` under `field`. */
-export type NoticeError = { field?: NoticeField; message: string };
+export type NoticeError = { field?: NoticeField; kind?: "conflict"; message: string };
 
 /** Adds a notice, or changes notice `id`. Returns its id. */
 export const save = mutation({
   args: {
     id: v.optional(v.id("notices")),
+    version: v.optional(v.number()),
     display: v.optional(noticeDisplayValidator),
     message: v.string(),
     shortMessage: v.optional(v.string()),
@@ -91,12 +92,18 @@ export const save = mutation({
     endDate: v.string(),
   },
   handler: async (ctx, args): Promise<Id<"notices">> => {
-    const { id, display, indicator, closure, closureRevision, reviewedChange, ...input } = args;
+    const { id, version, display, indicator, closure, closureRevision, reviewedChange, ...input } = args;
     const { orgId, userId } = await requireOrg(ctx);
     const existing = id === undefined ? null : await ctx.db.get(id);
     // Someone else's row reads as missing, not as forbidden.
     if (id !== undefined && (!existing || existing.orgId !== orgId)) {
       throw new ConvexError<NoticeError>({ message: "Ese aviso ya no existe." });
+    }
+    if (existing && version !== existing.version) {
+      throw new ConvexError<NoticeError>({
+        kind: "conflict",
+        message: "El aviso cambió mientras lo editabas. Volvé a abrirlo para ver la última versión.",
+      });
     }
     // The revision protects pre-change drafts even after review. The pending
     // marker also rejects a second reviewer saving over the first one.
@@ -146,6 +153,7 @@ export const save = mutation({
     // A form opened before display was configurable can still edit the text.
     await ctx.db.patch(id, {
       ...notice,
+      version: (existing?.version ?? 0) + 1,
       display: display ?? existing?.display,
       // A review already pending when revisions were introduced has no counter yet.
       ...(reviewedChange !== undefined && closureRevision === undefined ? { closureRevision: 1 } : {}),

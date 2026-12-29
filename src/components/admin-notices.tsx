@@ -89,6 +89,7 @@ function keepNoticeDraft() {
 
 type Editor = {
   id?: Id<"notices">;
+  version?: number;
   initial: Partial<FormValues>;
   closure?: ClosureForNotice;
   closureRevision?: number;
@@ -158,10 +159,17 @@ export function AdminNotices({
     onSuccess: resetForm,
   });
   const busy = !isAuthenticated || isPlaceholderData || save.isPending || remove.isPending;
+  const failure = save.error ?? remove.error;
+  const error = failure instanceof ConvexError ? (failure.data as NoticeError) : undefined;
+  const newerNotice = editingId && notices?.find(
+    (notice) => notice._id === editingId && notice.version !== editor?.version,
+  );
+  // The server can reject a stale save before the live list has caught up.
+  const conflict = !save.isPending && (!!newerNotice || error?.kind === "conflict");
 
   function set(values: Partial<FormValues>) {
     if (busy) return;
-    save.reset();
+    if (!conflict) save.reset();
     setDraft((current) => ({ ...current, ...values }));
   }
 
@@ -172,6 +180,7 @@ export function AdminNotices({
     setOpenError(undefined);
     setEditor({
       id: notice?._id,
+      version: notice?.version,
       closureRevision: notice?.closureRevision,
       reviewedChange: notice?.closureChangedAt,
       closure,
@@ -229,9 +238,10 @@ export function AdminNotices({
 
   function onSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (busy || !editor) return;
+    if (busy || !editor || conflict) return;
     save.mutate({
       id: editingId,
+      version: editor.version,
       display: form.display,
       message: form.message,
       shortMessage: form.shortMessage || undefined,
@@ -256,8 +266,6 @@ export function AdminNotices({
     });
   }
 
-  const failure = save.error ?? remove.error;
-  const error = failure instanceof ConvexError ? (failure.data as NoticeError) : undefined;
   const fieldError = (field: NoticeField) =>
     error?.field === field ? error.message : undefined;
 
@@ -488,8 +496,24 @@ export function AdminNotices({
                     </div>
                   ))}
 
+                {conflict && (
+                  <Alert variant="destructive">
+                    <AlertTitle>El aviso cambió mientras lo editabas</AlertTitle>
+                    <AlertDescription className="flex flex-col items-start gap-3">
+                      <p>Tu borrador sigue acá. Copiá lo que quieras conservar antes de cargar la última versión.</p>
+                      <Button
+                        type="button" variant="outline" size="sm" disabled={!newerNotice}
+                        onClick={() => {
+                          if (newerNotice && (!dirty || !keepNoticeDraft())) startEditing(newerNotice);
+                        }}
+                      >
+                        Cargar última versión
+                      </Button>
+                    </AlertDescription>
+                  </Alert>
+                )}
                 <div className="flex flex-wrap items-center gap-3">
-                  <Button type="submit">
+                  <Button type="submit" disabled={conflict}>
                     {save.isPending ? "Guardando…" : editingId ? "Guardar cambios" : "Publicar aviso"}
                   </Button>
                   <Button type="button" variant="outline" onClick={() => {
@@ -498,7 +522,7 @@ export function AdminNotices({
                   }}>
                     Cancelar
                   </Button>
-                  {save.isError && !error?.field && (
+                  {save.isError && !conflict && !error?.field && (
                     <p role="alert" className="text-sm text-destructive">
                       {error?.message ?? "No se pudo guardar. Revisá la conexión y probá de nuevo."}
                     </p>
