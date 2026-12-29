@@ -319,7 +319,7 @@ it("invalidates an open review when another day is removed even within the same 
   });
   await expect(primary.mutation(api.notices.save, {
     id, ...announcement, reviewedChange: first.closureChangedAt, closureRevision: first.closureRevision,
-  })).rejects.toThrow("cambió");
+  })).rejects.toMatchObject({ data: { kind: "conflict", message: expect.stringContaining("El cierre cambió") } });
 });
 
 it("requires the exact removal decision and keeps other days closed on a partial removal", async () => {

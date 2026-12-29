@@ -3,7 +3,7 @@ import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
-import { normalizeNotice, noticeIndicatorValidator, validateNotice, type NoticeField } from "./lib/notices";
+import { normalizeNotice, noticeConflict, noticeIndicatorValidator, validateNotice, type NoticeField } from "./lib/notices";
 import { restaurantNow } from "./lib/reservationRules";
 import { closureReasonValidator, noticeDisplayValidator, serviceValidator } from "./schema";
 import { checkSpan, closuresBetween } from "./bookingClosures";
@@ -99,19 +99,12 @@ export const save = mutation({
     if (id !== undefined && (!existing || existing.orgId !== orgId)) {
       throw new ConvexError<NoticeError>({ message: "Ese aviso ya no existe." });
     }
-    if (existing && version !== existing.version) {
+    const conflict = existing && noticeConflict(existing, { version, closureRevision, reviewedChange });
+    if (conflict) {
       throw new ConvexError<NoticeError>({
         kind: "conflict",
-        message: "El aviso cambió mientras lo editabas. Volvé a abrirlo para ver la última versión.",
+        message: `${conflict} Volvé a abrir el aviso para ver la última versión.`,
       });
-    }
-    // The revision protects pre-change drafts even after review. The pending
-    // marker also rejects a second reviewer saving over the first one.
-    if (
-      existing &&
-      (closureRevision !== existing.closureRevision || reviewedChange !== existing.closureChangedAt)
-    ) {
-      throw new ConvexError<NoticeError>({ message: "El cierre cambió. Volvé a abrir el aviso para revisar las fechas." });
     }
     const notice = normalizeNotice({
       ...input,

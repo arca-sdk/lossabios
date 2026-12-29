@@ -300,8 +300,8 @@ fechas** moves the selected days together and rejects conflicts. Removing
 linked days offers a choice to keep or remove the notice. Removing a
 notice alone never changes availability.
 
-If someone saves the same notice while it is open, the editor keeps
-the draft visible and blocks the older save. Copy any wording to keep,
+If someone changes the notice or a linked closure while it is open, the
+editor keeps the draft visible and blocks the older save. Copy any wording to keep,
 then choose **Cargar última versión** to edit the latest saved notice.
 
 - **Banner** is the default for new and existing notices. Scheduled promos

@@ -12,6 +12,8 @@ import type { NoticeError } from "../../convex/notices";
 import {
   NOTICE_MESSAGE_MAX_LENGTH,
   NOTICE_SHORT_MAX_LENGTH,
+  noticeConflict,
+  type NoticeEditVersion,
   type NoticeField,
   type NoticeIndicator,
 } from "../../convex/lib/notices";
@@ -87,13 +89,10 @@ function keepNoticeDraft() {
   return !window.confirm("¿Descartar los cambios sin guardar en el aviso?");
 }
 
-type Editor = {
+type Editor = NoticeEditVersion & {
   id?: Id<"notices">;
-  version?: number;
   initial: Partial<FormValues>;
   closure?: ClosureForNotice;
-  closureRevision?: number;
-  reviewedChange?: number;
 };
 
 export function AdminNotices({
@@ -161,11 +160,10 @@ export function AdminNotices({
   const busy = !isAuthenticated || isPlaceholderData || save.isPending || remove.isPending;
   const failure = save.error ?? remove.error;
   const error = failure instanceof ConvexError ? (failure.data as NoticeError) : undefined;
-  const newerNotice = editingId && notices?.find(
-    (notice) => notice._id === editingId && notice.version !== editor?.version,
-  );
+  const latest = editingId ? notices?.find((notice) => notice._id === editingId) : undefined;
+  const liveConflict = latest && editor && noticeConflict(latest, editor);
   // The server can reject a stale save before the live list has caught up.
-  const conflict = !save.isPending && (!!newerNotice || error?.kind === "conflict");
+  const conflict = !save.isPending && (!!liveConflict || error?.kind === "conflict");
 
   function set(values: Partial<FormValues>) {
     if (busy) return;
@@ -334,7 +332,7 @@ export function AdminNotices({
                         Cierre vinculado · {closureSummary(closure)}
                       </p>
                     ))}
-                    {reviewing && (
+                    {reviewing && !conflict && (
                       <>
                         <p>El cierre cambió. Revisá el texto, las fechas y el indicador antes de guardar.</p>
                         {linked.length === 1 && (
@@ -498,13 +496,13 @@ export function AdminNotices({
 
                 {conflict && (
                   <Alert variant="destructive">
-                    <AlertTitle>El aviso cambió mientras lo editabas</AlertTitle>
+                    <AlertTitle>{liveConflict ?? error?.message}</AlertTitle>
                     <AlertDescription className="flex flex-col items-start gap-3">
                       <p>Tu borrador sigue acá. Copiá lo que quieras conservar antes de cargar la última versión.</p>
                       <Button
-                        type="button" variant="outline" size="sm" disabled={!newerNotice}
+                        type="button" variant="outline" size="sm" disabled={!liveConflict}
                         onClick={() => {
-                          if (newerNotice && (!dirty || !keepNoticeDraft())) startEditing(newerNotice);
+                          if (latest && liveConflict && (!dirty || !keepNoticeDraft())) startEditing(latest);
                         }}
                       >
                         Cargar última versión

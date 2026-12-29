@@ -23,6 +23,26 @@ export const noticeIndicatorValidator = v.object({
 });
 export type NoticeIndicator = Infer<typeof noticeIndicatorValidator>;
 
+/** Values captured when staff open an existing notice, before any live updates. */
+export type NoticeEditVersion = {
+  version?: number;
+  closureRevision?: number;
+  reviewedChange?: number;
+};
+
+/** The editor and the save mutation must agree on when a draft needs reloading. */
+export function noticeConflict(
+  saved: { version?: number; closureRevision?: number; closureChangedAt?: number },
+  edit: NoticeEditVersion,
+) {
+  if (saved.version !== edit.version) return "El aviso cambió mientras lo editabas.";
+  // Linked closures can change without a notice edit. The revision survives
+  // review, while the timestamp records whether a review is still pending.
+  if (saved.closureRevision !== edit.closureRevision || saved.closureChangedAt !== edit.reviewedChange) {
+    return "El cierre cambió mientras editabas el aviso.";
+  }
+}
+
 export type NoticeInput = {
   message: string;
   shortMessage?: string;

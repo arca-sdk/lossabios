@@ -852,17 +852,48 @@ it("moves a closure and offers a reviewed update without replacing custom text a
   });
 });
 
-it("keeps the revision from opening a reviewed notice even if live data changes during editing", async () => {
+it.each([
+  { change: "closure revision", closureRevision: 1, closureChangedAt: 200 },
+  { change: "pending review", closureRevision: 2, closureChangedAt: undefined },
+  { change: "linked dates", closureRevision: 1, closureChangedAt: undefined, rejected: true },
+])("preserves the draft and reloads a linked notice after a change to its $change alone", async (before) => {
   const { client, noticesKey } = await openClosures();
-  client.setQueryData(noticesKey, [{ ...publicNotice, closureRevision: 1 }]);
+  const notice = { ...publicNotice, version: 3 };
+  client.setQueryData(noticesKey, [{
+    ...notice, closureRevision: before.closureRevision, closureChangedAt: before.closureChangedAt,
+  }]);
   fireEvent.click(screen.getByRole("link", { name: "Avisos" }));
   fireEvent.click(await screen.findByRole("button", { name: "Editar" }));
-  expect(screen.queryByText(/El cierre cambió/)).toBeNull();
-  fireEvent.change(screen.getByLabelText("Aviso"), { target: { value: "Nuevo texto" } });
-  client.setQueryData(noticesKey, [{ ...publicNotice, closureRevision: 2, closureChangedAt: 200 }]);
-  fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+  const message = screen.getByLabelText<HTMLTextAreaElement>("Aviso");
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: "Guardar cambios" });
+  fireEvent.change(message, { target: { value: "Nuevo texto" } });
+  if (before.rejected) {
+    saveNotice.mockRejectedValueOnce(new ConvexError({ kind: "conflict", message: "El cierre cambió." }));
+    fireEvent.click(save);
+    const waiting = await screen.findByRole<HTMLButtonElement>("button", { name: "Cargar última versión" });
+    expect(waiting.disabled).toBe(true);
+    expect(saveNotice.mock.calls[0][0]).toMatchObject({ id: notice._id, version: 3, closureRevision: 1 });
+  }
+  client.setQueryData(noticesKey, [{ ...notice, closureRevision: 2, closureChangedAt: 200 }]);
+  const reload = await screen.findByRole<HTMLButtonElement>("button", { name: "Cargar última versión" });
+  await waitFor(() => expect(reload.disabled).toBe(false));
+  expect(screen.getByRole("alert").textContent).toContain("El cierre cambió");
+  expect(save.disabled).toBe(true);
+  expect(message.value).toBe("Nuevo texto");
+  expect(screen.queryByRole("button", { name: /Usar texto/ })).toBeNull();
+  expect(saveNotice).toHaveBeenCalledTimes(before.rejected ? 1 : 0);
+  vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  fireEvent.click(reload);
+  expect(message.value).toBe("Nuevo texto");
+  fireEvent.click(reload);
+  expect(message.value).toBe(notice.message);
+  expect(screen.getByRole("button", { name: /Usar texto/ })).toBeTruthy();
+  expect(save.disabled).toBe(false);
+  fireEvent.click(save);
   await screen.findByText("Aviso guardado.");
-  expect(saveNotice.mock.calls[0][0]).toMatchObject({ id: "vacation", closureRevision: 1 });
+  expect(saveNotice.mock.lastCall?.[0]).toMatchObject({
+    id: "vacation", version: 3, closureRevision: 2, reviewedChange: 200,
+  });
 });
 
 it.each([["Quitar solo el cierre", "keep"], ["Quitar cierre y aviso", "remove"]])(
