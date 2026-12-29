@@ -91,6 +91,7 @@ type Editor = {
   id?: Id<"notices">;
   initial: Partial<FormValues>;
   closure?: ClosureForNotice;
+  closureRevision?: number;
   reviewedChange?: number;
 };
 
@@ -171,6 +172,7 @@ export function AdminNotices({
     setOpenError(undefined);
     setEditor({
       id: notice?._id,
+      closureRevision: notice?.closureRevision,
       reviewedChange: notice?.closureChangedAt,
       closure,
       initial: notice
@@ -237,6 +239,7 @@ export function AdminNotices({
       endDate: form.endDate,
       indicator: form.showIndicator ? indicatorFor(form) : initial.showIndicator ? null : undefined,
       closure: editor.closure,
+      closureRevision: editor.closureRevision,
       reviewedChange: editor.reviewedChange,
     });
   }
@@ -245,6 +248,7 @@ export function AdminNotices({
     const suggested = closureAnnouncement(closure);
     set({
       ...suggested,
+      showIndicator: true,
       // Keep an earlier publication date for advance announcements.
       startDate: form.startDate && form.startDate < closure.from ? form.startDate : closure.from,
       // A stale mobile version would still advertise the previous dates.

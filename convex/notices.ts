@@ -85,16 +85,26 @@ export const save = mutation({
       reason: closureReasonValidator,
       services: v.array(serviceValidator),
     })),
+    closureRevision: v.optional(v.number()),
     reviewedChange: v.optional(v.number()),
     startDate: v.string(),
     endDate: v.string(),
   },
-  handler: async (ctx, { id, display, indicator, closure, reviewedChange, ...input }): Promise<Id<"notices">> => {
+  handler: async (ctx, args): Promise<Id<"notices">> => {
+    const { id, display, indicator, closure, closureRevision, reviewedChange, ...input } = args;
     const { orgId, userId } = await requireOrg(ctx);
     const existing = id === undefined ? null : await ctx.db.get(id);
     // Someone else's row reads as missing, not as forbidden.
     if (id !== undefined && (!existing || existing.orgId !== orgId)) {
       throw new ConvexError<NoticeError>({ message: "Ese aviso ya no existe." });
+    }
+    // The revision protects pre-change drafts even after review. The pending
+    // marker also rejects a second reviewer saving over the first one.
+    if (
+      existing &&
+      (closureRevision !== existing.closureRevision || reviewedChange !== existing.closureChangedAt)
+    ) {
+      throw new ConvexError<NoticeError>({ message: "El cierre cambió. Volvé a abrir el aviso para revisar las fechas." });
     }
     const notice = normalizeNotice({
       ...input,
@@ -134,12 +144,11 @@ export const save = mutation({
     }
     // `shortMessage: undefined` (taken out) removes it.
     // A form opened before display was configurable can still edit the text.
-    if (reviewedChange !== existing?.closureChangedAt) {
-      throw new ConvexError<NoticeError>({ message: "El cierre cambió. Volvé a abrir el aviso para revisar las fechas." });
-    }
     await ctx.db.patch(id, {
       ...notice,
       display: display ?? existing?.display,
+      // A review already pending when revisions were introduced has no counter yet.
+      ...(reviewedChange !== undefined && closureRevision === undefined ? { closureRevision: 1 } : {}),
       closureChangedAt: undefined,
       updatedBy: userId,
     });

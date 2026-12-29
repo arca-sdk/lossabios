@@ -282,11 +282,43 @@ it("moves a linked range atomically and waits for staff review before changing t
   const [pending] = await primary.query(api.notices.list, { from: date });
   expect(pending.closureChangedAt).toBeDefined();
   await expect(primary.mutation(api.notices.save, { id, ...announcement })).rejects.toThrow("cambió");
-  await primary.mutation(api.notices.save, {
-    id, ...announcement, reviewedChange: pending.closureChangedAt, endDate: move.to, message: "Fechas nuevas",
-  });
-  expect((await primary.query(api.notices.list, { from: date }))[0].closureChangedAt).toBeUndefined();
+  const review = {
+    id, ...announcement, reviewedChange: pending.closureChangedAt, closureRevision: pending.closureRevision,
+  };
+  await primary.mutation(api.notices.save, { ...review, endDate: move.to, message: "Fechas nuevas" });
+  const [reviewed] = await primary.query(api.notices.list, { from: date });
+  expect(reviewed.closureChangedAt).toBeUndefined();
+  expect(reviewed.closureRevision).toBe(pending.closureRevision);
+  // Both a draft from before the move and a second concurrent review are stale.
+  await expect(primary.mutation(api.notices.save, { id, ...announcement })).rejects.toThrow("cambió");
+  await expect(primary.mutation(api.notices.save, review)).rejects.toThrow("cambió");
   expect(await t.query(api.notices.current, { from: move.to })).toMatchObject([{ message: "Fechas nuevas" }]);
+  await primary.mutation(api.notices.save, {
+    id, ...announcement, closureRevision: reviewed.closureRevision, endDate: move.to, message: "Actualizado",
+  });
+  expect(await t.query(api.notices.current, { from: move.to })).toMatchObject([{ message: "Actualizado" }]);
+});
+
+it("protects a notice already awaiting review before closure revisions existed", async () => {
+  const { t, primary } = setup();
+  const id = await primary.mutation(api.notices.save, announcement);
+  await t.run((ctx) => ctx.db.patch(id, { closureChangedAt: 100 }));
+  await primary.mutation(api.notices.save, { id, ...announcement, reviewedChange: 100, message: "Revisado" });
+  await expect(primary.mutation(api.notices.save, { id, ...announcement })).rejects.toThrow("cambió");
+});
+
+it("invalidates an open review when another day is removed even within the same millisecond", async () => {
+  const { primary } = setup();
+  await primary.mutation(api.bookingClosures.save, closure);
+  const id = await primary.mutation(api.notices.save, { ...announcement, closure });
+  await primary.mutation(api.bookingClosures.save, { ...closure, reason: "closed" });
+  const [first] = await primary.query(api.notices.list, { from: date });
+  await primary.mutation(api.bookingClosures.remove, {
+    from: closure.to, to: closure.to, notices: { ids: [id], action: "keep" },
+  });
+  await expect(primary.mutation(api.notices.save, {
+    id, ...announcement, reviewedChange: first.closureChangedAt, closureRevision: first.closureRevision,
+  })).rejects.toThrow("cambió");
 });
 
 it("requires the exact removal decision and keeps other days closed on a partial removal", async () => {

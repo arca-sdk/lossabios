@@ -175,6 +175,8 @@ export default defineSchema({
     /** Optional shorter version for the mobile banner. */
     shortMessage: v.optional(v.string()),
     indicator: v.optional(noticeIndicatorValidator),
+    /** Increases on every linked closure change and survives staff review. */
+    closureRevision: v.optional(v.number()),
     /** Set when linked days change, until staff have reviewed the announcement. */
     closureChangedAt: v.optional(v.number()),
     /** First and last day it shows (`YYYY-MM-DD`, Argentina), both included. */

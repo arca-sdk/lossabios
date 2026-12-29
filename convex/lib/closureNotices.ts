@@ -18,6 +18,14 @@ export async function linkedNotices(
   return notices;
 }
 
+/** A timestamp alone cannot distinguish two changes within the same millisecond. */
+export function markClosureChanged(ctx: MutationCtx, notice: Doc<"notices">) {
+  return ctx.db.patch(notice._id, {
+    closureRevision: (notice.closureRevision ?? 0) + 1,
+    closureChangedAt: Date.now(),
+  });
+}
+
 /** Detaching a notice never reopens a service, including the other days of a split range. */
 export async function deleteNotice(ctx: MutationCtx, orgId: string, id: Id<"notices">) {
   const notice = await ctx.db.get(id);

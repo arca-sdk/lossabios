@@ -6,7 +6,7 @@ import { mutation, query, type QueryCtx } from "./_generated/server";
 import { closureReasonValidator, serviceValidator } from "./schema";
 import { MAX_UPCOMING_CLOSURES } from "./lib/upcoming";
 import { publicClosures } from "./lib/siteContent";
-import { deleteNotice, linkedNotices } from "./lib/closureNotices";
+import { deleteNotice, linkedNotices, markClosureChanged } from "./lib/closureNotices";
 import { restaurantNow } from "./lib/reservationRules";
 
 const MAX_NOTE_LENGTH = 200;
@@ -170,7 +170,7 @@ export const save = mutation({
       }
     }
     const linked = await linkedNotices(ctx, orgId, affected);
-    for (const id of linked.keys()) await ctx.db.patch(id, { closureChangedAt: Date.now() });
+    for (const notice of linked.values()) await markClosureChanged(ctx, notice);
     return { review: [...linked.keys()] };
   },
 });
@@ -198,9 +198,9 @@ export const remove = mutation({
     if (confirmed.size !== linked.size || [...linked.keys()].some((id) => !confirmed.has(id))) {
       throw new ConvexError("Los avisos vinculados cambiaron. Revisalos y volvé a intentar.");
     }
-    for (const id of linked.keys()) {
-      if (notices?.action === "remove") await deleteNotice(ctx, orgId, id);
-      else await ctx.db.patch(id, { closureChangedAt: Date.now() });
+    for (const notice of linked.values()) {
+      if (notices?.action === "remove") await deleteNotice(ctx, orgId, notice._id);
+      else await markClosureChanged(ctx, notice);
     }
     for (const closure of days) {
       await ctx.db.delete(closure._id);
