@@ -1,11 +1,13 @@
 import { publicOrg } from "./restaurants";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
-import { MAX_CLOSURE_DAYS, closableDays, daysInSpan } from "../src/lib/booking-closures";
+import { MAX_CLOSURE_DAYS, closableDays, daysInSpan, sameClosure, sharedClosure } from "../src/lib/booking-closures";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import { closureReasonValidator, serviceValidator } from "./schema";
 import { MAX_UPCOMING_CLOSURES } from "./lib/upcoming";
 import { publicClosures } from "./lib/siteContent";
+import { deleteNotice, linkedNotices } from "./lib/closureNotices";
+import { restaurantNow } from "./lib/reservationRules";
 
 const MAX_NOTE_LENGTH = 200;
 const ISO_DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
@@ -65,17 +67,17 @@ export const forDay = query({
  * Checks `from` to `to` names real days, in order, and no more than one
  * save may close at once.
  */
-function checkSpan(from: string, to: string) {
+export function checkSpan(from: string, to: string) {
   if (!isCalendarDate(from) || !isCalendarDate(to) || to < from) {
-    throw new Error("Fechas inválidas.");
+    throw new ConvexError("Fechas inválidas.");
   }
   if (daysInSpan(from, to) > MAX_CLOSURE_DAYS) {
-    throw new Error(`Se pueden cerrar hasta ${MAX_CLOSURE_DAYS} días de una vez.`);
+    throw new ConvexError(`Se pueden cerrar hasta ${MAX_CLOSURE_DAYS} días de una vez.`);
   }
 }
 
 /** The closures from `from` to `to`, both included (a checked span). */
-function closuresBetween({ db }: QueryCtx, orgId: string, from: string, to: string) {
+export function closuresBetween({ db }: QueryCtx, orgId: string, from: string, to: string) {
   return db
     .query("bookingClosures")
     .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", from).lte("date", to))
@@ -95,14 +97,24 @@ export const save = mutation({
     services: v.array(serviceValidator),
     reason: closureReasonValidator,
     note: v.optional(v.string()),
+    // An explicit date change replaces the original selection in one transaction.
+    replace: v.optional(v.object({
+      from: v.string(),
+      to: v.string(),
+      reason: closureReasonValidator,
+      services: v.array(serviceValidator),
+      note: v.optional(v.string()),
+      noticeId: v.optional(v.id("notices")),
+    })),
   },
   handler: async (ctx, args) => {
     const { orgId, userId } = await requireOrg(ctx);
 
     checkSpan(args.from, args.to);
-    const days = closableDays(args.from, args.to, orgId === (await restaurantOrgId(ctx)));
+    const primary = orgId === (await restaurantOrgId(ctx));
+    const days = closableDays(args.from, args.to, primary);
     if (days.length === 0) {
-      throw new Error("Esos días el restaurante ya está cerrado.");
+      throw new ConvexError("Esos días el restaurante ya está cerrado.");
     }
     const services = [...new Set(args.services)];
     if (services.length === 0) {
@@ -116,6 +128,31 @@ export const save = mutation({
     const existing = new Map(
       (await closuresBetween(ctx, orgId, args.from, args.to)).map((c) => [c.date, c]),
     );
+    const { replace } = args;
+    let affected = [...existing.values()].filter((day) =>
+      !sameClosure(day, { ...day, services, reason: args.reason }),
+    );
+    if (replace) {
+      checkSpan(replace.from, replace.to);
+      const today = restaurantNow().date;
+      const original = await closuresBetween(ctx, orgId, replace.from, replace.to);
+      const previous = sharedClosure(closableDays(replace.from, replace.to, primary), original);
+      if (
+        !previous ||
+        !sameClosure(previous, { ...replace, date: replace.from }) ||
+        replace.from < today ||
+        args.from < today
+      ) {
+        throw new ConvexError("El cierre cambió. Volvé a elegirlo antes de moverlo.");
+      }
+      if (days.some((date) => existing.has(date) && (date < replace.from || date > replace.to))) {
+        throw new ConvexError("Ya hay otro cierre en esas fechas. Elegí otras fechas para moverlo.");
+      }
+      affected = original;
+      for (const day of original) {
+        if (!days.includes(day.date)) await ctx.db.delete(day._id);
+      }
+    }
     for (const date of days) {
       const closure = existing.get(date);
       if (closure) {
@@ -127,10 +164,14 @@ export const save = mutation({
           services,
           reason: args.reason,
           note,
+          noticeId: replace?.noticeId,
           createdBy: userId,
         });
       }
     }
+    const linked = await linkedNotices(ctx, orgId, affected);
+    for (const id of linked.keys()) await ctx.db.patch(id, { closureChangedAt: Date.now() });
+    return { review: [...linked.keys()] };
   },
 });
 
@@ -139,11 +180,29 @@ export const save = mutation({
  * closures. Days already without one stay as they are.
  */
 export const remove = mutation({
-  args: { from: v.string(), to: v.string() },
-  handler: async (ctx, { from, to }) => {
+  args: {
+    from: v.string(),
+    to: v.string(),
+    notices: v.optional(v.object({
+      ids: v.array(v.id("notices")),
+      action: v.union(v.literal("keep"), v.literal("remove")),
+    })),
+  },
+  handler: async (ctx, { from, to, notices }) => {
     const orgId = await requireOrgId(ctx);
     checkSpan(from, to);
-    for (const closure of await closuresBetween(ctx, orgId, from, to)) {
+    const days = await closuresBetween(ctx, orgId, from, to);
+    const linked = await linkedNotices(ctx, orgId, days);
+    // Never remove an announcement the staff didn't see in the confirmation.
+    const confirmed = new Set(notices?.ids);
+    if (confirmed.size !== linked.size || [...linked.keys()].some((id) => !confirmed.has(id))) {
+      throw new ConvexError("Los avisos vinculados cambiaron. Revisalos y volvé a intentar.");
+    }
+    for (const id of linked.keys()) {
+      if (notices?.action === "remove") await deleteNotice(ctx, orgId, id);
+      else await ctx.db.patch(id, { closureChangedAt: Date.now() });
+    }
+    for (const closure of days) {
       await ctx.db.delete(closure._id);
     }
   },

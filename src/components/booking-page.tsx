@@ -106,10 +106,9 @@ export function ReceiptPage({
   );
   if (restaurant === null)
     return (
-      <>
-        <PromoBanner />
+      <PromoBanner>
         <BookingPageShell>{content}</BookingPageShell>
-      </>
+      </PromoBanner>
     );
   return (
     <ReceiptContact.Provider value={restaurant ?? null}>

@@ -62,11 +62,11 @@ function RootLayout() {
     select: (location) => ['/menu', '/reserva', '/navidad'].includes(location.pathname),
   })
 
+  if (!showPromos) return <Outlet />
   return (
-    <>
-      {showPromos && <PromoBanner />}
+    <PromoBanner>
       <Outlet />
-    </>
+    </PromoBanner>
   )
 }
 

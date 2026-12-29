@@ -68,6 +68,7 @@ import {
   brandText,
 } from "@/components/booking-page";
 import { Es, LangSwitch, Zh } from "@/components/lang";
+import { NoticeIndicators } from "@/components/promo-banner";
 import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
@@ -339,6 +340,7 @@ function Navidad() {
           <Es>Menú navideño para llevar</Es>
           <Zh>聖誕外帶套餐</Zh>
         </h1>
+        <NoticeIndicators />
         {/* Hide the prerendered instructions before React checks the cutoff. */}
         {open && (
           <div data-only="navidad">

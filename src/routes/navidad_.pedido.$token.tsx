@@ -32,6 +32,7 @@ import {
   brandAccent,
   brandText,
 } from "@/components/booking-page";
+import { NoticeIndicators } from "@/components/promo-banner";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { buildWhatsappUrl } from "@/lib/booking";
@@ -180,6 +181,7 @@ function OrderPage() {
         >
           Tu pedido de Navidad
         </h1>
+        <NoticeIndicators />
       </header>
 
       {/* ph-mask: session replays hide the order. */}

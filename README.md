@@ -284,10 +284,21 @@ expiration and the live query still bring the new menu. Other hosts and
 
 ### Notices
 
-Staff manage the same public notices in **Avisos** and **Cierres**.
-In **Cierres**, select a date range before choosing **Nuevo aviso** to
-prefill the dates. Both dates are inclusive. The notice and booking
-availability are saved independently.
+**Cierres y avisos** has two tabs. **Cierres** (`/admin/cierres`) manages
+availability. Select **Informar a los clientes en el sitio web** and
+**Guardar y preparar aviso** to save a closure and review a draft in
+**Avisos** (`/admin/avisos`). **Crear aviso** opens the same editor for
+an existing closure. Vacation drafts start as popups and other drafts
+start as banners. The draft uses the dates, service and reason only.
+Staff must publish it explicitly. Canceling leaves the closure in place.
+
+**Avisos** also supports independent announcements. Publishing from a
+closure links that notice to its saved days. Overlapping dates alone
+never create a link. A change to the dates, reason or service flags the
+linked notice for review and leaves the public text alone. **Cambiar
+fechas** moves the selected days together and rejects conflicts. Removing
+linked days offers a choice to keep or remove the notice. Removing a
+notice alone never changes availability.
 
 - **Banner** is the default for new and existing notices. Scheduled promos
   come first, followed by banners in order of expiry. Visitors can expand
@@ -297,6 +308,13 @@ availability are saved independently.
   Simultaneous messages share one dialog. Closing it hides those messages
   for the rest of the restaurant's day. Switching a banner to a popup
   reaches visitors who already closed the banner.
+- **Mantener un indicador después de cerrar el aviso** adds a button
+  under the page title after a visitor closes either format. Set its
+  label, dot color and inclusive dates within the notice period. In
+  **Cierres**, the selected dates, reason and service suggest defaults.
+  Staff can announce a vacation early and show “Cerrado por vacaciones”
+  only during the closure. The button opens the full message without
+  changing when the notice automatically appears again.
 
 Both formats can be previewed before saving. Public pages follow
 `notices.current` live and check each visitor's dismissal cookies in
@@ -306,7 +324,9 @@ the browser, keeping notices out of prerendered HTML.
 | --- | --- |
 | `convex/lib/notices.ts` | What a notice may say and when. |
 | `convex/notices.ts` | `current` (public), and the admin's `list` / `save` / `remove`. |
-| `src/components/admin-notices.tsx` | Shared notice editor and previews in /admin/avisos and /admin/cierres. |
+| `src/components/admin-notices.tsx` | Notice editor and previews in the Avisos tab. |
+| `src/lib/closure-announcement.ts` | Suggested messages and indicators for linked closures. |
+| `convex/lib/closureNotices.ts` | Resolves active links and detaches deleted notices. |
 | `src/components/promo-banner.tsx` | Shows promos and live staff notices together. |
 
 ## Christmas take-away orders

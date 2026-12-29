@@ -49,6 +49,9 @@ const staff = {
 const Session = createContext(staff);
 const saveSettings = vi.fn();
 const saveNotice = vi.fn();
+const removeNotice = vi.fn();
+const saveClosure = vi.fn();
+const removeClosure = vi.fn();
 vi.mock("#/server/functions", () => ({ getAuthState, listPendingMembers, removePendingMember }));
 vi.mock("@/components/restaurant-switcher", () => ({ RestaurantSwitcher: () => null }));
 vi.mock("@clerk/tanstack-react-start", () => ({
@@ -67,7 +70,12 @@ vi.mock("convex/react", async (original) => ({
 vi.mock("@convex-dev/react-query", async (original) => ({
   ...(await original<typeof import("@convex-dev/react-query")>()),
   useConvexMutation: (fn: FunctionReference<"mutation">) =>
-    getFunctionName(fn) === "notices:save" ? saveNotice : vi.fn(),
+    ({
+      "notices:save": saveNotice,
+      "notices:remove": removeNotice,
+      "bookingClosures:save": saveClosure,
+      "bookingClosures:remove": removeClosure,
+    }[getFunctionName(fn)] ?? vi.fn()),
 }));
 
 const member = {
@@ -303,16 +311,16 @@ it("opens all five staff tabs from live data without another access or list requ
     "/admin/cierres",
     "/admin/navidad",
     "/admin/menu",
-    "/admin/avisos",
   ]);
   // A cold request would leave the tab stuck on "Cargando…".
   getAuthState.mockImplementation(() => new Promise(() => {}));
   queryFn.mockImplementation(() => new Promise(() => {}));
   for (const [name, content] of [
     ["Menú", "Tenedor libre y comida por peso"],
+    ["Cierres y avisos", "No hay cierres programados."],
     ["Avisos", "No hay avisos."],
-    ["Navidad", "Todavía no hay pedidos."],
     ["Cierres", "No hay cierres programados."],
+    ["Navidad", "Todavía no hay pedidos."],
     ["Reservas", "No hay reservas de hoy en adelante."],
     ["Menú", "Asiáticas"],
   ]) {
@@ -533,7 +541,7 @@ it.each([{ isRefreshing: true }, { orgRole: "org:admin" }])(
     await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(6));
     setSession({ ...staff, ...change });
     getAuthState.mockResolvedValue({ ...staff, hasAccess: false });
-    fireEvent.click(screen.getByRole("link", { name: "Avisos" }));
+    fireEvent.click(screen.getByRole("link", { name: "Cierres y avisos" }));
     expect(await screen.findByText("Sin acceso")).toBeTruthy();
     expect(getAuthState).toHaveBeenCalledTimes(2);
   },
@@ -592,7 +600,40 @@ it("stops showing loading and empty summaries when the selected day fails", asyn
   expect(screen.getByRole("button", { name: "Hoy" })).toBeTruthy();
 });
 
-it("edits and previews the original vacation notice from Cierres without changing its dates or short text", async () => {
+async function openNotices() {
+  fireEvent.click(screen.getByRole("link", { name: "Cierres y avisos" }));
+  fireEvent.click(await screen.findByRole("link", { name: "Avisos" }));
+  await screen.findByText("Avisos en el sitio");
+}
+
+const vacationDays = ["2026-12-28", "2026-12-30", "2026-12-31"].map((date) => ({
+  _id: date, date, services: ["lunch", "dinner"], reason: "vacation", note: "Solo equipo",
+}));
+
+const publicNotice = {
+  _id: "vacation",
+  message: "Vacaciones de verano",
+  display: "popup",
+  startDate: "2026-12-25",
+  endDate: "2026-12-31",
+};
+
+async function openClosures(linked = true) {
+  const { client, router } = await open();
+  const from = restaurantNow().date;
+  const daysKey = convexQuery(api.bookingClosures.list, { from }).queryKey;
+  const noticesKey = convexQuery(api.notices.list, { from }).queryKey;
+  await waitFor(() => expect(client.getQueryData(noticesKey)).toEqual([]));
+  client.setQueryData(daysKey, vacationDays.map((day) => ({
+    ...day, noticeId: linked ? publicNotice._id : undefined,
+  })));
+  client.setQueryData(noticesKey, [publicNotice]);
+  fireEvent.click(screen.getByRole("link", { name: "Cierres y avisos" }));
+  await screen.findByRole("button", { name: "Editar cierre" });
+  return { client, router, daysKey, noticesKey };
+}
+
+it("edits and previews the original vacation notice from the Avisos tab without changing its dates or short text", async () => {
   const { client } = await open();
   const key = convexQuery(api.notices.list, { from: restaurantNow().date }).queryKey;
   await waitFor(() => expect(client.getQueryData(key)).toEqual([]));
@@ -603,9 +644,12 @@ it("edits and previews the original vacation notice from Cierres without changin
     endDate: "2027-01-05",
   };
   client.setQueryData(key, [{ ...notice, _id: "aviso" }]);
-  fireEvent.click(screen.getByRole("link", { name: "Cierres" }));
+  await openNotices();
   await screen.findByText(notice.message);
-  fireEvent.click(screen.getByRole("button", { name: "Editar aviso" }));
+  fireEvent.click(screen.getByRole("button", { name: "Vista previa" }));
+  expect(screen.getByRole("dialog", { name: "Vista previa del banner" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Editar" }));
   expect(screen.getByRole("radio", { name: "Banner", checked: true })).toBeTruthy();
   expect(screen.getByDisplayValue(notice.shortMessage)).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: "Ventana emergente" }));
@@ -617,130 +661,203 @@ it("edits and previews the original vacation notice from Cierres without changin
   expect(saveNotice).not.toHaveBeenCalled();
   expect(document.cookie).not.toContain("lossabios_promo_");
 
-  fireEvent.click(screen.getByRole("button", { name: "Guardar aviso" }));
+  fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
   await screen.findByText("Aviso guardado.");
   expect(saveNotice.mock.calls[0][0]).toEqual({ id: "aviso", ...notice, display: "popup" });
 
   client.setQueryData(key, [{ ...notice, _id: "aviso", display: "popup" }]);
-  fireEvent.click(screen.getByRole("link", { name: "Avisos" }));
+  await screen.findByText("Ventana emergente");
   fireEvent.click(await screen.findByRole("button", { name: "Editar" }));
   expect(screen.getByRole("radio", { name: "Ventana emergente", checked: true })).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: "Banner" }));
   expect(screen.getByDisplayValue(notice.shortMessage)).toBeTruthy();
 });
 
-it("starts a new banner with the selected days and keeps the closure draft private", async () => {
-  await open();
+it("edits a banner indicator from Avisos, guards its draft and lets staff remove it", async () => {
+  const { client } = await open();
+  const key = convexQuery(api.notices.list, { from: restaurantNow().date }).queryKey;
+  await waitFor(() => expect(client.getQueryData(key)).toEqual([]));
+  const dates = { startDate: "2026-12-28", endDate: "2027-01-05" };
+  const notice = { ...dates, message: "Horario especial de fin de año", display: "banner" };
+  const indicator = { ...dates, label: "Fin de año", color: "orange" };
+  client.setQueryData(key, [{ _id: "a", ...notice, indicator }]);
+  await openNotices();
+  const edit = await screen.findByRole("button", { name: "Editar" });
+  fireEvent.click(edit);
+  expect(screen.getByRole("radio", { name: "Naranja", checked: true })).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Verde" }));
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   fireEvent.click(screen.getByRole("link", { name: "Cierres" }));
+  await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+  fireEvent.change(screen.getByLabelText("Texto del indicador"), { target: { value: "Nuevo horario" } });
+  const end = screen.getByLabelText<HTMLInputElement>(/Mostrar indicador hasta/);
+  fireEvent.change(end, { target: { value: "06/01/2027" } });
+  expect(end.checkValidity()).toBe(false);
+  fireEvent.change(end, { target: { value: "31/12/2026" } });
+  expect(end.checkValidity()).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: /Nuevo horario/ }));
+  expect(screen.getByRole("dialog", { description: notice.message })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Entendido" }));
+  fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+  await screen.findByText("Aviso guardado.");
+  expect(saveNotice.mock.calls[0][0]).toEqual({
+    ...notice, id: "a",
+    indicator: { ...indicator, label: "Nuevo horario", color: "green", endDate: "2026-12-31" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Editar" }));
+  fireEvent.click(screen.getByRole("switch", { name: /Mantener un indicador/, checked: true }));
+  expect(screen.queryByLabelText("Texto del indicador")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+  await screen.findByText("Aviso guardado.");
+  expect(saveNotice.mock.calls[1][0]).toEqual({ ...notice, id: "a", indicator: null });
+});
+
+it("uses one navigation item and offers a draft for an unlinked closure despite an overlapping notice", async () => {
+  await openClosures(false);
+  expect(screen.queryByText(publicNotice.message)).toBeNull();
+  expect(screen.getByText("Sin aviso")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Nuevo aviso" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Crear aviso" }));
+  expect(await screen.findByLabelText("Aviso")).toBeTruthy();
+  expect(screen.getByRole("radio", { name: "Ventana emergente", checked: true })).toBeTruthy();
+  expect(screen.getByLabelText<HTMLInputElement>("Texto del indicador").value).toBe("Cerrado por vacaciones");
+  fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+  await screen.findByText(publicNotice.message);
+  expect(saveNotice).not.toHaveBeenCalled();
+  expect(saveClosure).not.toHaveBeenCalled();
+});
+
+it("saves the closure first, then presents a private-note-free draft for explicit publication", async () => {
+  const { client } = await open();
+  const key = convexQuery(api.bookingClosures.list, { from: restaurantNow().date }).queryKey;
+  saveClosure.mockImplementation(async () => {
+    client.setQueryData(key, vacationDays);
+    return { review: [] };
+  });
+  fireEvent.click(screen.getByRole("link", { name: "Cierres y avisos" }));
   await screen.findByText("No hay cierres programados.");
   fireEvent.click(screen.getByRole("button", { name: "Varios días" }));
   fireEvent.click(screen.getByText("28", { selector: "button" }));
   fireEvent.click(screen.getByText("31", { selector: "button" }));
   fireEvent.change(screen.getByLabelText(/Nota interna/), { target: { value: "Solo equipo" } });
-  fireEvent.click(screen.getByRole("button", { name: "Nuevo aviso" }));
-  expect(screen.getByRole("radio", { name: "Banner", checked: true })).toBeTruthy();
-  expect(screen.getByLabelText<HTMLInputElement>("Aviso").value).toBe("");
-  expect(screen.getByLabelText<HTMLInputElement>("Desde el").value).toBe("28/12/2026");
-  expect(screen.getByLabelText<HTMLInputElement>("Hasta el (incluido)").value).toBe("31/12/2026");
-  fireEvent.change(screen.getByLabelText("Aviso"), { target: { value: "Nos vamos de vacaciones" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: /Informar a los clientes/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Guardar y preparar aviso" }));
+  const message = await screen.findByLabelText<HTMLTextAreaElement>("Aviso");
+  const closure = {
+    from: "2026-12-28", to: "2026-12-31", reason: "vacation", services: ["lunch", "dinner"],
+  };
+  expect(saveClosure.mock.calls[0][0]).toEqual({ ...closure, note: "Solo equipo" });
+  expect(message.value).toBe("Del lunes 28 de diciembre al jueves 31 de diciembre estamos cerrados por vacaciones.");
+  expect(screen.getByRole("radio", { name: "Rojo", checked: true })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Desde el"), { target: { value: "25/12/2026" } });
+  expect(screen.getByLabelText<HTMLInputElement>("Mostrar indicador desde").value).toBe("28/12/2026");
+  fireEvent.click(screen.getByRole("button", { name: /Cerrado por vacaciones/ }));
+  expect(screen.getByRole("dialog", { description: message.value })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Entendido" }));
+  expect(saveNotice).not.toHaveBeenCalled();
+  expect(document.cookie).not.toContain("lossabios_promo_");
   fireEvent.click(screen.getByRole("button", { name: "Publicar aviso" }));
   await screen.findByText("Aviso guardado.");
   expect(saveNotice.mock.calls[0][0]).toEqual({
-    message: "Nos vamos de vacaciones",
-    display: "banner",
-    startDate: "2026-12-28",
-    endDate: "2026-12-31",
+    message: message.value, display: "popup", closure,
+    startDate: "2026-12-25", endDate: closure.to,
+    indicator: {
+      label: "Cerrado por vacaciones", color: "red", startDate: closure.from, endDate: closure.to,
+    },
   });
-  expect(screen.getByDisplayValue("Solo equipo")).toBeTruthy();
-  expect(screen.getByText("Cambios sin guardar.")).toBeTruthy();
 });
 
-it("asks before replacing a new or edited notice and stops asking after a revert", async () => {
-  const { client } = await open();
-  const key = convexQuery(api.notices.list, { from: restaurantNow().date }).queryKey;
-  await waitFor(() => expect(client.getQueryData(key)).toEqual([]));
-  const dates = { startDate: "2026-12-28", endDate: "2027-01-05" };
-  client.setQueryData(key, [
-    { _id: "a", message: "Vacaciones", shortMessage: "Cerrado", ...dates },
-    { _id: "b", message: "Otro aviso", ...dates },
-  ]);
-  fireEvent.click(screen.getByRole("link", { name: "Avisos" }));
-  const [first, second] = await screen.findAllByRole("button", { name: "Editar" });
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-  const message = screen.getByLabelText<HTMLInputElement>("Aviso");
-  fireEvent.change(message, { target: { value: "Borrador" } });
-  fireEvent.click(first);
-  expect(confirm).toHaveBeenCalledOnce();
-  expect(message.value).toBe("Borrador");
-  confirm.mockReturnValueOnce(true);
-  fireEvent.click(first);
-  expect(message.value).toBe("Vacaciones");
+it("opens the linked notice instead of drafting a second one and confirms independent removal", async () => {
+  await openClosures();
+  expect(screen.getByText("Aviso publicado")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Editar aviso" }));
+  expect((await screen.findByLabelText<HTMLTextAreaElement>("Aviso")).value).toBe(publicNotice.message);
+  fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+  fireEvent.click(screen.getByRole("button", { name: "Quitar" }));
+  expect(screen.getByRole("dialog").textContent).toContain("se mantienen");
+  fireEvent.click(screen.getByRole("button", { name: "Quitar aviso" }));
+  await screen.findByText("Aviso quitado.");
+  expect(removeNotice.mock.calls[0][0]).toEqual({ id: "vacation" });
+  expect(removeClosure).not.toHaveBeenCalled();
+});
 
-  const short = screen.getByLabelText(/Versión corta/);
-  fireEvent.change(short, { target: { value: "Cerrado hasta enero" } });
-  fireEvent.click(second);
-  expect(screen.getByDisplayValue("Cerrado hasta enero")).toBeTruthy();
-  fireEvent.change(short, { target: { value: " Cerrado " } });
-  fireEvent.click(second);
-  expect(message.value).toBe("Otro aviso");
-  expect(confirm).toHaveBeenCalledTimes(3);
-
-  const end = screen.getByLabelText<HTMLInputElement>("Hasta el (incluido)");
-  fireEvent.change(end, { target: { value: "06/01/2027" } });
-  fireEvent.click(screen.getByRole("link", { name: "Cierres" }));
-  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(4));
-  expect(screen.getByDisplayValue("06/01/2027")).toBeTruthy();
+it("moves a closure and offers a reviewed update without replacing custom text automatically", async () => {
+  const { client, daysKey, noticesKey } = await openClosures();
+  fireEvent.click(screen.getByRole("button", { name: "Editar cierre" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cambiar fechas" }));
+  fireEvent.change(screen.getByLabelText("Nueva fecha de fin"), { target: { value: "30/12/2026" } });
+  saveClosure.mockImplementation(async () => {
+    client.setQueryData(daysKey, vacationDays.slice(0, 2).map((d) => ({ ...d, noticeId: publicNotice._id })));
+    client.setQueryData(noticesKey, [{ ...publicNotice, closureChangedAt: 100 }]);
+    return { review: [publicNotice._id] };
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Revisar aviso" }));
+  expect(saveClosure.mock.calls[0][0]).toMatchObject({
+    to: "2026-12-30", replace: { from: "2026-12-28", to: "2026-12-31", noticeId: "vacation" },
+  });
+  const message = await screen.findByLabelText<HTMLTextAreaElement>("Aviso");
+  expect(message.value).toBe(publicNotice.message);
+  fireEvent.click(screen.getByRole("button", { name: /Usar texto/ }));
+  expect(message.value).toContain("miércoles 30 de diciembre");
+  expect(screen.getByLabelText<HTMLInputElement>("Desde el").value).toBe("25/12/2026");
+  expect(screen.getByLabelText<HTMLInputElement>("Hasta el (incluido)").value).toBe("30/12/2026");
   expect(saveNotice).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+  await screen.findByText("Aviso guardado.");
+  expect(saveNotice.mock.calls[0][0]).toMatchObject({ id: "vacation", reviewedChange: 100 });
 });
 
-it("protects an unsaved notice when leaving Cierres and clears the guard on cancel", async () => {
-  const { router } = await open();
-  fireEvent.click(screen.getByRole("link", { name: "Cierres" }));
-  await screen.findByText("No hay cierres programados.");
-  const block = vi.spyOn(router.history, "block");
-  fireEvent.click(screen.getByRole("button", { name: "Nuevo aviso" }));
-  expect(block).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("radio", { name: "Ventana emergente" }));
-  expect(block).toHaveBeenCalledWith(expect.objectContaining({ enableBeforeUnload: true }));
-  fireEvent.click(screen.getByRole("link", { name: "Menú" }));
-  const dialog = await screen.findByRole("dialog");
-  expect(dialog.textContent).toContain("aviso");
-  expect(dialog.textContent).not.toContain("cierre");
+it.each([["Quitar solo el cierre", "keep"], ["Quitar cierre y aviso", "remove"]])(
+  "asks about the linked notice before %s", async (label, action) => {
+    await openClosures();
+    fireEvent.click(screen.getByRole("button", { name: "Editar cierre" }));
+    fireEvent.click(screen.getByRole("button", { name: "Quitar cierres" }));
+    expect(removeClosure).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    await waitFor(() => expect(removeClosure).toHaveBeenCalledOnce());
+    expect(removeClosure.mock.calls[0][0]).toEqual({
+      from: "2026-12-28", to: "2026-12-31", notices: { ids: ["vacation"], action },
+    });
+  },
+);
+
+it("guards closure changes when switching tabs and lets staff keep working", async () => {
+  await openClosures();
+  fireEvent.click(screen.getByRole("button", { name: "Editar cierre" }));
+  fireEvent.change(screen.getByLabelText(/Nota interna/), { target: { value: "Borrador" } });
+  fireEvent.click(screen.getByRole("link", { name: "Avisos" }));
+  expect((await screen.findByRole("dialog")).textContent).toContain("cierre");
   fireEvent.click(screen.getByRole("button", { name: "Seguir editando" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(screen.getByRole("radio", { name: "Ventana emergente", checked: true })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
-  fireEvent.click(screen.getByRole("link", { name: "Menú" }));
-  await screen.findByText("Tenedor libre y comida por peso");
+  expect(screen.getByDisplayValue("Borrador")).toBeTruthy();
+  fireEvent.click(screen.getByRole("link", { name: "Avisos" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Descartar cambios" }));
+  await screen.findByText("Avisos en el sitio");
+  expect(saveClosure).not.toHaveBeenCalled();
 });
 
-it("keeps the notice across calendar picks and asks once when leaving with both drafts", async () => {
-  const { router } = await open();
+it("guards an independent draft on tab changes and stops asking after a revert", async () => {
+  await open();
+  await openNotices();
+  fireEvent.click(screen.getByRole("button", { name: "Nuevo aviso" }));
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const message = screen.getByLabelText("Aviso");
+  fireEvent.change(message, { target: { value: "Borrador" } });
+  fireEvent.click(screen.getByRole("link", { name: "Cierres" }));
+  await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+  expect(screen.getByDisplayValue("Borrador")).toBeTruthy();
+  fireEvent.change(message, { target: { value: "" } });
   fireEvent.click(screen.getByRole("link", { name: "Cierres" }));
   await screen.findByText("No hay cierres programados.");
-  fireEvent.click(screen.getByText("28", { selector: "button" }));
-  const block = vi.spyOn(router.history, "block");
-  fireEvent.click(screen.getByRole("button", { name: "Nuevo aviso" }));
-  expect(block).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByLabelText("Aviso"), { target: { value: "Vacaciones" } });
-  fireEvent.click(screen.getByText("31", { selector: "button" }));
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.getByLabelText<HTMLInputElement>("Desde el").value).toBe("28/12/2026");
-  fireEvent.change(screen.getByLabelText(/Nota interna/), { target: { value: "Solo equipo" } });
-  fireEvent.click(screen.getByRole("link", { name: "Menú" }));
-  const dialog = await screen.findByRole("dialog");
-  expect(dialog.textContent).toContain("aviso");
-  expect(dialog.textContent).toContain("cierre");
-  fireEvent.click(screen.getByRole("button", { name: "Descartar cambios" }));
-  await screen.findByText("Tenedor libre y comida por peso");
-  expect(saveNotice).not.toHaveBeenCalled();
+  expect(confirm).toHaveBeenCalledOnce();
 });
 
 it("rolls default notice dates forward at midnight without replacing typed values", async () => {
   const intervals = vi.spyOn(globalThis, "setInterval");
   await open();
-  fireEvent.click(screen.getByRole("link", { name: "Avisos" }));
-  await screen.findByText("No hay avisos.");
+  await openNotices();
+  fireEvent.click(await screen.findByRole("button", { name: "Nuevo aviso" }));
   const start = screen.getByLabelText<HTMLInputElement>("Desde el");
   const end = screen.getByLabelText<HTMLInputElement>("Hasta el (incluido)");
   fireEvent.change(screen.getByLabelText("Aviso"), { target: { value: "Abrimos tarde" } });

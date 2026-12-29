@@ -20,6 +20,7 @@ import type * as lib_cancelLink from "../lib/cancelLink.js";
 import type * as lib_christmasMenu from "../lib/christmasMenu.js";
 import type * as lib_christmasPayments from "../lib/christmasPayments.js";
 import type * as lib_christmasPickup from "../lib/christmasPickup.js";
+import type * as lib_closureNotices from "../lib/closureNotices.js";
 import type * as lib_confirmationTemplate from "../lib/confirmationTemplate.js";
 import type * as lib_domains from "../lib/domains.js";
 import type * as lib_hmac from "../lib/hmac.js";
@@ -68,6 +69,7 @@ declare const fullApi: ApiFromModules<{
   "lib/christmasMenu": typeof lib_christmasMenu;
   "lib/christmasPayments": typeof lib_christmasPayments;
   "lib/christmasPickup": typeof lib_christmasPickup;
+  "lib/closureNotices": typeof lib_closureNotices;
   "lib/confirmationTemplate": typeof lib_confirmationTemplate;
   "lib/domains": typeof lib_domains;
   "lib/hmac": typeof lib_hmac;

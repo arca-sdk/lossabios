@@ -3,6 +3,7 @@ import { UserButton, useAuth, useOrganization } from "@clerk/tanstack-react-star
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { ClientOnly, Link, Outlet, createFileRoute, useLocation } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
+import { CalendarOff, Megaphone } from "lucide-react";
 
 import { AdminConnectionBanner } from "@/components/admin-connection-banner";
 import { RestaurantSwitcher } from "@/components/restaurant-switcher";
@@ -25,10 +26,9 @@ export const Route = createFileRoute("/admin/_authed/_admin")({
 
 const navLinks = [
   { to: "/admin", label: "Reservas" },
-  { to: "/admin/cierres", label: "Cierres" },
+  { to: "/admin/cierres", label: "Cierres y avisos" },
   { to: "/admin/navidad", label: "Navidad" },
   { to: "/admin/menu", label: "Menú" },
-  { to: "/admin/avisos", label: "Avisos" },
 ] as const;
 
 /** Where the owner adds and removes the staff; only admins see it. */
@@ -57,9 +57,9 @@ function AdminShell() {
 
   // Outside the season, start the uncapped order list only on intent or a
   // visit (including a direct link or Back). Keep it for quick return visits.
-  const viewingOrders = useLocation({
-    select: (location) => location.pathname.replace(/\/$/, "") === "/admin/navidad",
-  });
+  const path = useLocation({ select: (location) => location.pathname.replace(/\/$/, "") });
+  const viewingOrders = path === "/admin/navidad";
+  const notices = path === "/admin/avisos";
   const [ordersRequested, setOrdersRequested] = useState(viewingOrders);
   useLayoutEffect(() => {
     if (viewingOrders) setOrdersRequested(true);
@@ -133,7 +133,7 @@ function AdminShell() {
           {links.map((link) => (
             <Link
               key={link.to}
-              to={link.to}
+              to={link.to === "/admin/cierres" && notices ? "/admin/avisos" : link.to}
               preload={live ? "render" : false}
               onPointerEnter={link.to === "/admin/navidad" ? warmOrders : undefined}
               onTouchStart={link.to === "/admin/navidad" ? warmOrders : undefined}
@@ -167,8 +167,37 @@ function AdminShell() {
         <AdminConnectionBanner />
       </ClientOnly>
       <main className="flex flex-1 flex-col gap-6 py-8">
+        {(path === "/admin/cierres" || notices) && <ClosureTabs />}
         <Outlet />
       </main>
+    </div>
+  );
+}
+
+/** Keep both tabs addressable, including links from a reservation or a bookmark. */
+function ClosureTabs() {
+  return (
+    <div className="space-y-4">
+      <h1 className="text-2xl font-semibold tracking-tight">Cierres y avisos</h1>
+      <nav
+        aria-label="Cierres y avisos"
+        className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1 text-sm font-medium"
+      >
+        {[
+          { to: "/admin/cierres", label: "Cierres", icon: CalendarOff },
+          { to: "/admin/avisos", label: "Avisos", icon: Megaphone },
+        ].map(({ to, label, icon: Icon }) => (
+          <Link
+            key={to}
+            to={to}
+            activeOptions={{ includeSearch: false }}
+            className="flex min-h-10 items-center justify-center gap-2 rounded-lg text-muted-foreground transition-colors hover:text-foreground data-[status=active]:bg-background data-[status=active]:text-foreground data-[status=active]:shadow-sm"
+          >
+            <Icon aria-hidden="true" className="size-4" />
+            {label}
+          </Link>
+        ))}
+      </nav>
     </div>
   );
 }
