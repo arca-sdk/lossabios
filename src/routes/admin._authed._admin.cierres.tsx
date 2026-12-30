@@ -5,7 +5,11 @@ import { createFileRoute, useBlocker } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import { es } from "react-day-picker/locale";
 
-import { AdminNotices } from "@/components/admin-notices";
+import { ConvexError } from "convex/values";
+import { CalendarDays, Megaphone } from "lucide-react";
+import { DateInput } from "@/components/date-input";
+import { Checkbox } from "@/components/ui/checkbox";
+import type { Doc, Id } from "../../convex/_generated/dataModel";
 import { ClosureNotice } from "@/components/closure-notice";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -180,6 +184,17 @@ function ClosuresPage() {
     placeholderData: initialPage?.kind === "closures" && initialPage.from === today ? initialPage.data : undefined,
   });
 
+  const { data: notices, isError: noticeError } = useQuery(
+    adminTabQuery(api.notices.list, isAuthenticated ? { from: today } : "skip"),
+  );
+  const [inform, setInform] = useState(false);
+  const [moving, setMoving] = useState<{
+    from: string;
+    to: string;
+    original: Doc<"bookingClosures">;
+  }>();
+  const [review, setReview] = useState<Id<"notices">[]>([]);
+  const [removal, setRemoval] = useState<Doc<"notices">[]>();
   const [mode, setMode] = useState<Mode>("day");
   const [selection, setSelection] = useState<Selection>();
   // The calendar's month, so a date picked from outside it (`?dia=`, or a
@@ -213,7 +228,12 @@ function ClosuresPage() {
     [closures, from, to],
   );
   const existing = sharedClosure(days, picked);
-  const isDirty = isOpen && !sameValues(values, savedValues);
+  const linked = (notices ?? []).filter((notice) =>
+    picked.some((day) => day.noticeId === notice._id),
+  );
+  const prepare = inform && !!notices && linked.length === 0;
+  const datesChanged = !!moving && (moving.from !== from || moving.to !== to);
+  const isDirty = isOpen && (datesChanged || prepare || !sameValues(values, savedValues));
 
   const saveClosure = useConvexMutation(api.bookingClosures.save);
   const save = useMutation({ mutationFn: saveClosure });
@@ -231,6 +251,8 @@ function ClosuresPage() {
    * have saved in the form: the closure they share, or the defaults.
    */
   function applyPick(next: Pick) {
+    setInform(false);
+    setMoving(undefined);
     setMode(next.mode);
     setSelection(next.selection);
     if (next.jump && next.selection) {
@@ -255,23 +277,20 @@ function ClosuresPage() {
 
   function showPick(next: Pick) {
     applyPick(next);
-    if (next.scroll) formRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (next.scroll) formRef.current?.scrollIntoView?.({ behavior: "smooth" });
   }
 
   // A pick (in the calendar, or with "Editar") that would close the form
   // while it has unsaved changes waits here for "¿Descartar los cambios?".
   const [pendingPick, setPendingPick] = useState<Pick>();
   const [askDiscard, setAskDiscard] = useState(false);
-  // Picking a date only replaces the closure. Leaving can lose both drafts.
-  const [noticeDirty, setNoticeDirty] = useState(false);
-  const hasUnsavedChanges = isDirty || noticeDirty;
   // Leaving the page (another admin section, back, reload, closing the tab)
   // with unsaved changes asks the same. A reload or a closed tab gets the
   // browser's own prompt instead.
   const leaving = useBlocker({
     shouldBlockFn: blockNavigation,
-    disabled: !hasUnsavedChanges,
-    enableBeforeUnload: hasUnsavedChanges,
+    disabled: !isDirty,
+    enableBeforeUnload: isDirty,
     withResolver: true,
   });
 
@@ -334,6 +353,8 @@ function ClosuresPage() {
 
   /** "Cancelar": drops what wasn't saved and goes back to picking a date. */
   function closeForm() {
+    setInform(false);
+    setMoving(undefined);
     setSelection(undefined);
     save.reset();
     remove.reset();
@@ -363,25 +384,60 @@ function ClosuresPage() {
     if (!isOpen || !from || !to || busy) return;
     remove.reset();
     const submitted = { ...values, note: values.note.trim() };
+    const start = moving?.from ?? from;
+    const end = moving?.to ?? to;
+    const original = moving?.original;
     save.mutate(
       {
-        from,
-        to,
+        from: start,
+        to: end,
         services: SERVICE_CHOICES[submitted.serviceChoice].services,
         reason: submitted.reason,
         note: submitted.note || undefined,
+        replace: datesChanged && original ? {
+          from, to,
+          reason: original.reason,
+          services: original.services,
+          note: original.note,
+          noticeId: original.noticeId,
+        } : undefined,
       },
-      { onSuccess: () => setSavedValues(submitted) },
+      {
+        onSuccess: ({ review }) => {
+          setSavedValues(submitted);
+          setMoving(undefined);
+          setInform(false);
+          if (datesChanged) {
+            setSelection({ from: start, to: end });
+            setMode(start === end ? "day" : "range");
+            setMonth(parseLocalDate(start) ?? undefined);
+          }
+          if (review.length > 0) setReview(review);
+          else if (prepare) {
+            // The guard may still see the previous render's dirty state.
+            void navigate({
+              to: "/admin/avisos", search: { desde: start, hasta: end }, ignoreBlocker: true,
+            });
+          }
+        },
+      },
     );
   }
 
-  function onRemove() {
+  function removeDays(action?: "keep" | "remove") {
     if (!from || !to || picked.length === 0 || busy) return;
     save.reset();
-    // The form keeps what the closure had, so "Guardar cierre" can bring it
-    // back. That's no change to warn about when picking another date.
-    const shown = values;
-    remove.mutate({ from, to }, { onSuccess: () => setSavedValues(shown) });
+    const ids = removal?.map((notice) => notice._id) ?? [];
+    setRemoval(undefined);
+    remove.mutate(
+      { from, to, notices: action ? { ids, action } : undefined },
+      { onSuccess: () => {
+        setMoving(undefined);
+        setInform(false);
+        setSavedValues(values);
+        if (action === "keep") setReview(ids);
+      } },
+    );
   }
 
   const services = SERVICE_CHOICES[values.serviceChoice].services;
@@ -433,23 +489,12 @@ function ClosuresPage() {
 
   return (
     <>
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">
-          Cierres de reservas
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {isPrimary
-            ? "Dejá de tomar reservas online para un almuerzo, una cena o un día entero. Quien elija esa fecha en la página de reservas ve el aviso."
-            : "Cerrá un servicio o un día entero para las reservas online. Los eventos privados también aparecen en Reservas."}
-        </p>
-      </div>
-
-      <AdminNotices
-        today={today}
-        inClosures
-        onDirtyChange={setNoticeDirty}
-        selectedDays={isOpen && from && to ? { startDate: from, endDate: to } : undefined}
-      />
+      {noticeError && (
+        <Alert variant="destructive">
+          <AlertTitle>No se pudieron cargar los avisos vinculados.</AlertTitle>
+          <AlertDescription>Recargá la página para reintentar.</AlertDescription>
+        </Alert>
+      )}
 
       {isError ? (
         <Alert variant="destructive">
@@ -490,226 +535,287 @@ function ClosuresPage() {
                           from && to ? daysInSpan(from, to) : 0,
                           replaced,
                         )
-                      : "Elegí la fecha y el servicio que querés cerrar. Las fechas en rojo ya tienen un cierre."}
+                      : "Elegí qué días y servicios no aceptan reservas. Las fechas en rojo ya tienen un cierre."}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={onSubmit} className="flex flex-col gap-6">
-            <div className="flex flex-col items-center gap-3">
-              <ToggleGroup
-                variant="outline"
-                size="lg"
-                spacing={0}
-                aria-label="Qué cerrar"
-                value={[mode]}
-                onValueChange={(value) => {
-                  // Tapping the pressed one leaves it pressed.
-                  if (value[0]) changeMode(value[0] as Mode);
-                }}
-              >
-                <ToggleGroupItem value="day" className={MODE_OPTION}>
-                  Un día
-                </ToggleGroupItem>
-                <ToggleGroupItem value="range" className={MODE_OPTION}>
-                  Varios días
-                </ToggleGroupItem>
-              </ToggleGroup>
-              {mode === "range" ? (
-                <Calendar
-                  {...calendarProps}
-                  mode="range"
-                  selected={
-                    from
-                      ? {
-                          from: parseLocalDate(from) ?? undefined,
-                          to: to
-                            ? (parseLocalDate(to) ?? undefined)
-                            : undefined,
-                        }
-                      : undefined
-                  }
-                  onSelect={(_, day) => tapRangeDay(day)}
-                />
-              ) : (
-                <Calendar
-                  {...calendarProps}
-                  mode="single"
-                  selected={
-                    from ? (parseLocalDate(from) ?? undefined) : undefined
-                  }
-                  onSelect={(next) => {
-                    if (next) tapDay(next);
+          <form onSubmit={onSubmit}>
+            <fieldset disabled={busy} className="flex min-w-0 flex-col gap-6">
+              <div className="flex flex-col items-center gap-3">
+                <ToggleGroup
+                  variant="outline"
+                  size="lg"
+                  spacing={0}
+                  aria-label="Qué cerrar"
+                  value={[mode]}
+                  onValueChange={(value) => {
+                    // Tapping the pressed one leaves it pressed.
+                    if (value[0]) changeMode(value[0] as Mode);
                   }}
-                />
-              )}
-            </div>
-
-            {isOpen ? (
-              <>
-                <FieldSet>
-                  <FieldLegend variant="label">Servicio</FieldLegend>
-                  <RadioGroup
-                    value={values.serviceChoice}
-                    onValueChange={(value) =>
-                      editValues({ serviceChoice: value as ServiceChoice })
+                >
+                  <ToggleGroupItem value="day" className={MODE_OPTION}>
+                    Un día
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="range" className={MODE_OPTION}>
+                    Varios días
+                  </ToggleGroupItem>
+                </ToggleGroup>
+                {mode === "range" ? (
+                  <Calendar
+                    {...calendarProps}
+                    mode="range"
+                    selected={
+                      from
+                        ? {
+                            from: parseLocalDate(from) ?? undefined,
+                            to: to
+                              ? (parseLocalDate(to) ?? undefined)
+                              : undefined,
+                          }
+                        : undefined
                     }
-                    className="flex flex-wrap gap-x-6 gap-y-3"
-                  >
-                    {(
-                      Object.entries(SERVICE_CHOICES) as [
-                        ServiceChoice,
-                        (typeof SERVICE_CHOICES)[ServiceChoice],
-                      ][]
-                    ).map(([value, choice]) => (
-                      <Field
-                        key={value}
-                        orientation="horizontal"
-                        className="w-auto"
-                      >
-                        <RadioGroupItem value={value} id={`service-${value}`} />
-                        <FieldLabel
-                          htmlFor={`service-${value}`}
-                          className="font-normal"
-                        >
-                          {choice.label}
-                        </FieldLabel>
-                      </Field>
-                    ))}
-                  </RadioGroup>
-                </FieldSet>
-
-                <FieldSet>
-                  <FieldLegend variant="label">Motivo</FieldLegend>
-                  <RadioGroup
-                    value={values.reason}
-                    onValueChange={(value) =>
-                      editValues({ reason: value as ClosureReason })
-                    }
-                  >
-                    {(Object.keys(REASON_LABELS) as ClosureReason[]).map(
-                      (value) => (
-                        <Field key={value} orientation="horizontal">
-                          <RadioGroupItem
-                            value={value}
-                            id={`reason-${value}`}
-                          />
-                          <div className="flex flex-col gap-0.5">
-                            <FieldLabel
-                              htmlFor={`reason-${value}`}
-                              className="font-normal"
-                            >
-                              {REASON_LABELS[value]}
-                            </FieldLabel>
-                            {isPrimary && (
-                              <FieldDescription className="text-xs">
-                                {REASON_DESCRIPTIONS[value]}
-                              </FieldDescription>
-                            )}
-                          </div>
-                        </Field>
-                      ),
-                    )}
-                  </RadioGroup>
-                </FieldSet>
-
-                <Field>
-                  <FieldLabel htmlFor="closure-note">
-                    Nota interna (opcional)
-                  </FieldLabel>
-                  <Input
-                    id="closure-note"
-                    value={values.note}
-                    maxLength={MAX_NOTE_LENGTH}
-                    placeholder="Ej.: casamiento de los Pérez"
-                    onChange={(event) =>
-                      editValues({ note: event.target.value })
-                    }
+                    onSelect={(_, day) => tapRangeDay(day)}
                   />
-                  <FieldDescription className="text-xs">
-                    Solo la ve el equipo, no los clientes.
-                  </FieldDescription>
-                </Field>
+                ) : (
+                  <Calendar
+                    {...calendarProps}
+                    mode="single"
+                    selected={
+                      from ? (parseLocalDate(from) ?? undefined) : undefined
+                    }
+                    onSelect={(next) => {
+                      if (next) tapDay(next);
+                    }}
+                  />
+                )}
+              </div>
 
-                {isPrimary && (
+              {isOpen ? (
+                <>
+                  {from && to && (moving ? (
+                    <div className="space-y-3 rounded-lg border p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-medium">Cambiar fechas del cierre</p>
+                        <Button type="button" variant="ghost" size="sm" disabled={busy}
+                          onClick={() => setMoving(undefined)}>Restablecer</Button>
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <Field>
+                          <FieldLabel htmlFor="move-from">Nueva fecha de inicio</FieldLabel>
+                          <DateInput id="move-from" required min={today} value={moving.from}
+                            onValueChange={(date) => setMoving({ ...moving, from: date })} />
+                        </Field>
+                        <Field>
+                          <FieldLabel htmlFor="move-to">Nueva fecha de fin</FieldLabel>
+                          <DateInput id="move-to" required min={moving.from || today} value={moving.to}
+                            onValueChange={(date) => setMoving({ ...moving, to: date })} />
+                        </Field>
+                      </div>
+                      <FieldDescription>
+                        Al guardar, los días que queden fuera del nuevo período vuelven a aceptar reservas.
+                        {isPrimary && " Los martes siguen cerrados."}
+                      </FieldDescription>
+                    </div>
+                  ) : existing && (
+                    <Button type="button" variant="outline" className="self-start" disabled={busy}
+                      onClick={() => setMoving({ from, to, original: existing })}>
+                      <CalendarDays aria-hidden="true" /> Cambiar fechas
+                    </Button>
+                  ))}
+                  <FieldSet>
+                    <FieldLegend variant="label">Servicio</FieldLegend>
+                    <RadioGroup
+                      value={values.serviceChoice}
+                      onValueChange={(value) =>
+                        editValues({ serviceChoice: value as ServiceChoice })
+                      }
+                      className="flex flex-wrap gap-x-6 gap-y-3"
+                    >
+                      {(
+                        Object.entries(SERVICE_CHOICES) as [
+                          ServiceChoice,
+                          (typeof SERVICE_CHOICES)[ServiceChoice],
+                        ][]
+                      ).map(([value, choice]) => (
+                        <Field
+                          key={value}
+                          orientation="horizontal"
+                          className="w-auto"
+                        >
+                          <RadioGroupItem value={value} id={`service-${value}`} />
+                          <FieldLabel
+                            htmlFor={`service-${value}`}
+                            className="font-normal"
+                          >
+                            {choice.label}
+                          </FieldLabel>
+                        </Field>
+                      ))}
+                    </RadioGroup>
+                  </FieldSet>
+
+                  <FieldSet>
+                    <FieldLegend variant="label">Motivo</FieldLegend>
+                    <RadioGroup
+                      value={values.reason}
+                      onValueChange={(value) =>
+                        editValues({ reason: value as ClosureReason })
+                      }
+                    >
+                      {(Object.keys(REASON_LABELS) as ClosureReason[]).map(
+                        (value) => (
+                          <Field key={value} orientation="horizontal">
+                            <RadioGroupItem
+                              value={value}
+                              id={`reason-${value}`}
+                            />
+                            <div className="flex flex-col gap-0.5">
+                              <FieldLabel
+                                htmlFor={`reason-${value}`}
+                                className="font-normal"
+                              >
+                                {REASON_LABELS[value]}
+                              </FieldLabel>
+                              {isPrimary && (
+                                <FieldDescription className="text-xs">
+                                  {REASON_DESCRIPTIONS[value]}
+                                </FieldDescription>
+                              )}
+                            </div>
+                          </Field>
+                        ),
+                      )}
+                    </RadioGroup>
+                  </FieldSet>
+
+                  <Field>
+                    <FieldLabel htmlFor="closure-note">
+                      Nota interna (opcional)
+                    </FieldLabel>
+                    <Input
+                      id="closure-note"
+                      value={values.note}
+                      maxLength={MAX_NOTE_LENGTH}
+                      placeholder="Ej.: casamiento de los Pérez"
+                      onChange={(event) =>
+                        editValues({ note: event.target.value })
+                      }
+                    />
+                    <FieldDescription className="text-xs">
+                      Solo la ve el equipo, no los clientes.
+                    </FieldDescription>
+                  </Field>
+
+                  {isPrimary && (
+                    <div className="flex flex-col gap-2">
+                      <p className="text-sm font-medium">
+                        Mensaje al elegir la fecha en Reservas
+                      </p>
+                      <p className="rounded-md border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-3 text-sm leading-relaxed text-[#7c6344] [&_a]:underline [&_a]:underline-offset-4">
+                        <ClosureNotice
+                          closure={{
+                            date: moving?.from || days[0],
+                            services,
+                            reason: values.reason,
+                          }}
+                        />
+                      </p>
+                      {days.length > 1 ? (
+                        <p className="text-xs text-muted-foreground">
+                          El cierre se aplica a cada fecha seleccionada.
+                        </p>
+                      ) : null}
+                    </div>
+                  )}
+
+                  {linked.length > 0 ? (
+                    <div className="space-y-2 rounded-lg border p-3">
+                      <p className="flex items-center gap-2 font-medium">
+                        <Megaphone aria-hidden="true" className="size-4" />
+                        {linked.length === 1 ? "Aviso vinculado" : "Avisos vinculados"}
+                      </p>
+                      {linked.map((notice) => (
+                        <p key={notice._id} className="text-sm wrap-anywhere">{notice.message}</p>
+                      ))}
+                      <FieldDescription>Si cambia el cierre, vas a poder revisar el aviso antes de actualizarlo.</FieldDescription>
+                    </div>
+                  ) : notices && (
+                    <div className="flex items-start gap-3 rounded-lg border p-4">
+                      <Checkbox id="inform-guests" className="mt-0.5" disabled={busy}
+                        checked={inform} onCheckedChange={setInform} />
+                      <div className="space-y-1">
+                        <FieldLabel htmlFor="inform-guests" className="cursor-pointer">
+                          Informar a los clientes en el sitio web
+                        </FieldLabel>
+                        <FieldDescription>
+                          Primero se guarda el cierre. Después podés revisar y publicar el aviso.
+                        </FieldDescription>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex flex-col gap-2">
-                    <p className="text-sm font-medium">
-                      Así lo ven los clientes
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Button
+                        type="submit"
+                        // An unchanged closure has nothing to save.
+                        disabled={busy || (existing !== undefined && !isDirty)}
+                      >
+                        {save.isPending
+                          ? "Guardando…"
+                          : prepare
+                            ? "Guardar y preparar aviso"
+                            : existing || moving
+                              ? "Guardar cambios"
+                              : "Guardar cierre"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        // Closing mid-save would hide whether it worked.
+                        disabled={busy}
+                        onClick={closeForm}
+                      >
+                        Cancelar
+                      </Button>
+                      {picked.length > 0 ? (
+                        // Away from "Guardar", so it isn't tapped instead.
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          className="ml-auto"
+                          disabled={busy || datesChanged}
+                          onClick={() => linked.length ? setRemoval(linked) : removeDays()}
+                        >
+                          {remove.isPending
+                            ? "Quitando…"
+                            : picked.length > 1
+                              ? "Quitar cierres"
+                              : "Quitar cierre"}
+                        </Button>
+                      ) : null}
+                    </div>
+                    {/* Always there, a line tall: a live region must exist
+                        before its text, and the buttons don't jump when
+                        "Cambios sin guardar" comes and goes while typing. */}
+                    <p
+                      role="status"
+                      className="min-h-5 text-sm text-muted-foreground"
+                    >
+                      {status}
                     </p>
-                    <p className="rounded-md border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-3 text-sm leading-relaxed text-[#7c6344] [&_a]:underline [&_a]:underline-offset-4">
-                      <ClosureNotice
-                        closure={{
-                          date: days[0],
-                          services,
-                          reason: values.reason,
-                        }}
-                      />
-                    </p>
-                    {days.length > 1 ? (
-                      <p className="text-xs text-muted-foreground">
-                        El cierre se aplica a cada fecha seleccionada.
+                    {failed ? (
+                      <p role="alert" className="text-sm text-destructive">
+                        {save.error instanceof ConvexError ? save.error.data
+                          : remove.error instanceof ConvexError ? remove.error.data
+                          : save.isError ? "No se pudo guardar. Revisá la conexión y probá de nuevo."
+                          : "No se pudo quitar. Revisá la conexión y probá de nuevo."}
                       </p>
                     ) : null}
                   </div>
-                )}
-
-                <div className="flex flex-col gap-2">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Button
-                      type="submit"
-                      // An unchanged closure has nothing to save.
-                      disabled={busy || (existing !== undefined && !isDirty)}
-                    >
-                      {save.isPending
-                        ? "Guardando…"
-                        : existing
-                          ? "Guardar cambios"
-                          : "Guardar cierre"}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      // Closing mid-save would hide whether it worked.
-                      disabled={busy}
-                      onClick={closeForm}
-                    >
-                      Cancelar
-                    </Button>
-                    {picked.length > 0 ? (
-                      // Away from "Guardar", so it isn't tapped instead.
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        className="ml-auto"
-                        disabled={busy}
-                        onClick={onRemove}
-                      >
-                        {remove.isPending
-                          ? "Quitando…"
-                          : picked.length > 1
-                            ? "Quitar cierres"
-                            : "Quitar cierre"}
-                      </Button>
-                    ) : null}
-                  </div>
-                  {/* Always there, a line tall: a live region must exist
-                      before its text, and the buttons don't jump when
-                      "Cambios sin guardar" comes and goes while typing. */}
-                  <p
-                    role="status"
-                    className="min-h-5 text-sm text-muted-foreground"
-                  >
-                    {status}
-                  </p>
-                  {failed ? (
-                    <p role="alert" className="text-sm text-destructive">
-                      {save.isError
-                        ? "No se pudo guardar. Revisá la conexión y probá de nuevo."
-                        : "No se pudo quitar. Revisá la conexión y probá de nuevo."}
-                    </p>
-                  ) : null}
-                </div>
-              </>
-            ) : null}
+                </>
+              ) : null}
+            </fieldset>
           </form>
         </CardContent>
       </Card>
@@ -730,10 +836,11 @@ function ClosuresPage() {
               {runs.map((run) => {
                 const closure = run[0];
                 const last = run[run.length - 1];
+                const notice = notices?.find((item) => item._id === closure.noticeId);
                 return (
                   <li
                     key={closure._id}
-                    className="flex items-center justify-between gap-3 py-3"
+                    className="flex flex-col justify-between gap-3 py-4 sm:flex-row sm:items-center"
                   >
                     <div className="flex min-w-0 flex-col gap-1">
                       <span className="font-medium first-letter:uppercase">
@@ -747,28 +854,52 @@ function ClosuresPage() {
                           {REASON_LABELS[closure.reason]}
                         </Badge>
                       </div>
+                      {notices && (
+                        <span className={notice?.closureChangedAt !== undefined
+                          ? "text-sm text-amber-700"
+                          : notice ? "text-sm text-emerald-700" : "text-sm text-muted-foreground"}>
+                          {!notice ? "Sin aviso" : notice.closureChangedAt !== undefined
+                            ? "Aviso por revisar"
+                            : notice.startDate > today ? "Aviso programado" : "Aviso publicado"}
+                        </span>
+                      )}
                       {closure.note ? (
                         <span className="truncate text-sm text-muted-foreground">
                           {closure.note}
                         </span>
                       ) : null}
                     </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() =>
-                        pick({
-                          mode: run.length > 1 ? "range" : "day",
-                          selection: { from: closure.date, to: last.date },
-                          jump: true,
-                          scroll: true,
-                        })
-                      }
-                    >
-                      Editar
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() =>
+                          pick({
+                            mode: run.length > 1 ? "range" : "day",
+                            selection: { from: closure.date, to: last.date },
+                            jump: true,
+                            scroll: true,
+                          })
+                        }
+                      >
+                        Editar cierre
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={busy || !notices}
+                        onClick={() => void navigate({
+                          to: "/admin/avisos",
+                          search: notice ? { editar: notice._id } : { desde: closure.date, hasta: last.date },
+                        })}
+                      >
+                        <Megaphone aria-hidden="true" />
+                        {notice ? "Editar aviso" : "Crear aviso"}
+                      </Button>
+                    </div>
                   </li>
                 );
               })}
@@ -776,6 +907,58 @@ function ClosuresPage() {
           )}
         </CardContent>
       </Card>
+
+      {removal && (
+        <Dialog open onOpenChange={(open) => { if (!open) setRemoval(undefined); }}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>¿Qué hacemos con {removal.length === 1 ? "el aviso vinculado" : "los avisos vinculados"}?</DialogTitle>
+              <DialogDescription>
+                Se reabrirán las reservas {from === to ? "el" : "del"} {span}.
+                Si quitás un aviso, desaparece de todo el sitio, incluso si cubre otras fechas.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="max-h-48 space-y-2 overflow-auto">
+              {removal.map((notice) => (
+                <p key={notice._id} className="rounded-md bg-muted p-3 text-sm wrap-anywhere">
+                  {notice.message}
+                </p>
+              ))}
+            </div>
+            <DialogFooter className="flex-wrap">
+              <Button variant="ghost" onClick={() => setRemoval(undefined)}>Cancelar</Button>
+              <Button variant="outline" disabled={busy} onClick={() => removeDays("keep")}>
+                Quitar solo el cierre
+              </Button>
+              <Button variant="destructive" disabled={busy} onClick={() => removeDays("remove")}>
+                {removal.length === 1 ? "Quitar cierre y aviso" : "Quitar cierre y avisos"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {review.length > 0 && (
+        <Dialog open onOpenChange={(open) => { if (!open) setReview([]); }}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>¿Querés actualizar {review.length === 1 ? "el aviso" : "los avisos"}?</DialogTitle>
+              <DialogDescription>
+                El cambio en las reservas ya se guardó. El sitio sigue mostrando el mensaje anterior
+                hasta que lo edites o lo quites en Avisos.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setReview([])}>Más tarde</Button>
+              <Button onClick={() => void navigate({
+                to: "/admin/avisos", search: review.length === 1 ? { editar: review[0] } : {},
+              })}>
+                {review.length === 1 ? "Revisar aviso" : "Revisar avisos"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
 
       <Dialog
         open={askDiscard || leaving.status === "blocked"}
@@ -796,8 +979,7 @@ function ClosuresPage() {
               {isDirty && span && (existing
                 ? `Cambiaste el cierre del ${span} y todavía no lo guardaste.`
                 : `El cierre del ${span} todavía no está guardado.`)}
-              {leaving.status === "blocked" && noticeDirty &&
-                " Tenés cambios sin guardar en el aviso."}
+
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

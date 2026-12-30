@@ -24,6 +24,7 @@ type DateInputProps = Pick<
 > & {
   value: string;
   min?: string;
+  max?: string;
   onValueChange: (date: string) => void;
 };
 
@@ -31,6 +32,7 @@ type DateInputProps = Pick<
 export function DateInput({
   value,
   min,
+  max,
   onValueChange,
   onBlur,
   className,
@@ -45,6 +47,7 @@ export function DateInput({
 
   const selected = parseLocalDate(value) ?? undefined;
   const earliest = min ? parseLocalDate(min) ?? undefined : undefined;
+  const latest = max ? parseLocalDate(max) ?? undefined : undefined;
 
   return (
     <div className={cn("relative w-full", className)}>
@@ -70,7 +73,9 @@ export function DateInput({
               ? "Ingresá una fecha válida (dd/mm/aaaa)."
               : min && value && value < min
                 ? `Elegí una fecha a partir del ${formatShortDate(min)}.`
-                : "",
+                : max && value && value > max
+                  ? `Elegí una fecha hasta el ${formatShortDate(max)}.`
+                  : "",
           );
         }}
       />
@@ -90,7 +95,10 @@ export function DateInput({
               required
               selected={selected}
               defaultMonth={selected ?? earliest}
-              disabled={earliest && { before: earliest }}
+              disabled={[
+                ...(earliest ? [{ before: earliest }] : []),
+                ...(latest ? [{ after: latest }] : []),
+              ]}
               onSelect={(day) => {
                 setDraft(null);
                 onValueChange(toLocalISODate(day));

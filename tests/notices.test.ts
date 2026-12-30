@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  INDICATOR_LABEL_MAX_LENGTH,
   NOTICE_MESSAGE_MAX_LENGTH,
   NOTICE_SHORT_MAX_LENGTH,
   normalizeNotice,
@@ -18,6 +19,27 @@ const notice = (input: Partial<NoticeInput> = {}): NoticeInput => ({
 });
 
 describe("saving a notice", () => {
+  it("keeps a short, trimmed indicator within the notice's inclusive dates", () => {
+    const indicator = {
+      label: "  Horario especial  ",
+      color: "orange" as const,
+      startDate: "2026-12-04",
+      endDate: "2026-12-05",
+    };
+    const normalized = normalizeNotice(notice({ indicator }));
+    expect(normalized.indicator?.label).toBe("Horario especial");
+    expect(validateNotice(normalized, clock)).toBeUndefined();
+    const error = (patch: Partial<typeof indicator>) =>
+      validateNotice(normalizeNotice(notice({ indicator: { ...indicator, ...patch } })), clock)?.field;
+    expect(error({ label: "   " })).toBe("indicatorLabel");
+    expect(error({ label: "x".repeat(INDICATOR_LABEL_MAX_LENGTH + 1) })).toBe("indicatorLabel");
+    expect(error({ startDate: "2026-12-03" })).toBe("indicatorStart");
+    expect(error({ startDate: "2026-12-05" })).toBeUndefined();
+    expect(error({ startDate: "2026-12-05", endDate: "2026-12-04" })).toBe("indicatorEnd");
+    expect(error({ endDate: "2026-12-06" })).toBe("indicatorEnd");
+    expect(error({ endDate: "2026-12-04a" })).toBe("indicatorEnd");
+  });
+
   it("takes one from today on", () => {
     expect(validateNotice(notice(), clock)).toBeUndefined();
     expect(validateNotice(notice({ startDate: "2026-12-01", endDate: "2026-12-04" }), clock)).toBeUndefined();

@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { providerFields } from "./lib/integrationFields";
 import { profileValidator } from "./lib/restaurant";
 import { menuContentValidator } from "./lib/menu";
+import { noticeIndicatorValidator } from "./lib/notices";
 
 /** The two services a day can be booked for (see `src/lib/booking.ts`). */
 export const serviceValidator = v.union(v.literal("lunch"), v.literal("dinner"));
@@ -173,6 +174,13 @@ export default defineSchema({
     message: v.string(),
     /** Optional shorter version for the mobile banner. */
     shortMessage: v.optional(v.string()),
+    indicator: v.optional(noticeIndicatorValidator),
+    /** Set on the first edit and incremented on every subsequent notice save. */
+    version: v.optional(v.number()),
+    /** Increases on every linked closure change and survives staff review. */
+    closureRevision: v.optional(v.number()),
+    /** Set when linked days change, until staff have reviewed the announcement. */
+    closureChangedAt: v.optional(v.number()),
     /** First and last day it shows (`YYYY-MM-DD`, Argentina), both included. */
     startDate: v.string(),
     endDate: v.string(),
@@ -193,9 +201,13 @@ export default defineSchema({
     reason: closureReasonValidator,
     /** Internal note for the staff; never shown on the booking page. */
     note: v.optional(v.string()),
+    /** A single announcement can cover several saved days. Staff only. */
+    noticeId: v.optional(v.id("notices")),
     /** Clerk user id of whoever created it; informational only. */
     createdBy: v.string(),
-  }).index("by_org_and_date", ["orgId", "date"]),
+  })
+    .index("by_org_and_date", ["orgId", "date"])
+    .index("by_org_and_notice", ["orgId", "noticeId"]),
 
   /**
    * Bookings made on /reserva, confirmed on the spot, and those the staff add

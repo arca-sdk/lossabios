@@ -42,6 +42,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { ChristmasDecoration } from "@/components/christmas-decoration";
+import { NoticeIndicators } from "@/components/promo-banner";
 import { NavidadLink } from "@/components/promos/navidad-promo";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -656,6 +657,7 @@ function Menu() {
           >
             Menu
           </h1>
+          <NoticeIndicators />
           <Link
             to="/reserva"
             className="mx-auto mt-6 inline-flex items-center justify-center gap-2 rounded-full bg-[#7c6344] px-6 py-3 text-base font-bold text-[#f7f1e2] shadow-lg shadow-[#7c6344]/20 ring-1 ring-white/40 transition-all hover:-translate-y-0.5 hover:bg-[#5a4830] hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7c6344] sm:px-7 sm:py-3.5 sm:text-lg"

@@ -29,6 +29,7 @@ export interface BookingClosure {
 /** A closure as the staff see it, with its internal note. */
 export interface StaffClosure extends BookingClosure {
   note?: string;
+  noticeId?: string;
 }
 
 /** The most days one save closes or reopens: a long vacation fits. */
@@ -144,6 +145,7 @@ export function closableDays(from: string, to: string, legacySchedule = true): s
 /** Whether `a` and `b` close the same services, for the same reason and note. */
 export function sameClosure(a: StaffClosure, b: StaffClosure): boolean {
   return (
+    a.noticeId === b.noticeId &&
     a.reason === b.reason &&
     (a.note ?? "") === (b.note ?? "") &&
     a.services.length === b.services.length &&

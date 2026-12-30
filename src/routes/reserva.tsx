@@ -53,6 +53,7 @@ import {
   brandText,
 } from "@/components/booking-page";
 import { ReservationTimes } from "@/components/reservation-times";
+import { NoticeIndicators } from "@/components/promo-banner";
 import {
   CLOSED_WEEKDAYS,
   buildWhatsappUrl,
@@ -273,6 +274,7 @@ function Reserva() {
         >
           Reservá tu mesa
         </h1>
+        <NoticeIndicators />
         <p
           className={cn(
             "mx-auto mt-3 max-w-lg text-sm sm:text-base",

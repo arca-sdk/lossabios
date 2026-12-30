@@ -216,6 +216,186 @@ it("keeps the public menu and notices separate from additional restaurants", asy
   expect(await second.query(api.notices.list, { from: date })).toHaveLength(1);
 });
 
+const closure = {
+  from: "2026-12-28",
+  to: "2026-12-31",
+  reason: "vacation" as const,
+  services: ["lunch" as const, "dinner" as const],
+};
+const announcement = {
+  message: "Del lunes 28 al jueves 31 estamos cerrados por vacaciones.",
+  startDate: "2026-12-20",
+  endDate: closure.to,
+};
+
+it("links only matching saved days and keeps announcement details out of booking data", async () => {
+  const { t, primary, second } = setup();
+  await primary.mutation(api.bookingClosures.save, { ...closure, note: "Interno" });
+  const publish = () => primary.mutation(api.notices.save, { ...announcement, closure });
+  await expect(second.mutation(api.notices.save, { ...announcement, closure })).rejects.toThrow("cambió");
+  await expect(primary.mutation(api.notices.save, {
+    ...announcement, closure: { ...closure, reason: "closed" },
+  })).rejects.toThrow("cambió");
+  expect(await primary.query(api.notices.list, { from: date })).toEqual([]);
+  const id = await publish();
+  await expect(publish()).rejects.toThrow("ya tiene un aviso");
+  expect(await primary.query(api.notices.list, { from: date })).toHaveLength(1);
+  const staff = await primary.query(api.bookingClosures.list, { from: date });
+  expect(staff.map((day) => day.noticeId)).toEqual([id, id, id]);
+  expect(await t.query(api.bookingClosures.listUpcoming, { from: date })).toEqual(
+    ["2026-12-28", "2026-12-30", "2026-12-31"].map((date) => ({
+      date, reason: closure.reason, services: closure.services,
+    })),
+  );
+  expect(await t.query(api.notices.current, { from: closure.from })).toEqual([
+    { ...announcement, _id: id, display: "banner" },
+  ]);
+  await primary.mutation(api.notices.remove, { id });
+  const remaining = await primary.query(api.bookingClosures.list, { from: date });
+  expect(remaining).toHaveLength(3);
+  expect(remaining.every((day) => !day.noticeId && day.note === "Interno")).toBe(true);
+});
+
+it("moves a linked range atomically and waits for staff review before changing the message", async () => {
+  const { t, primary } = setup();
+  await primary.mutation(api.bookingClosures.save, closure);
+  const id = await primary.mutation(api.notices.save, { ...announcement, closure });
+  expect(await primary.mutation(api.bookingClosures.save, { ...closure, note: "Privado" }))
+    .toEqual({ review: [] });
+  const replace = { ...closure, note: "Privado", noticeId: id };
+  await primary.mutation(api.bookingClosures.save, { ...closure, from: "2027-01-04", to: "2027-01-04" });
+  await expect(primary.mutation(api.bookingClosures.save, {
+    ...closure, replace, from: "2027-01-01", to: "2027-01-04",
+  })).rejects.toThrow("otro cierre");
+  await expect(primary.mutation(api.bookingClosures.save, {
+    ...closure, replace: { ...replace, reason: "closed" }, to: "2027-01-03",
+  })).rejects.toThrow("cambió");
+  const move = { ...closure, replace, from: "2026-12-31", to: "2027-01-02" };
+  expect(await primary.mutation(api.bookingClosures.save, move)).toEqual({ review: [id] });
+  const staff = await primary.query(api.bookingClosures.list, { from: date });
+  expect(staff.map((d) => [d.date, d.noticeId])).toEqual([
+    ["2026-12-31", id], ["2027-01-01", id], ["2027-01-02", id], ["2027-01-04", undefined],
+  ]);
+  expect(await t.query(api.notices.current, { from: "2026-12-31" })).toEqual([
+    { ...announcement, _id: id, display: "banner" },
+  ]);
+  const [pending] = await primary.query(api.notices.list, { from: date });
+  expect(pending.closureChangedAt).toBeDefined();
+  await expect(primary.mutation(api.notices.save, { id, ...announcement })).rejects.toThrow("cambió");
+  const review = {
+    id, ...announcement, reviewedChange: pending.closureChangedAt, closureRevision: pending.closureRevision,
+  };
+  await primary.mutation(api.notices.save, { ...review, endDate: move.to, message: "Fechas nuevas" });
+  const [reviewed] = await primary.query(api.notices.list, { from: date });
+  expect(reviewed.closureChangedAt).toBeUndefined();
+  expect(reviewed.closureRevision).toBe(pending.closureRevision);
+  // Both a draft from before the move and a second concurrent review are stale.
+  await expect(primary.mutation(api.notices.save, { id, ...announcement })).rejects.toThrow("cambió");
+  await expect(primary.mutation(api.notices.save, review)).rejects.toThrow("cambió");
+  expect(await t.query(api.notices.current, { from: move.to })).toMatchObject([{ message: "Fechas nuevas" }]);
+  await primary.mutation(api.notices.save, {
+    id, ...announcement, version: reviewed.version, closureRevision: reviewed.closureRevision,
+    endDate: move.to, message: "Actualizado",
+  });
+  expect(await t.query(api.notices.current, { from: move.to })).toMatchObject([{ message: "Actualizado" }]);
+});
+
+it("protects a notice already awaiting review before closure revisions existed", async () => {
+  const { t, primary } = setup();
+  const id = await primary.mutation(api.notices.save, announcement);
+  await t.run((ctx) => ctx.db.patch(id, { closureChangedAt: 100 }));
+  await primary.mutation(api.notices.save, { id, ...announcement, reviewedChange: 100, message: "Revisado" });
+  await expect(primary.mutation(api.notices.save, { id, ...announcement })).rejects.toThrow("cambió");
+});
+
+it("invalidates an open review when another day is removed even within the same millisecond", async () => {
+  const { primary } = setup();
+  await primary.mutation(api.bookingClosures.save, closure);
+  const id = await primary.mutation(api.notices.save, { ...announcement, closure });
+  await primary.mutation(api.bookingClosures.save, { ...closure, reason: "closed" });
+  const [first] = await primary.query(api.notices.list, { from: date });
+  await primary.mutation(api.bookingClosures.remove, {
+    from: closure.to, to: closure.to, notices: { ids: [id], action: "keep" },
+  });
+  await expect(primary.mutation(api.notices.save, {
+    id, ...announcement, reviewedChange: first.closureChangedAt, closureRevision: first.closureRevision,
+  })).rejects.toMatchObject({ data: { kind: "conflict", message: expect.stringContaining("El cierre cambió") } });
+});
+
+it("requires the exact removal decision and keeps other days closed on a partial removal", async () => {
+  const { primary, second } = setup();
+  await primary.mutation(api.bookingClosures.save, closure);
+  const id = await primary.mutation(api.notices.save, { ...announcement, closure });
+  const unrelated = await primary.mutation(api.notices.save, { ...announcement, message: "Otra cosa" });
+  const one = { from: closure.to, to: closure.to };
+  await expect(primary.mutation(api.bookingClosures.remove, one)).rejects.toThrow("cambiaron");
+  await expect(primary.mutation(api.bookingClosures.remove, {
+    ...one, notices: { ids: [unrelated], action: "remove" },
+  })).rejects.toThrow("cambiaron");
+  await expect(second.mutation(api.bookingClosures.remove, {
+    ...one, notices: { ids: [id], action: "remove" },
+  })).rejects.toThrow("cambiaron");
+  expect(await primary.query(api.bookingClosures.list, { from: date })).toHaveLength(3);
+  await primary.mutation(api.bookingClosures.remove, {
+    ...one, notices: { ids: [id], action: "keep" },
+  });
+  const saved = await primary.query(api.notices.list, { from: date });
+  expect(saved.find((notice) => notice._id === id)?.closureChangedAt).toBeDefined();
+  await primary.mutation(api.bookingClosures.remove, {
+    from: closure.from, to: closure.from, notices: { ids: [id], action: "remove" },
+  });
+  const remaining = await primary.query(api.bookingClosures.list, { from: date });
+  expect(remaining).toHaveLength(1);
+  expect(remaining[0].date).toBe("2026-12-30");
+  expect(remaining[0].noticeId).toBeUndefined();
+  expect(await primary.query(api.notices.list, { from: date })).toMatchObject([{ _id: unrelated }]);
+});
+
+it("rejects stale notice edits without a closure, including two saves in the same millisecond", async () => {
+  const { t, primary } = setup();
+  const colleague = t.withIdentity({ subject: "user_2", o: { id: "org_1", rol: "member" } });
+  const id = await primary.mutation(api.notices.save, announcement);
+  const read = async () => (await primary.query(api.notices.list, { from: date }))[0];
+  // An existing notice with no version is safe to edit once, even from an older client.
+  await colleague.mutation(api.notices.save, { id, ...announcement, message: "Nuevo horario" });
+  await expect(primary.mutation(api.notices.save, { id, ...announcement })).rejects.toThrow("El aviso cambió");
+  const saved = await read();
+  expect(saved.message).toBe("Nuevo horario");
+  const edit = { id, ...announcement, version: saved.version };
+  await primary.mutation(api.notices.save, { ...edit, message: "Horario confirmado" });
+  await expect(colleague.mutation(api.notices.save, edit)).rejects.toThrow("El aviso cambió");
+  expect(saved.version).toBe(1);
+  expect((await read()).version).toBe(2);
+  expect(await t.query(api.notices.current, { from: closure.from })).toEqual([
+    { _id: id, ...announcement, display: "banner", message: "Horario confirmado" },
+  ]);
+});
+
+it("stores, edits and explicitly removes a restaurant's optional notice indicator", async () => {
+  const { t, primary, second } = setup();
+  const notice = { message: "Cerrados por vacaciones.", startDate: date, endDate: "2027-01-05" };
+  const indicator = {
+    label: "Vacaciones",
+    color: "red" as const,
+    startDate: "2026-12-28",
+    endDate: notice.endDate,
+  };
+  const id = await primary.mutation(api.notices.save, {
+    ...notice, indicator: { ...indicator, label: "  Vacaciones " },
+  });
+  const current = () => t.query(api.notices.current, { from: indicator.startDate });
+  expect(await current()).toEqual([{ _id: id, ...notice, display: "banner", indicator }]);
+  await expect(second.mutation(api.notices.save, { ...notice, id, indicator: null })).rejects.toThrow();
+  await expect(primary.mutation(api.notices.save, {
+    ...notice, id, indicator: { ...indicator, startDate: "2026-12-01" },
+  })).rejects.toThrow(/fechas del aviso/);
+  await primary.mutation(api.notices.save, { ...notice, id, display: "popup" });
+  expect(await current()).toMatchObject([{ display: "popup", indicator }]);
+  await primary.mutation(api.notices.save, { ...notice, id, version: 1, indicator: null });
+  expect(await current()).toEqual([{ _id: id, ...notice, display: "popup" }]);
+  expect((await primary.query(api.notices.list, { from: date }))[0].indicator).toBeUndefined();
+});
+
 it("upgrades an existing notice to a popup for its inclusive dates, independently of booking closures", async () => {
   const { t, primary, second } = setup();
   const notice = {
@@ -235,10 +415,10 @@ it("upgrades an existing notice to a popup for its inclusive dates, independentl
   expect(await current("2027-01-06")).toEqual([]);
   expect(await t.query(api.bookingClosures.listUpcoming, { from: notice.startDate })).toEqual([]);
 
-  // Editors that predate the new field leave the display intact.
-  await primary.mutation(api.notices.save, { id, ...notice });
+  // Omitting the display leaves it intact.
+  await primary.mutation(api.notices.save, { id, ...notice, version: 1 });
   expect(await primary.query(api.notices.list, { from: notice.startDate })).toMatchObject([{ display: "popup" }]);
-  await primary.mutation(api.notices.save, { id, ...notice, display: "banner" });
+  await primary.mutation(api.notices.save, { id, ...notice, version: 2, display: "banner" });
   expect(await current(notice.startDate)).toEqual([{ _id: id, ...notice, display: "banner" }]);
 });
 

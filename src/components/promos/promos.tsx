@@ -6,6 +6,7 @@ import {
 } from "../../../convex/lib/christmasPickup";
 import { addDays } from "../../../convex/lib/reservationRules";
 import type { Doc } from "../../../convex/_generated/dataModel";
+import type { NoticeIndicator } from "../../../convex/lib/notices";
 import { endOfDay, endOfToday, startOfDay } from "../../lib/restaurant-day";
 import { NavidadPromo } from "./navidad-promo";
 import { NoticePromo } from "./notice-promo";
@@ -25,6 +26,12 @@ type Schedule = {
   endsAt?: Date;
   /** Pages (by pathname) that don't show it, e.g. the one it links to. */
   hiddenOn?: (pathname: string) => boolean;
+  /** Only shown after dismissal, during its own inclusive window. */
+  indicator?: Pick<NoticeIndicator, "label" | "color"> & {
+    message: string;
+    startsAt: Date;
+    endsAt: Date;
+  };
 };
 
 export type BannerPromo = Schedule & {
@@ -79,7 +86,7 @@ export const PROMOS: Promo[] = [
 /** What the public pages get of a notice (`notices.current`). */
 export type Notice = Pick<
   Doc<"notices">,
-  "_id" | "display" | "message" | "shortMessage" | "startDate" | "endDate"
+  "_id" | "display" | "message" | "shortMessage" | "startDate" | "endDate" | "indicator"
 >;
 
 /**
@@ -89,11 +96,19 @@ export type Notice = Pick<
 export function noticePromo(notice: Notice): Promo {
   const endsAt = endOfDay(notice.endDate);
   const startsAt = startOfDay(notice.startDate);
+  const indicator = notice.indicator && {
+    label: notice.indicator.label,
+    color: notice.indicator.color,
+    message: notice.message,
+    startsAt: startOfDay(notice.indicator.startDate),
+    endsAt: endOfDay(notice.indicator.endDate),
+  };
   if (notice.display === "popup") {
     return {
       id: `aviso_popup_${notice._id}`,
       display: "popup",
       message: notice.message,
+      indicator,
       dismissUntil: endOfToday,
       startsAt,
       endsAt,
@@ -101,6 +116,7 @@ export function noticePromo(notice: Notice): Promo {
   }
   return {
     id: `aviso_${notice._id}`,
+    indicator,
     dismissUntil: () => endsAt,
     startsAt,
     endsAt,

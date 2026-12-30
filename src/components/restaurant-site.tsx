@@ -25,7 +25,7 @@ import {
   NAME_MAX_LENGTH,
   NOTES_MAX_LENGTH,
 } from "../../convex/lib/reservationRules";
-import { PromoBanner } from "@/components/promo-banner";
+import { NoticeIndicators, PromoBanner } from "@/components/promo-banner";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { COUNTRY_RESTRICTION_GUEST } from "@/lib/whatsapp-messages";
@@ -55,39 +55,41 @@ export function RestaurantSite({ address, vista }: { address: Address; vista?: V
   ];
   return (
     <div className="min-h-dvh bg-[#f7f6f2] text-stone-900" key={slug}>
-      <PromoBanner slug={slug} />
-      <header
-        className="px-5 pt-12 pb-16 text-center text-white"
-        style={{ background: `linear-gradient(#0008,#0009), ${site.color}` }}
-      >
-        {site.logo ? (
-          <img
-            src={site.logo}
-            referrerPolicy="no-referrer"
-            alt=""
-            className="mx-auto size-24 rounded-full bg-white object-contain p-1"
-          />
-        ) : (
-          <Store className="mx-auto size-9" />
-        )}
-        <h1 className="mt-4 text-4xl font-semibold tracking-tight wrap-anywhere">{site.name}</h1>
-        {site.description && (
-          <p className="mx-auto mt-3 max-w-lg text-base text-white/90">{site.description}</p>
-        )}
-        <div className="mt-5 flex flex-wrap justify-center gap-4 text-sm">
-          <a
-            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(site.address)}`}
-            className="inline-flex items-center gap-1.5 underline-offset-4 hover:underline"
-          >
-            <MapPin className="size-4" />
-            {site.address}
-          </a>
-          <a className="inline-flex items-center gap-1.5" href={`https://wa.me/${site.whatsapp}`}>
-            <MessageCircle className="size-4" />
-            WhatsApp
-          </a>
-        </div>
-      </header>
+      <PromoBanner slug={slug}>
+        <header
+          className="px-5 pt-12 pb-16 text-center text-white"
+          style={{ background: `linear-gradient(#0008,#0009), ${site.color}` }}
+        >
+          {site.logo ? (
+            <img
+              src={site.logo}
+              referrerPolicy="no-referrer"
+              alt=""
+              className="mx-auto size-24 rounded-full bg-white object-contain p-1"
+            />
+          ) : (
+            <Store className="mx-auto size-9" />
+          )}
+          <h1 className="mt-4 text-4xl font-semibold tracking-tight wrap-anywhere">{site.name}</h1>
+          <NoticeIndicators />
+          {site.description && (
+            <p className="mx-auto mt-3 max-w-lg text-base text-white/90">{site.description}</p>
+          )}
+          <div className="mt-5 flex flex-wrap justify-center gap-4 text-sm">
+            <a
+              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(site.address)}`}
+              className="inline-flex items-center gap-1.5 underline-offset-4 hover:underline"
+            >
+              <MapPin className="size-4" />
+              {site.address}
+            </a>
+            <a className="inline-flex items-center gap-1.5" href={`https://wa.me/${site.whatsapp}`}>
+              <MessageCircle className="size-4" />
+              WhatsApp
+            </a>
+          </div>
+        </header>
+      </PromoBanner>
       <main className="mx-auto -mt-7 max-w-3xl space-y-6 px-4 pb-16">
         <nav className="mx-auto flex w-fit rounded-full border bg-white p-1.5 shadow-sm">
           {links.map((item) => (

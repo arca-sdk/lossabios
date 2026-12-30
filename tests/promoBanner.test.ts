@@ -3,7 +3,8 @@ import { createElement, type ComponentProps } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { PromoBanner } from "../src/components/promo-banner";
+import { NoticeIndicators, PromoBanner } from "../src/components/promo-banner";
+import type { NoticeIndicator } from "../convex/lib/notices";
 
 const notice = {
   _id: "lunch",
@@ -21,7 +22,15 @@ const vacation = {
   display: "popup",
 };
 
-let notices: (typeof notice & { display?: string; shortMessage?: string })[] | undefined;
+const indicator: NoticeIndicator = {
+  label: "Cerrado por vacaciones",
+  color: "red",
+  startDate: vacation.startDate,
+  endDate: vacation.endDate,
+};
+const page = () => createElement(PromoBanner, {}, createElement("header", {}, createElement(NoticeIndicators)));
+
+let notices: (typeof notice & { display?: string; shortMessage?: string; indicator?: NoticeIndicator })[] | undefined;
 let pathname: string;
 vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({ data: notices }) }));
 vi.mock("@convex-dev/react-query", () => ({ convexQuery: vi.fn() }));
@@ -163,4 +172,74 @@ it("removes an open popup when its notice changes or expires", () => {
   expect(screen.getByRole("dialog")).toBeTruthy();
   act(() => vi.advanceTimersByTime(1000));
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("reopens a dismissed popup from the header across visits without resetting its cookie", () => {
+  vi.setSystemTime(new Date("2026-12-28T12:00:00-03:00"));
+  notices = [{ ...vacation, indicator }];
+  const view = render(page());
+  expect(screen.queryByRole("button", { name: /Ver aviso/, hidden: true })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  const button = screen.getByRole("button", { name: /Cerrado por vacaciones/ });
+  expect(button.closest("header")).toBeTruthy();
+  const cookie = document.cookie;
+  fireEvent.click(button);
+  expect(screen.getByRole("dialog", { description: vacation.message })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Entendido" }));
+  expect(document.cookie).toBe(cookie);
+  view.unmount();
+
+  pathname = "/reserva";
+  const next = render(page());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Ver aviso/ }));
+  notices = [{ ...vacation, message: "Reabrimos el miércoles.", indicator }];
+  next.rerender(page());
+  expect(screen.getByRole("dialog", { description: "Reabrimos el miércoles." })).toBeTruthy();
+  notices = [];
+  next.rerender(page());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Ver aviso/ })).toBeNull();
+});
+
+it("starts and expires the indicator at Argentina midnight even when the banner was closed early", () => {
+  vi.setSystemTime(new Date("2026-12-27T23:59:59-03:00"));
+  notices = [{
+    ...vacation,
+    display: "banner",
+    startDate: "2026-12-20",
+    indicator: { ...indicator, endDate: "2026-12-28" },
+  }];
+  render(page());
+  fireEvent.click(screen.getByRole("button", { name: /Cerrar aviso/ }));
+  expect(screen.queryByRole("button", { name: /Ver aviso/ })).toBeNull();
+  act(() => vi.advanceTimersByTime(1000));
+  fireEvent.click(screen.getByRole("button", { name: /Ver aviso/ }));
+  expect(screen.getByRole("dialog", { description: vacation.message })).toBeTruthy();
+  act(() => vi.advanceTimersByTime(86_400_000));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Ver aviso/ })).toBeNull();
+  expect(screen.queryByRole("region")).toBeNull();
+});
+
+it("opens only the chosen notice after a combined popup and follows indicator edits", () => {
+  vi.setSystemTime(new Date("2026-12-29T12:00:00-03:00"));
+  notices = [
+    { ...vacation, indicator },
+    { ...vacation, _id: "special", message: "Nuevo menú disponible." },
+  ];
+  const view = render(page());
+  fireEvent.click(screen.getByRole("button", { name: "Entendido" }));
+  expect(screen.getAllByRole("button", { name: /Ver aviso/ })).toHaveLength(1);
+  notices = [notices[0], {
+    ...notices[1],
+    indicator: { ...indicator, label: "Menú de verano", color: "green" },
+  }];
+  view.rerender(page());
+  fireEvent.click(screen.getByRole("button", { name: /Menú de verano/ }));
+  expect(screen.getByRole("dialog", { description: "Nuevo menú disponible." })).toBeTruthy();
+  notices = [notices[0], { ...notices[1], indicator: undefined }];
+  view.rerender(page());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("button", { name: /Cerrado por vacaciones/ })).toBeTruthy();
 });
