@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createElement, type ComponentType } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { BookingClosure } from "../src/lib/booking-closures";
@@ -140,6 +140,7 @@ it("waits for January 4 availability and hides both services through the vacatio
   view.rerender(createElement(Reserva));
   expect(screen.queryByRole("radio")).toBeNull();
   expect(confirm.disabled).toBe(true);
+  expect(screen.getByRole("link", { name: "Consultá por WhatsApp" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
   expect(refetch).toHaveBeenCalledOnce();
   isError = false;
@@ -152,6 +153,30 @@ it("waits for January 4 availability and hides both services through the vacatio
   expect(screen.queryByRole("radio")).toBeNull();
   expect(confirm.disabled).toBe(true);
   await pickDay("6");
+  expect(screen.getAllByRole("radio")).toHaveLength(12);
+  expect(confirm.disabled).toBe(false);
+});
+
+it("offers a date-specific WhatsApp inquiry when availability stalls and accepts a late result", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2027-01-01T12:00:00-03:00"));
+  closures = undefined;
+  const view = render(createElement(Reserva));
+  fireEvent.click(screen.getByLabelText("Fecha"));
+  fireEvent.click(screen.getByText("4"));
+  const confirm = screen.getByRole<HTMLButtonElement>("button", { name: "Confirmar reserva" });
+  const inquiry = { name: "Consultá por WhatsApp" };
+  act(() => vi.advanceTimersByTime(14_999));
+  expect(screen.queryByRole("link", inquiry)).toBeNull();
+  act(() => vi.advanceTimersByTime(1));
+  const link = screen.getByRole<HTMLAnchorElement>("link", inquiry);
+  expect(new URL(link.href).searchParams.get("text")).toContain("lunes 04/01/2027");
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(confirm.disabled).toBe(true);
+
+  closures = [];
+  view.rerender(createElement(Reserva));
+  expect(screen.queryByRole("link", inquiry)).toBeNull();
   expect(screen.getAllByRole("radio")).toHaveLength(12);
   expect(confirm.disabled).toBe(false);
 });

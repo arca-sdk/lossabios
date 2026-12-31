@@ -51,8 +51,9 @@ WhatsApp confirmation is sent from the restaurant's own number
 through [YCloud](https://www.ycloud.com) (WhatsApp Business App Coexistence,
 so the number keeps working in the WhatsApp Business app on the phone).
 Once a date is selected, the form waits for availability before offering
-times. If the check fails, the guest can retry. The server checks the
-service again when saving the booking.
+times. After 15 seconds guests can ask about that date on WhatsApp while
+the check continues. If the check fails, they can retry or use the same
+link. The server checks the service again when saving the booking.
 
 ```
 form ──► reservations.create (Convex mutation: validate incl. /admin closures, rate-limit, save)
