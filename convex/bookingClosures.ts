@@ -1,13 +1,21 @@
 import { publicOrg } from "./restaurants";
 import { ConvexError, v } from "convex/values";
 import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
-import { MAX_CLOSURE_DAYS, closableDays, daysInSpan, sameClosure, sharedClosure } from "../src/lib/booking-closures";
+import {
+  MAX_CLOSURE_DAYS,
+  closableDays,
+  daysInSpan,
+  groupClosures,
+  sameClosure,
+  sharedClosure,
+} from "../src/lib/booking-closures";
 import { mutation, query, type QueryCtx } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
 import { closureReasonValidator, serviceValidator } from "./schema";
 import { MAX_UPCOMING_CLOSURES } from "./lib/upcoming";
 import { publicClosures } from "./lib/siteContent";
 import { deleteNotice, linkedNotices, markClosureChanged } from "./lib/closureNotices";
-import { restaurantNow } from "./lib/reservationRules";
+import { addDays, restaurantNow } from "./lib/reservationRules";
 
 const MAX_NOTE_LENGTH = 200;
 const ISO_DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
@@ -34,17 +42,28 @@ export const listUpcoming = query({
 });
 
 /**
- * The staff's view of the same closures, note included: in Cierres, and the
- * private events among the upcoming bookings.
+ * Staff need the whole range for editing and drafting notices, even after
+ * the first day has passed. Keep the full upcoming quota for reservations.
  */
 export const list = query({
   args: { from: v.string() },
   handler: async (ctx, { from }) => {
     const orgId = await requireOrgId(ctx);
-    return await ctx.db
-      .query("bookingClosures")
-      .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", from))
-      .take(MAX_UPCOMING_CLOSURES);
+    const earliest = addDays(from, 1 - MAX_CLOSURE_DAYS);
+    const [past, upcoming] = await Promise.all([
+      ctx.db.query("bookingClosures")
+        .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", earliest).lt("date", from))
+        .take(MAX_CLOSURE_DAYS - 1),
+      ctx.db.query("bookingClosures")
+        .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", from))
+        .take(MAX_UPCOMING_CLOSURES),
+    ]);
+    if (!past.length || !upcoming.length) return upcoming;
+    // Group before filtering so a closed Tuesday doesn't split a vacation.
+    const primary = orgId === (await restaurantOrgId(ctx));
+    return groupClosures([...past, ...upcoming], primary)
+      .filter((run) => run[run.length - 1].date >= from)
+      .flat();
   },
 });
 
@@ -84,6 +103,15 @@ export function closuresBetween({ db }: QueryCtx, orgId: string, from: string, t
     .take(MAX_CLOSURE_DAYS);
 }
 
+/** A backdated selection must not overwrite or remove a finished closure hidden from staff. */
+function checkPastClosures(rows: Doc<"bookingClosures">[], today: string, primary: boolean) {
+  if (!rows.length || rows[0].date >= today) return;
+  const runs = groupClosures(rows, primary);
+  if (runs.some((run) => run[run.length - 1].date < today)) {
+    throw new ConvexError("Hay otro cierre que ya terminó en esas fechas. Revisá la fecha de inicio.");
+  }
+}
+
 /**
  * Closes `services` on every day from `from` to `to` (both included; one
  * day is `from === to`). Only Los Sabios skips Tuesdays. Each day gets its
@@ -116,6 +144,10 @@ export const save = mutation({
     if (days.length === 0) {
       throw new ConvexError("Esos días el restaurante ya está cerrado.");
     }
+    const today = restaurantNow().date;
+    if (days[days.length - 1] < today) {
+      throw new ConvexError("Elegí un cierre que incluya hoy o algún día futuro.");
+    }
     const services = [...new Set(args.services)];
     if (services.length === 0) {
       throw new Error("Elegí al menos un servicio.");
@@ -125,23 +157,20 @@ export const save = mutation({
       throw new Error(`La nota puede tener hasta ${MAX_NOTE_LENGTH} caracteres.`);
     }
 
-    const existing = new Map(
-      (await closuresBetween(ctx, orgId, args.from, args.to)).map((c) => [c.date, c]),
-    );
+    const rows = await closuresBetween(ctx, orgId, args.from, args.to);
+    const existing = new Map(rows.map((c) => [c.date, c]));
     const { replace } = args;
-    let affected = [...existing.values()].filter((day) =>
+    let affected = rows.filter((day) =>
       !sameClosure(day, { ...day, services, reason: args.reason }),
     );
     if (replace) {
       checkSpan(replace.from, replace.to);
-      const today = restaurantNow().date;
       const original = await closuresBetween(ctx, orgId, replace.from, replace.to);
       const previous = sharedClosure(closableDays(replace.from, replace.to, primary), original);
       if (
         !previous ||
         !sameClosure(previous, { ...replace, date: replace.from }) ||
-        replace.from < today ||
-        args.from < today
+        original[original.length - 1].date < today
       ) {
         throw new ConvexError("El cierre cambió. Volvé a elegirlo antes de moverlo.");
       }
@@ -152,6 +181,8 @@ export const save = mutation({
       for (const day of original) {
         if (!days.includes(day.date)) await ctx.db.delete(day._id);
       }
+    } else {
+      checkPastClosures(rows, today, primary);
     }
     for (const date of days) {
       const closure = existing.get(date);
@@ -192,6 +223,8 @@ export const remove = mutation({
     const orgId = await requireOrgId(ctx);
     checkSpan(from, to);
     const days = await closuresBetween(ctx, orgId, from, to);
+    const today = restaurantNow().date;
+    if (from < today) checkPastClosures(days, today, orgId === (await restaurantOrgId(ctx)));
     const linked = await linkedNotices(ctx, orgId, days);
     // Never remove an announcement the staff didn't see in the confirmation.
     const confirmed = new Set(notices?.ids);

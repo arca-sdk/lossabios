@@ -292,6 +292,12 @@ an existing closure. Vacation drafts start as popups and other drafts
 start as banners. The draft uses the dates, service and reason only.
 Staff must publish it explicitly. Canceling leaves the closure in place.
 
+For an ongoing vacation, **Varios días** and **Cambiar fechas** accept
+the actual start date, including a past date. The range must still cover
+today or a future service and fit within 90 calendar days. **Cierres**
+and **Avisos** keep the full date range until it ends. The booking page
+and upcoming reservations only show today and later dates.
+
 **Avisos** also supports independent announcements. Publishing from a
 closure links that notice to its saved days. Overlapping dates alone
 never create a link. A change to the dates, reason or service flags the

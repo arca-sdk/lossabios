@@ -61,7 +61,7 @@ import {
 } from "@/lib/booking-closures";
 import { useRestaurantToday } from "@/lib/restaurant-day";
 import { api } from "../../convex/_generated/api";
-import { parseISODate } from "../../convex/lib/reservationRules";
+import { addDays, parseISODate } from "../../convex/lib/reservationRules";
 
 export const Route = createFileRoute("/admin/_authed/_admin/cierres")({
   // `?dia=YYYY-MM-DD` opens that date in the form: Reservas links each
@@ -173,7 +173,7 @@ const blockNavigation = () => true;
 function ClosuresPage() {
   const { isPrimary, initialPage } = Route.useRouteContext();
   const today = useRestaurantToday();
-  const firstBookableDay = useMemo(() => parseLocalDate(today), [today]);
+  const earliestStart = addDays(today, 1 - MAX_CLOSURE_DAYS);
 
   // Wait for Convex to have the Clerk token: asked before, `list` would
   // fail as signed out. "skip", not React Query's `enabled`: the Convex
@@ -469,6 +469,10 @@ function ClosuresPage() {
   // replaces.
   const replaced = existing ? 0 : picked.length;
 
+  // An ongoing range can start in the past. Once a past start is picked,
+  // its other endpoint must be today or later.
+  const pickingEnd = from !== undefined && to === undefined;
+  const firstSelectable = mode === "day" || (pickingEnd && from < today) ? today : earliestStart;
   const calendarProps = {
     locale: es,
     month,
@@ -477,7 +481,7 @@ function ClosuresPage() {
     // and saving would overwrite its closure.
     disabled: (day: Date) =>
       isPlaceholderData || closures === undefined ||
-      (firstBookableDay !== null && day < firstBookableDay) ||
+      toLocalISODate(day) < firstSelectable ||
       (isPrimary && CLOSED_WEEKDAYS.has(day.getDay())),
     modifiers: { closed: closedDates },
     modifiersClassNames: {
@@ -522,9 +526,9 @@ function ClosuresPage() {
             {tooLong
               ? `Se pueden cerrar hasta ${MAX_CLOSURE_DAYS} días de una vez. Tocá otra fecha para empezar de nuevo.`
               : mode === "range" && !from
-                ? "Tocá el primer día y después el último. Las fechas en rojo ya tienen un cierre."
+                ? "Tocá el primer día y después el último. Si el cierre ya empezó, elegí la fecha real de inicio."
                 : mode === "range" && !to
-                  ? "Ahora tocá el último día."
+                  ? "Ahora tocá el último día, de hoy en adelante."
                   : existing
                     ? days.length > 1
                       ? "Estos días ya tienen este cierre. Cambialo o quitalo para volver a tomar reservas."
@@ -602,16 +606,17 @@ function ClosuresPage() {
                       <div className="grid gap-3 sm:grid-cols-2">
                         <Field>
                           <FieldLabel htmlFor="move-from">Nueva fecha de inicio</FieldLabel>
-                          <DateInput id="move-from" required min={today} value={moving.from}
+                          <DateInput id="move-from" required min={earliestStart} value={moving.from}
                             onValueChange={(date) => setMoving({ ...moving, from: date })} />
                         </Field>
                         <Field>
                           <FieldLabel htmlFor="move-to">Nueva fecha de fin</FieldLabel>
-                          <DateInput id="move-to" required min={moving.from || today} value={moving.to}
+                          <DateInput id="move-to" required min={moving.from > today ? moving.from : today} value={moving.to}
                             onValueChange={(date) => setMoving({ ...moving, to: date })} />
                         </Field>
                       </div>
                       <FieldDescription>
+                        Si el cierre ya empezó, podés indicar la fecha real de inicio.{" "}
                         Al guardar, los días que queden fuera del nuevo período vuelven a aceptar reservas.
                         {isPrimary && " Los martes siguen cerrados."}
                       </FieldDescription>
