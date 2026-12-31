@@ -292,11 +292,20 @@ an existing closure. Vacation drafts start as popups and other drafts
 start as banners. The draft uses the dates, service and reason only.
 Staff must publish it explicitly. Canceling leaves the closure in place.
 
+Selecting part of a saved closure edits just those days. **Editar cierre
+completo** expands the selection to the full period. **Cambiar estas
+fechas por otras** below the note lets staff replace the selected dates
+and see which days will return to regular hours before saving.
+
 For an ongoing vacation, **Varios días** and **Cambiar fechas** accept
 the actual start date, including a past date. The range must still cover
-today or a future service and fit within 90 calendar days. **Cierres**
-and **Avisos** keep the full date range until it ends. The booking page
-and upcoming reservations only show today and later dates.
+today or a future date and fit within 90 calendar days. At Los Sabios,
+staff can select a Tuesday as either endpoint or as a single day.
+**Cierres** and **Avisos** keep the inclusive dates through the last day.
+The **Reservas** preview and the guest booking form show both dates,
+even when guests choose a day partway through an ongoing closure.
+Tuesdays stay closed for reservations even after a closure is removed.
+Bookable dates and upcoming reservations still start today.
 
 **Avisos** also supports independent announcements. Publishing from a
 closure links that notice to its saved days. Overlapping dates alone

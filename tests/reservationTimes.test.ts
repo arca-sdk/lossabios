@@ -110,6 +110,20 @@ it("shows one notice for a full-day event and keeps past times disabled on other
   expect(time("12:30").disabled).toBe(false);
 });
 
+it("shows the whole vacation when a guest chooses a day in the middle of it", async () => {
+  vi.setSystemTime(new Date("2027-01-14T12:00:00-03:00"));
+  closures = [{
+    date: "2027-01-15", reason: "vacation", services: ["lunch", "dinner"],
+    range: { from: "2027-01-11", to: "2027-01-19" },
+  }];
+  render(createElement(Reserva));
+  await pickDay("15");
+  expect(screen.getByText("Del lunes 11/01 al martes 19/01 el restaurante está cerrado por vacaciones.")).toBeTruthy();
+  expect(screen.queryByRole("radio")).toBeNull();
+  await pickDay("20");
+  expect(screen.getAllByRole("radio")).toHaveLength(12);
+});
+
 it("clears a future selection when it has already started on the new date", async () => {
   render(createElement(Reserva));
   await pickDay("21");

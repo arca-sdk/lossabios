@@ -3,6 +3,7 @@ import {
   MAX_CLOSURE_DAYS,
   closableDays,
   closedSlotMessage,
+  closureForEdit,
   closureNotice,
   daysInSpan,
   findClosure,
@@ -62,6 +63,18 @@ describe("findClosure", () => {
 });
 
 describe("closureNotice", () => {
+  it("includes both endpoints for partial closures and keeps WhatsApp inquiries specific to the selected day", () => {
+    const lunch = {
+      ...sundayLunch, date: "2027-01-15", range: { from: "2027-01-11", to: "2027-01-19" },
+    };
+    expect(text({ ...lunch, reason: "private_event" })).toBe(
+      "Del lunes 11/01 al martes 19/01 no ofrecemos almuerzo por un evento privado. " +
+        "Podés reservar para la cena los días de atención.",
+    );
+    expect(text(lunch)).toContain("Del lunes 11/01 al martes 19/01 ya tenemos el salón casi completo para el almuerzo.");
+    expect(text(lunch)).toContain("para almorzar el viernes 15/01.");
+  });
+
   it("sends a nearly full service to WhatsApp and the other to the form", () => {
     expect(text(sundayLunch)).toBe(
       "Para el almuerzo del domingo 18/10 ya tenemos el salón casi completo. " +
@@ -156,7 +169,7 @@ describe("daysInSpan", () => {
 });
 
 describe("closableDays", () => {
-  it("lists every day of the range but the Tuesdays", () => {
+  it("skips a regularly closed Tuesday inside the range", () => {
     expect(closableDays("2026-12-21", "2026-12-27")).toEqual([
       "2026-12-21",
       "2026-12-23",
@@ -176,30 +189,35 @@ describe("closableDays", () => {
     ]);
   });
 
-  it("is one day for a one-day range, none for a Tuesday", () => {
+  it("keeps an explicitly selected Tuesday as either endpoint or a single day", () => {
     expect(closableDays("2026-12-24", "2026-12-24")).toEqual(["2026-12-24"]);
-    expect(closableDays("2026-12-22", "2026-12-22")).toEqual([]);
+    expect(closableDays("2026-12-22", "2026-12-22")).toEqual(["2026-12-22"]);
+    expect(closableDays("2026-12-21", "2026-12-22")).toEqual(["2026-12-21", "2026-12-22"]);
+    expect(closableDays("2026-12-22", "2026-12-23")).toEqual(["2026-12-22", "2026-12-23"]);
   });
 });
 
 describe("sharedClosure", () => {
-  const days = ["2026-12-21", "2026-12-23"];
+  const from = "2026-12-21";
+  const to = "2026-12-23";
 
   it("is the closure every day has", () => {
     const closures = [vacation("2026-12-21"), vacation("2026-12-23")];
-    expect(sharedClosure(days, closures)).toBe(closures[0]);
+    expect(sharedClosure(from, to, closures)).toBe(closures[0]);
+    expect(sharedClosure(from, to, closures, false)).toBeUndefined();
+    expect(sharedClosure(from, "2026-12-22", closures)).toBeUndefined();
   });
 
   it("is none when a day has no closure, or another one", () => {
-    expect(sharedClosure(days, [vacation("2026-12-21")])).toBeUndefined();
+    expect(sharedClosure(from, to, [vacation("2026-12-21")])).toBeUndefined();
     expect(
-      sharedClosure(days, [
+      sharedClosure(from, to, [
         vacation("2026-12-21"),
         { ...vacation("2026-12-23"), services: ["dinner"] },
       ]),
     ).toBeUndefined();
     expect(
-      sharedClosure(days, [
+      sharedClosure(from, to, [
         vacation("2026-12-21"),
         vacation("2026-12-23", "Arreglos en la cocina"),
       ]),
@@ -208,11 +226,36 @@ describe("sharedClosure", () => {
 
   it("ignores the order of the services and an empty note", () => {
     expect(
-      sharedClosure(days, [
+      sharedClosure(from, to, [
         { ...vacation("2026-12-21"), services: ["dinner", "lunch"] },
         vacation("2026-12-23", ""),
       ]),
     ).toBeDefined();
+  });
+});
+
+describe("closureForEdit", () => {
+  const monday = { ...vacation("2026-12-28", "Interno"), noticeId: "one" };
+  const tuesday = "2026-12-29";
+  const wednesday = { ...monday, date: "2026-12-30" };
+
+  it("only fills a lone Tuesday from matching neighbours at Los Sabios", () => {
+    expect(closureForEdit(tuesday, tuesday, [monday, wednesday])).toEqual({
+      closure: monday, extendsRange: false,
+    });
+    expect(closureForEdit(tuesday, tuesday, [monday])).toBeUndefined();
+    expect(closureForEdit(tuesday, tuesday, [monday, { ...wednesday, noticeId: "two" }])).toBeUndefined();
+    expect(closureForEdit(tuesday, tuesday, [monday, wednesday], false)).toBeUndefined();
+  });
+
+  it("distinguishes an extension at either end from an edit within the original dates", () => {
+    expect(closureForEdit(monday.date, tuesday, [monday])).toEqual({ closure: monday, extendsRange: true });
+    expect(closureForEdit(tuesday, wednesday.date, [wednesday])).toEqual({ closure: wednesday, extendsRange: true });
+    expect(closureForEdit(tuesday, wednesday.date, [monday, wednesday])).toEqual({
+      closure: wednesday, extendsRange: false,
+    });
+    expect(closureForEdit(monday.date, tuesday, [monday, vacation(tuesday)])).toBeUndefined();
+    expect(closureForEdit(monday.date, tuesday, [monday], false)).toBeUndefined();
   });
 });
 
@@ -231,6 +274,12 @@ describe("groupClosures", () => {
         ]),
       ),
     ).toEqual([["2026-12-20", "2026-12-21", "2026-12-23", "2026-12-24"]]);
+  });
+
+  it("joins an explicit Tuesday to its neighbors and respects other restaurants' schedules", () => {
+    const days = ["2027-01-04", "2027-01-05", "2027-01-06"].map((date) => vacation(date));
+    expect(groupClosures(days)).toEqual([days]);
+    expect(groupClosures([days[0], days[2]], false)).toEqual([[days[0]], [days[2]]]);
   });
 
   it("splits on a day without the closure, or with another one", () => {

@@ -6,7 +6,7 @@ import { useConvexAuth } from "convex/react";
 import { es } from "react-day-picker/locale";
 
 import { ConvexError } from "convex/values";
-import { CalendarDays, Megaphone } from "lucide-react";
+import { CalendarCheck, CalendarDays, Megaphone } from "lucide-react";
 import { DateInput } from "@/components/date-input";
 import { Checkbox } from "@/components/ui/checkbox";
 import type { Doc, Id } from "../../convex/_generated/dataModel";
@@ -41,25 +41,23 @@ import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { adminTabQuery } from "@/lib/admin-tab-query";
-import {
-  CLOSED_WEEKDAYS,
-  parseLocalDate,
-  toLocalISODate,
-} from "@/lib/booking";
+import { parseLocalDate, toLocalISODate } from "@/lib/booking";
 import {
   MAX_CLOSURE_DAYS,
   REASON_LABELS,
-  closableDays,
+  closureForEdit,
   daysInSpan,
+  firstServiceDay,
   formatClosureDay,
   formatClosureDays,
   formatServices,
   groupClosures,
-  sharedClosure,
+  isOpenWeekday,
   type ClosureReason,
   type Service,
 } from "@/lib/booking-closures";
 import { useRestaurantToday } from "@/lib/restaurant-day";
+import { cn } from "@/lib/utils";
 import { api } from "../../convex/_generated/api";
 import { addDays, parseISODate } from "../../convex/lib/reservationRules";
 
@@ -119,6 +117,8 @@ const NEW_RANGE: FormValues = {
   reason: "vacation",
   note: "",
 };
+
+const REGULAR_DAY_OFF: FormValues = { ...NEW_RANGE, reason: "closed" };
 
 /** "Un día" or "Varios días": what a tap in the calendar picks. */
 type Mode = "day" | "range";
@@ -208,16 +208,10 @@ function ClosuresPage() {
 
   const from = selection?.from;
   const to = selection?.to;
-  const days = useMemo(
-    () => (from && to ? closableDays(from, to, isPrimary) : []),
-    [from, to, isPrimary],
-  );
-  const tooLong =
-    from !== undefined &&
-    to !== undefined &&
-    daysInSpan(from, to) > MAX_CLOSURE_DAYS;
+  const calendarDays = from && to ? daysInSpan(from, to) : 0;
+  const tooLong = calendarDays > MAX_CLOSURE_DAYS;
   // The form shows once the days are picked: in "Varios días", the last one.
-  const isOpen = days.length > 0 && !tooLong;
+  const isOpen = calendarDays > 0 && !tooLong;
   // The closures among the picked days ("Quitar" removes them all), and the
   // one they share, if every day has the same: "Guardar cambios" edits it.
   const picked = useMemo(
@@ -227,13 +221,22 @@ function ClosuresPage() {
         : [],
     [closures, from, to],
   );
-  const existing = sharedClosure(days, picked);
+  const edit = from && to ? closureForEdit(from, to, closures ?? [], isPrimary) : undefined;
+  const existing = edit?.closure;
   const linked = (notices ?? []).filter((notice) =>
-    picked.some((day) => day.noticeId === notice._id),
+    existing?.noticeId === notice._id || picked.some((day) => day.noticeId === notice._id),
   );
   const prepare = inform && !!notices && linked.length === 0;
   const datesChanged = !!moving && (moving.from !== from || moving.to !== to);
-  const isDirty = isOpen && (datesChanged || prepare || !sameValues(values, savedValues));
+  // The server won't replace a closure outside the original selection.
+  const conflict = datesChanged && from && to && moving.from && moving.to
+    ? closures?.find(({ date }) =>
+        date >= moving.from && date <= moving.to && (date < from || date > to),
+      )
+    : undefined;
+  const closureChanged = datesChanged || !sameValues(values, savedValues);
+  const isDirty = isOpen && (closureChanged || prepare);
+  const unchanged = !!edit && !edit.extendsRange && !isDirty;
 
   const saveClosure = useConvexMutation(api.bookingClosures.save);
   const save = useMutation({ mutationFn: saveClosure });
@@ -259,15 +262,15 @@ function ClosuresPage() {
       setMonth(parseLocalDate(next.selection.from) ?? undefined);
     }
     if (next.selection?.to) {
-      const shared = sharedClosure(
-        closableDays(next.selection.from, next.selection.to, isPrimary),
-        closures ?? [],
-      );
+      const { from, to } = next.selection;
+      const shared = closureForEdit(from, to, closures ?? [], isPrimary)?.closure;
       const loaded = shared
         ? valuesOf(shared)
-        : next.mode === "range"
-          ? NEW_RANGE
-          : NEW_CLOSURE;
+        : isPrimary && from === to && !isOpenWeekday(from)
+          ? REGULAR_DAY_OFF
+          : next.mode === "range"
+            ? NEW_RANGE
+            : NEW_CLOSURE;
       setValues(loaded);
       setSavedValues(loaded);
     }
@@ -372,8 +375,7 @@ function ClosuresPage() {
   useEffect(() => {
     if (!dia || isPlaceholderData || closures === undefined || openedDia.current === dia) return;
     openedDia.current = dia;
-    const day = parseLocalDate(dia);
-    if (day && dia >= today && (!isPrimary || !CLOSED_WEEKDAYS.has(day.getDay()))) {
+    if (dia >= today) {
       applyPick({ mode: "day", selection: { from: dia, to: dia }, jump: true });
     }
     void navigate({ search: {}, replace: true });
@@ -381,7 +383,7 @@ function ClosuresPage() {
 
   function onSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (!isOpen || !from || !to || busy) return;
+    if (!isOpen || !from || !to || busy || unchanged || conflict) return;
     remove.reset();
     const submitted = { ...values, note: values.note.trim() };
     const start = moving?.from ?? from;
@@ -450,10 +452,10 @@ function ClosuresPage() {
         : save.isSuccess
           ? "Cierre guardado."
           : remove.isSuccess
-            ? days.length > 1
-              ? "Cierres quitados. Esos días vuelven a tomar reservas."
-              : "Cierre quitado. Esa fecha vuelve a tomar reservas."
-            : null;
+            ? calendarDays > 1
+              ? "Cierres quitados. Rige el horario habitual."
+              : "Cierre quitado. Rige el horario habitual."
+            : unchanged ? "No hay cambios para guardar." : null;
   const closedDates = useMemo(
     () =>
       (closures ?? []).flatMap((c) => {
@@ -464,10 +466,21 @@ function ClosuresPage() {
   );
   // A vacation is one row, not one per day.
   const runs = useMemo(() => groupClosures(closures ?? [], isPrimary), [closures, isPrimary]);
+  // A calendar selection can cover just part of a saved closure. Use the
+  // staff's actual closure dates, independent of any linked notice.
+  const widerRange = from && to && existing ? enclosingClosure(runs, from, to) : undefined;
   const span = from && to ? formatClosureDays(from, to) : undefined;
+  const selectedPeriod = from && to ? closurePeriod(from, to) : undefined;
   // Days of the range that already had another closure, which saving
   // replaces.
   const replaced = existing ? 0 : picked.length;
+  // A Tuesday can be in the announcement, but guests can't pick it in Reservas.
+  const previewStart = moving?.from ?? from;
+  const previewEnd = moving?.to ?? to;
+  const previewDay = isPrimary && previewStart ? firstServiceDay(previewStart) : undefined;
+  const tuesdaySelected = isPrimary && (
+    (previewStart && !isOpenWeekday(previewStart)) || (previewEnd && !isOpenWeekday(previewEnd))
+  );
 
   // An ongoing range can start in the past. Once a past start is picked,
   // its other endpoint must be today or later.
@@ -481,15 +494,67 @@ function ClosuresPage() {
     // and saving would overwrite its closure.
     disabled: (day: Date) =>
       isPlaceholderData || closures === undefined ||
-      toLocalISODate(day) < firstSelectable ||
-      (isPrimary && CLOSED_WEEKDAYS.has(day.getDay())),
+      toLocalISODate(day) < firstSelectable,
     modifiers: { closed: closedDates },
     modifiersClassNames: {
-      closed: "[&_button]:font-semibold [&_button]:text-destructive",
+      closed: "[&:not([data-selected])_button]:font-semibold [&:not([data-selected])_button]:text-destructive",
+    },
+    classNames: {
+      day_button: cn(
+        "data-[selected-single=true]:bg-blue-700 data-[selected-single=true]:text-white",
+        "data-[range-start=true]:bg-blue-700 data-[range-start=true]:text-white",
+        "data-[range-end=true]:bg-blue-700 data-[range-end=true]:text-white",
+        "data-[range-middle=true]:border-y-2 data-[range-middle=true]:border-blue-700",
+        "data-[range-middle=true]:bg-blue-200 data-[range-middle=true]:font-semibold data-[range-middle=true]:text-blue-950",
+        calendarDays > 1 && "data-[range-start=true]:rounded-r-none data-[range-end=true]:rounded-l-none",
+      ),
     },
     // Day cells big enough for a thumb: staff use this on phones.
     className: "rounded-lg border [--cell-size:--spacing(9)]",
   };
+
+  const dateEditor = moving && from && to && (
+    <div className="space-y-3 rounded-lg border p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-medium">{widerRange ? "Nuevas fechas" : "Cambiar fechas del cierre"}</p>
+        <Button type="button" variant="link" className="h-auto p-0 underline" disabled={busy}
+          onClick={() => {
+            setMoving(undefined);
+            save.reset();
+          }}>
+          Cancelar cambio de fechas
+        </Button>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field>
+          <FieldLabel htmlFor="move-from">Nueva fecha de inicio</FieldLabel>
+          <DateInput id="move-from" required min={earliestStart} value={moving.from}
+            onValueChange={(date) => setMoving({ ...moving, from: date })} />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="move-to">Nueva fecha de fin</FieldLabel>
+          <DateInput id="move-to" required min={moving.from > today ? moving.from : today} value={moving.to}
+            onValueChange={(date) => setMoving({ ...moving, to: date })} />
+        </Field>
+      </div>
+      <div aria-live="polite" className="space-y-1 text-sm">
+        {conflict ? (
+          <p id="closure-date-conflict" className="text-destructive">
+            El {formatClosureDay(conflict.date)} ya tiene un cierre. Elegí otras fechas.
+          </p>
+        ) : datesChanged && moving.from >= earliestStart && moving.to >= today &&
+          moving.from <= moving.to && daysInSpan(moving.from, moving.to) <= MAX_CLOSURE_DAYS ? (
+          <DateChangeSummary from={from} to={to} next={moving} />
+        ) : (
+          <FieldDescription>
+            {!widerRange && "Si el cierre ya empezó, podés indicar la fecha real de inicio. "}
+            Los días que queden fuera del nuevo período vuelven al horario habitual.
+          </FieldDescription>
+        )}
+        {widerRange && <p>El resto del cierre no cambia.</p>}
+      </div>
+    </div>
+  );
 
   return (
     <>
@@ -516,11 +581,11 @@ function ClosuresPage() {
                 : "Cerrar una fecha"
               : !span
                 ? `Cerrar desde el ${formatClosureDay(from)}`
-                : existing
-                  ? `Cierre del ${span}`
-                  : from === to
-                    ? `Cerrar el ${span}`
-                    : `Cerrar del ${span}`}
+                : widerRange
+                  ? "Editar parte de un cierre"
+                  : existing
+                    ? `Cierre del ${span}`
+                    : `Cerrar ${selectedPeriod}`}
           </CardTitle>
           <CardDescription>
             {tooLong
@@ -529,17 +594,13 @@ function ClosuresPage() {
                 ? "Tocá el primer día y después el último. Si el cierre ya empezó, elegí la fecha real de inicio."
                 : mode === "range" && !to
                   ? "Ahora tocá el último día, de hoy en adelante."
-                  : existing
-                    ? days.length > 1
-                      ? "Estos días ya tienen este cierre. Cambialo o quitalo para volver a tomar reservas."
-                      : "Esta fecha ya tiene un cierre. Cambialo o quitalo para volver a tomar reservas."
-                    : days.length > 1
-                      ? rangeSummary(
-                          days.length,
-                          from && to ? daysInSpan(from, to) : 0,
-                          replaced,
-                        )
-                      : "Elegí qué días y servicios no aceptan reservas. Las fechas en rojo ya tienen un cierre."}
+                  : widerRange
+                    ? "Podés cambiar el servicio, el motivo y la nota de los días seleccionados."
+                    : existing
+                      ? "Podés editar el cierre existente o elegir otras fechas para crear uno nuevo."
+                      : calendarDays > 1
+                        ? rangeSummary(calendarDays, replaced)
+                        : "Elegí qué días y servicios no aceptan reservas. Las fechas en rojo ya tienen un cierre."}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -592,41 +653,50 @@ function ClosuresPage() {
                     }}
                   />
                 )}
+                {tuesdaySelected && (
+                  <p className="text-center text-sm text-muted-foreground">
+                    Podés incluir el martes en el aviso. Ese día sigue cerrado para reservas.
+                  </p>
+                )}
               </div>
 
               {isOpen ? (
                 <>
-                  {from && to && (moving ? (
-                    <div className="space-y-3 rounded-lg border p-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="font-medium">Cambiar fechas del cierre</p>
-                        <Button type="button" variant="ghost" size="sm" disabled={busy}
-                          onClick={() => setMoving(undefined)}>Restablecer</Button>
+                  {widerRange ? (
+                    <div className="flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-100" aria-live="polite">
+                      <CalendarCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                      <div>
+                        <p className="font-semibold">Estás editando solo {selectedPeriod}.</p>
+                        <span>El cierre completo va del {formatClosureDays(widerRange.from, widerRange.to)}.</span>{" "}
+                        <Button type="button" variant="link" className="h-auto p-0 text-inherit underline" disabled={busy}
+                          onClick={() => pick({ mode: "range", selection: widerRange, jump: true })}>
+                          Editar cierre completo
+                        </Button>
                       </div>
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <Field>
-                          <FieldLabel htmlFor="move-from">Nueva fecha de inicio</FieldLabel>
-                          <DateInput id="move-from" required min={earliestStart} value={moving.from}
-                            onValueChange={(date) => setMoving({ ...moving, from: date })} />
-                        </Field>
-                        <Field>
-                          <FieldLabel htmlFor="move-to">Nueva fecha de fin</FieldLabel>
-                          <DateInput id="move-to" required min={moving.from > today ? moving.from : today} value={moving.to}
-                            onValueChange={(date) => setMoving({ ...moving, to: date })} />
-                        </Field>
-                      </div>
-                      <FieldDescription>
-                        Si el cierre ya empezó, podés indicar la fecha real de inicio.{" "}
-                        Al guardar, los días que queden fuera del nuevo período vuelven a aceptar reservas.
-                        {isPrimary && " Los martes siguen cerrados."}
-                      </FieldDescription>
                     </div>
-                  ) : existing && (
-                    <Button type="button" variant="outline" className="self-start" disabled={busy}
-                      onClick={() => setMoving({ from, to, original: existing })}>
-                      <CalendarDays aria-hidden="true" /> Cambiar fechas
-                    </Button>
-                  ))}
+                  ) : edit?.extendsRange ? (
+                    <p className="text-sm font-medium" role="status">
+                      Al guardar, se ampliará el cierre para incluir las fechas seleccionadas.
+                    </p>
+                  ) : moving ? dateEditor : from && to && existing && (
+                    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-800 dark:bg-blue-950/50">
+                      <div className="flex min-w-0 flex-1 basis-80 items-start gap-2 text-blue-950 dark:text-blue-100" aria-live="polite">
+                        <CalendarCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                        <div>
+                          <p className="font-semibold">
+                            {from === to ? "Esta fecha ya tiene un cierre" : "Estas fechas ya tienen un cierre"}
+                          </p>
+                          <p className="text-sm">
+                            {REASON_LABELS[existing.reason]} · {formatServices(existing.services)}
+                          </p>
+                        </div>
+                      </div>
+                      <Button type="button" size="sm" variant="outline" disabled={busy}
+                        onClick={() => setMoving({ from, to, original: existing })}>
+                        <CalendarDays aria-hidden="true" /> Cambiar fechas
+                      </Button>
+                    </div>
+                  )}
                   <FieldSet>
                     <FieldLegend variant="label">Servicio</FieldLegend>
                     <RadioGroup
@@ -711,7 +781,15 @@ function ClosuresPage() {
                     </FieldDescription>
                   </Field>
 
-                  {isPrimary && (
+                  {widerRange && picked.length > 0 && from && to && existing && (moving ? dateEditor : (
+                    <Button type="button" variant="outline" className="self-start" disabled={busy}
+                      onClick={() => setMoving({ from, to, original: existing })}>
+                      <CalendarDays aria-hidden="true" />
+                      {from === to ? "Cambiar esta fecha por otra" : "Cambiar estas fechas por otras"}
+                    </Button>
+                  ))}
+
+                  {!conflict && previewStart && previewEnd && previewDay && previewDay <= previewEnd && (
                     <div className="flex flex-col gap-2">
                       <p className="text-sm font-medium">
                         Mensaje al elegir la fecha en Reservas
@@ -719,17 +797,15 @@ function ClosuresPage() {
                       <p className="rounded-md border border-[#7c6344]/15 bg-[#f7f1e2]/70 p-3 text-sm leading-relaxed text-[#7c6344] [&_a]:underline [&_a]:underline-offset-4">
                         <ClosureNotice
                           closure={{
-                            date: moving?.from || days[0],
+                            date: previewDay,
+                            range: widerRange && !closureChanged
+                              ? widerRange
+                              : { from: previewStart, to: previewEnd },
                             services,
                             reason: values.reason,
                           }}
                         />
                       </p>
-                      {days.length > 1 ? (
-                        <p className="text-xs text-muted-foreground">
-                          El cierre se aplica a cada fecha seleccionada.
-                        </p>
-                      ) : null}
                     </div>
                   )}
 
@@ -763,8 +839,8 @@ function ClosuresPage() {
                     <div className="flex flex-wrap items-center gap-3">
                       <Button
                         type="submit"
-                        // An unchanged closure has nothing to save.
-                        disabled={busy || (existing !== undefined && !isDirty)}
+                        disabled={busy || unchanged || !!conflict}
+                        aria-describedby={conflict ? "closure-date-conflict" : unchanged ? "closure-save-status" : undefined}
                       >
                         {save.isPending
                           ? "Guardando…"
@@ -783,7 +859,7 @@ function ClosuresPage() {
                       >
                         Cancelar
                       </Button>
-                      {picked.length > 0 ? (
+                      {picked.length > 0 && !edit?.extendsRange ? (
                         // Away from "Guardar", so it isn't tapped instead.
                         <Button
                           type="button"
@@ -804,6 +880,7 @@ function ClosuresPage() {
                         before its text, and the buttons don't jump when
                         "Cambios sin guardar" comes and goes while typing. */}
                     <p
+                      id="closure-save-status"
                       role="status"
                       className="min-h-5 text-sm text-muted-foreground"
                     >
@@ -919,7 +996,7 @@ function ClosuresPage() {
             <DialogHeader>
               <DialogTitle>¿Qué hacemos con {removal.length === 1 ? "el aviso vinculado" : "los avisos vinculados"}?</DialogTitle>
               <DialogDescription>
-                Se reabrirán las reservas {from === to ? "el" : "del"} {span}.
+                Volverá a regir el horario habitual {selectedPeriod}.
                 Si quitás un aviso, desaparece de todo el sitio, incluso si cubre otras fechas.
               </DialogDescription>
             </DialogHeader>
@@ -1005,15 +1082,48 @@ function ClosuresPage() {
   );
 }
 
+function closurePeriod(from: string, to: string) {
+  return `${from === to ? "el" : "del"} ${formatClosureDays(from, to)}`;
+}
+
+function DateChangeSummary({ from, to, next }: {
+  from: string;
+  to: string;
+  next: { from: string; to: string };
+}) {
+  // Only the parts of the original selection outside the new dates revert.
+  const released = [];
+  if (from < next.from) {
+    released.push(closurePeriod(from, to < next.from ? to : addDays(next.from, -1)));
+  }
+  if (to > next.to) {
+    released.push(closurePeriod(from > next.to ? from : addDays(next.to, 1), to));
+  }
+  return (
+    <>
+      <p>El cierre se aplicará {closurePeriod(next.from, next.to)}.</p>
+      {released.length > 0 && <p>Volverá a regir el horario habitual {released.join(" y ")}.</p>}
+    </>
+  );
+}
+
+/** Return the full dates only when a single saved group extends beyond the selection. */
+function enclosingClosure(runs: Doc<"bookingClosures">[][], from: string, to: string) {
+  for (const run of runs) {
+    const start = run[0].date;
+    const end = run[run.length - 1].date;
+    if (start <= from && end >= to && (start < from || end > to)) {
+      return { from: start, to: end };
+    }
+  }
+}
+
 /**
  * What saving a range does: how many days it closes, and how many of them
  * had another closure it replaces.
  */
-function rangeSummary(days: number, spanned: number, replaced: number) {
-  const closes =
-    days < spanned
-      ? `Abarca ${days} días (los martes ya están cerrados).`
-      : `Abarca ${days} días.`;
+function rangeSummary(days: number, replaced: number) {
+  const closes = `Abarca ${days} días.`;
   if (replaced === 0) return closes;
   return replaced === 1
     ? `${closes} Uno ya tiene otro cierre: al guardar, queda con este.`

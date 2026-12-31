@@ -241,9 +241,135 @@ it("keeps December 28 through January 4 together for staff as the restaurant day
     expect(staffDays.map((day) => day.date)).toEqual(dates);
     const publicDays = await t.query(api.bookingClosures.listUpcoming, { from });
     expect(publicDays.map((day) => day.date)).toEqual(dates.filter((date) => date >= from));
+    for (const day of publicDays) expect(day.range).toEqual({ from: vacation.from, to: vacation.to });
   }
   expect(await primary.query(api.bookingClosures.list, { from: "2027-01-05" })).toEqual([]);
   expect(await second.query(api.bookingClosures.list, { from: "2026-12-30" })).toEqual([]);
+});
+
+it("shows the full January 11–19 range to guests and keeps adjacent closures separate", async () => {
+  const { t, primary } = setup();
+  const range = { from: "2027-01-11", to: "2027-01-19" };
+  await primary.mutation(api.bookingClosures.save, { ...closure, ...range, note: "Solo equipo" });
+  await primary.mutation(api.bookingClosures.save, { ...closure, from: "2027-01-20", to: "2027-01-20" });
+  const days = await t.query(api.bookingClosures.listUpcoming, { from: "2027-01-15" });
+  expect(days).toEqual([
+    ...["2027-01-15", "2027-01-16", "2027-01-17", "2027-01-18", "2027-01-19"].map((date) => ({
+      date, range, reason: "vacation", services: closure.services,
+    })),
+    { date: "2027-01-20", reason: "vacation", services: closure.services },
+  ]);
+});
+
+it("extends an ongoing linked vacation through Tuesday without changing the published notice or weekly hours", async () => {
+  const { t, primary } = setup();
+  const original = { ...closure, to: "2027-01-04" };
+  const tuesday = "2027-01-05";
+  await primary.mutation(api.bookingClosures.save, original);
+  const id = await primary.mutation(api.notices.save, {
+    ...announcement, endDate: original.to, closure: original,
+  });
+  vi.setSystemTime(new Date("2026-12-30T15:00:00Z"));
+  expect(await primary.mutation(api.bookingClosures.save, {
+    ...closure, to: tuesday, replace: { ...original, noticeId: id },
+  })).toEqual({ review: [id] });
+  for (const from of ["2026-12-30", tuesday]) {
+    const rows = await primary.query(api.bookingClosures.list, { from });
+    expect(rows[0].date).toBe(original.from);
+    expect(rows.at(-1)?.date).toBe(tuesday);
+    expect(rows.every((row) => row.noticeId === id)).toBe(true);
+  }
+  expect(await primary.query(api.bookingClosures.list, { from: "2027-01-06" })).toEqual([]);
+  expect(await t.query(api.notices.current, { from: tuesday })).toEqual([]);
+  const reserve = () => t.mutation(api.reservations.create, { ...booking, date: tuesday });
+  await expect(reserve()).rejects.toThrow("martes");
+  await primary.mutation(api.bookingClosures.remove, {
+    from: original.from, to: tuesday, notices: { ids: [id], action: "keep" },
+  });
+  await expect(reserve()).rejects.toThrow("martes");
+});
+
+it("preserves the linked vacation when a partial edit ends on an implicit Tuesday", async () => {
+  const { t, primary } = setup();
+  const vacation = { ...closure, to: "2027-01-05" };
+  const note = "Solo equipo";
+  await primary.mutation(api.bookingClosures.save, { ...vacation, note });
+  const id = await primary.mutation(api.notices.save, { ...announcement, endDate: vacation.to, closure: vacation });
+  const to = "2026-12-29";
+  vi.setSystemTime(new Date("2026-12-29T15:00:00Z"));
+  expect(await primary.mutation(api.bookingClosures.save, { ...closure, to, note })).toEqual({ review: [] });
+  const staff = await primary.query(api.bookingClosures.list, { from: closure.from });
+  expect(staff.find((day) => day.date === to)).toMatchObject({ noticeId: id, note });
+  const days = await t.query(api.bookingClosures.listUpcoming, { from: closure.from });
+  expect(days.every((day) => day.range?.from === vacation.from && day.range.to === vacation.to)).toBe(true);
+});
+
+it("applies service and note changes to an implicit Tuesday without editing the neighbours", async () => {
+  const { primary } = setup();
+  await primary.mutation(api.bookingClosures.save, closure);
+  const id = await primary.mutation(api.notices.save, { ...announcement, closure });
+  const tuesday = "2026-12-29";
+  expect(await primary.mutation(api.bookingClosures.save, {
+    ...closure, from: tuesday, to: tuesday, services: ["dinner"], note: "Cambio",
+  })).toEqual({ review: [id] });
+  expect(await primary.query(api.bookingClosures.forDay, { date: tuesday }))
+    .toMatchObject({ noticeId: id, note: "Cambio", services: ["dinner"] });
+  expect(await primary.query(api.bookingClosures.forDay, { date: closure.from }))
+    .toMatchObject({ noticeId: id, services: closure.services });
+});
+
+it("does not attach a standalone Tuesday to different closures on either side", async () => {
+  const { primary } = setup();
+  const monday = { ...closure, to: closure.from };
+  await primary.mutation(api.bookingClosures.save, monday);
+  await primary.mutation(api.notices.save, { ...announcement, closure: monday });
+  await primary.mutation(api.bookingClosures.save, { ...closure, from: "2026-12-30" });
+  const tuesday = "2026-12-29";
+  expect(await primary.mutation(api.bookingClosures.save, {
+    ...closure, from: tuesday, to: tuesday, reason: "closed",
+  })).toEqual({ review: [] });
+  const day = await primary.query(api.bookingClosures.forDay, { date: tuesday });
+  expect(day?.noticeId).toBeUndefined();
+  expect(day?.reason).toEqual("closed");
+});
+
+it("moves only selected rows when the last date is an implicit Tuesday", async () => {
+  const { primary } = setup();
+  await primary.mutation(api.bookingClosures.save, closure);
+  const id = await primary.mutation(api.notices.save, { ...announcement, closure });
+  const replace = { ...closure, to: "2026-12-29", noticeId: id };
+  expect(await primary.mutation(api.bookingClosures.save, {
+    ...closure, from: "2027-01-01", to: "2027-01-02", replace,
+  })).toEqual({ review: [id] });
+  const rows = await primary.query(api.bookingClosures.list, { from: closure.from });
+  expect(rows.map((row) => row.date)).toEqual(["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
+  expect(rows.every((row) => row.noticeId === id)).toBe(true);
+});
+
+it("extends a linked Monday closure through Tuesday without changing its published notice", async () => {
+  const { primary, t } = setup();
+  const monday = { ...closure, to: closure.from };
+  const note = "Solo equipo";
+  await primary.mutation(api.bookingClosures.save, { ...monday, note });
+  const id = await primary.mutation(api.notices.save, { ...announcement, closure: monday });
+  const to = "2026-12-29";
+  expect(await primary.mutation(api.bookingClosures.save, { ...closure, to, note })).toEqual({ review: [id] });
+  expect(await primary.query(api.bookingClosures.forDay, { date: to })).toMatchObject({ noticeId: id, note });
+  expect(await t.query(api.notices.current, { from: closure.from })).toMatchObject([announcement]);
+});
+
+it("keeps an explicit Tuesday when extending a range and validates it when publishing", async () => {
+  const { primary } = setup();
+  const tuesday = { ...closure, from: "2026-12-29", to: "2026-12-29" };
+  await primary.mutation(api.bookingClosures.save, tuesday);
+  await primary.mutation(api.bookingClosures.save, { ...closure, replace: tuesday });
+  const rows = await primary.query(api.bookingClosures.list, { from: tuesday.from });
+  expect(rows.map((row) => row.date)).toEqual(["2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31"]);
+  await primary.mutation(api.bookingClosures.save, { ...tuesday, reason: "closed" });
+  await expect(primary.mutation(api.notices.save, { ...announcement, closure })).rejects.toThrow("cambió");
+  await primary.mutation(api.bookingClosures.save, closure);
+  const id = await primary.mutation(api.notices.save, { ...announcement, closure });
+  expect(await primary.query(api.bookingClosures.forDay, { date: tuesday.from })).toMatchObject({ noticeId: id });
 });
 
 it("keeps a completed 90-day group separate from the identical closure that follows it", async () => {
@@ -286,7 +412,9 @@ it("anchors ongoing closures at the same boundary across multiple 90-day groups 
   ]) {
     await primary.mutation(api.bookingClosures.save, { ...closure, from, to });
   }
-  for (const from of ["2027-06-29", "2027-06-30", "2027-07-05"]) {
+  const tuesday = await primary.query(api.bookingClosures.list, { from: "2027-06-29" });
+  expect(tuesday[0].date).toBe("2027-04-01");
+  for (const from of ["2027-06-30", "2027-07-05"]) {
     const days = await primary.query(api.bookingClosures.list, { from });
     expect(days[0].date).toBe("2027-06-30");
     expect(days.at(-1)?.date).toBe("2027-07-05");
@@ -356,7 +484,7 @@ it("links only matching saved days and keeps announcement details out of booking
   expect(staff.map((day) => day.noticeId)).toEqual([id, id, id]);
   expect(await t.query(api.bookingClosures.listUpcoming, { from: date })).toEqual(
     ["2026-12-28", "2026-12-30", "2026-12-31"].map((date) => ({
-      date, reason: closure.reason, services: closure.services,
+      date, reason: closure.reason, services: closure.services, range: { from: closure.from, to: closure.to },
     })),
   );
   expect(await t.query(api.notices.current, { from: closure.from })).toEqual([

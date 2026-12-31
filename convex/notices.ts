@@ -8,7 +8,7 @@ import { restaurantNow } from "./lib/reservationRules";
 import { closureReasonValidator, noticeDisplayValidator, serviceValidator } from "./schema";
 import { checkSpan, closuresBetween, includesFinishedClosure } from "./bookingClosures";
 import { deleteNotice, linkedNotices } from "./lib/closureNotices";
-import { closableDays, sameClosure, sharedClosure } from "../src/lib/booking-closures";
+import { sameClosure, sharedClosure } from "../src/lib/booking-closures";
 
 /**
  * Staff manage public notices in Avisos. What one may say and
@@ -128,9 +128,8 @@ export const save = mutation({
         const { from, to } = closure;
         checkSpan(from, to);
         const primary = orgId === (await restaurantOrgId(ctx));
-        const days = closableDays(from, to, primary);
         const rows = await closuresBetween(ctx, orgId, from, to);
-        const saved = sharedClosure(days, rows);
+        const saved = sharedClosure(from, to, rows, primary);
         if (!saved || !sameClosure(saved, { ...saved, reason: closure.reason, services: closure.services })) {
           throw new ConvexError<NoticeError>({
             message: "El cierre cambió o ya no existe. Volvé a Cierres para revisar las fechas.",

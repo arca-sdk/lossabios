@@ -24,6 +24,8 @@ export interface BookingClosure {
   date: string;
   services: readonly Service[];
   reason: ClosureReason;
+  /** Inclusive dates for the message. Slot checks and inquiries still use `date`. */
+  range?: { from: string; to: string };
 }
 
 /** A closure as the staff see it, with its internal note. */
@@ -112,14 +114,18 @@ function dayAfter(date: string): string {
   return new Date(utcOf(date) + DAY_MS).toISOString().slice(0, 10);
 }
 
+function dayBefore(date: string): string {
+  return new Date(utcOf(date) - DAY_MS).toISOString().slice(0, 10);
+}
+
 /** Whether `date` takes bookings at all: Tuesdays don't. */
-function isOpenWeekday(date: string): boolean {
+export function isOpenWeekday(date: string): boolean {
   return !CLOSED_WEEKDAYS.has(new Date(utcOf(date)).getUTCDay());
 }
 
-/** The first day after `date` that takes bookings. */
-function nextClosableDay(date: string): string {
-  let next = dayAfter(date);
+/** The first regular service date on or after `date` at Los Sabios. */
+export function firstServiceDay(date: string): string {
+  let next = date;
   while (!isOpenWeekday(next)) next = dayAfter(next);
   return next;
 }
@@ -130,14 +136,22 @@ export function daysInSpan(from: string, to: string): number {
 }
 
 /**
- * The days from `from` to `to`, both included, that a closure closes: all
- * but the weekdays the restaurant is closed anyway.
+ * Always save the dates staff picked, including a Tuesday at either end.
+ * Inside the range, keep any explicit Tuesday but leave regular days off
+ * without a row, as in closures saved before Tuesdays were selectable.
  */
-export function closableDays(from: string, to: string, legacySchedule = true): string[] {
+export function closableDays(
+  from: string,
+  to: string,
+  legacySchedule = true,
+  saved?: ReadonlyMap<string, BookingClosure>,
+): string[] {
   const days: string[] = [];
   // ISO dates compare as text.
   for (let date = from; date <= to; date = dayAfter(date)) {
-    if (!legacySchedule || isOpenWeekday(date)) days.push(date);
+    if (date === from || date === to || !legacySchedule || isOpenWeekday(date) || saved?.has(date)) {
+      days.push(date);
+    }
   }
   return days;
 }
@@ -154,16 +168,20 @@ export function sameClosure(a: StaffClosure, b: StaffClosure): boolean {
 }
 
 /**
- * The closure every one of `days` has, when they all have the same one:
- * picking them edits it.
+ * Linking a notice requires the same saved closure across the range.
+ * A saved Tuesday inside the range must match, even though it can be absent.
  */
 export function sharedClosure<C extends StaffClosure>(
-  days: readonly string[],
+  from: string,
+  to: string,
   closures: readonly C[],
+  legacySchedule = true,
 ): C | undefined {
+  if (to < from || daysInSpan(from, to) > MAX_CLOSURE_DAYS) return undefined;
   const byDate = new Map(closures.map((c) => [c.date, c]));
-  const first = byDate.get(days[0]);
+  const first = byDate.get(from);
   if (!first) return undefined;
+  const days = closableDays(from, to, legacySchedule, byDate);
   return days.every((day) => {
     const closure = byDate.get(day);
     return closure !== undefined && sameClosure(closure, first);
@@ -172,9 +190,48 @@ export function sharedClosure<C extends StaffClosure>(
     : undefined;
 }
 
+/** An unsaved Tuesday belongs to a closure only when both neighbours agree. */
+export function closureAcrossDayOff<C extends StaffClosure>(date: string, rows: readonly C[]) {
+  if (isOpenWeekday(date)) return undefined;
+  const before = dayBefore(date);
+  const after = dayAfter(date);
+  const previous = rows.find((row) => row.date === before);
+  const next = rows.find((row) => row.date === after);
+  return previous && next && sameClosure(previous, next) ? previous : undefined;
+}
+
+/**
+ * Include neighbours for editing. A Tuesday without a row can be inside the
+ * saved period, or extend it by one day. Only the latter needs a date change.
+ * Publishing a notice still requires both endpoints to have been saved.
+ */
+export function closureForEdit<C extends StaffClosure>(
+  from: string, to: string, rows: readonly C[], legacySchedule = true,
+) {
+  if (to < from || daysInSpan(from, to) > MAX_CLOSURE_DAYS) return undefined;
+  const missing = (date: string) =>
+    legacySchedule && !isOpenWeekday(date) && !rows.some((row) => row.date === date);
+  const startMissing = missing(from);
+  const endMissing = missing(to);
+  if (from === to && startMissing) {
+    const closure = closureAcrossDayOff(from, rows);
+    return closure && { closure, extendsRange: false };
+  }
+  const closure = sharedClosure(
+    startMissing ? dayAfter(from) : from,
+    endMissing ? dayBefore(to) : to,
+    rows, legacySchedule,
+  );
+  if (!closure) return undefined;
+  const extendsRange = (startMissing && !closureAcrossDayOff(from, rows)) ||
+    (endMissing && !closureAcrossDayOff(to, rows));
+  return { closure, extendsRange };
+}
+
 /** Whether two rows are consecutive parts of the same closure, before splitting long runs. */
 export function continuesClosure(previous: StaffClosure, next: StaffClosure, legacySchedule: boolean): boolean {
-  return next.date === (legacySchedule ? nextClosableDay(previous.date) : dayAfter(previous.date)) &&
+  const tomorrow = dayAfter(previous.date);
+  return (next.date === tomorrow || (legacySchedule && next.date === firstServiceDay(tomorrow))) &&
     sameClosure(previous, next);
 }
 
@@ -238,6 +295,10 @@ const CLOSED_BECAUSE: Record<Exclude<ClosureReason, "nearly_full">, string> = {
 /** The notice shown in place of the closed service's time slots. */
 export function closureNotice(closure: BookingClosure): NoticeSegment[] {
   const day = formatClosureDay(closure.date);
+  const { range } = closure;
+  const period = range && range.from !== range.to
+    ? `Del ${formatClosureDays(range.from, range.to)}`
+    : undefined;
   const open = openService(closure.services);
   const closed = open === "lunch" ? "dinner" : "lunch";
 
@@ -248,29 +309,26 @@ export function closureNotice(closure: BookingClosure): NoticeSegment[] {
         ? `¡Hola! Quería consultar si tienen lugar para ${VERB[closed]} el ${day}.`
         : `¡Hola! Quería consultar si tienen lugar el ${day}.`,
     };
-    return open
-      ? [
-          `Para ${MEAL[closed]} del ${day} ya tenemos el salón casi completo. `,
-          inquiry,
-          ` y te confirmamos si todavía hay lugar. Para ${MEAL[open]} podés reservar acá como siempre.`,
-        ]
-      : [
-          `Para el ${day} ya tenemos el salón casi completo. `,
-          inquiry,
-          " y te confirmamos si todavía hay lugar.",
-        ];
+    const when = period ?? (open ? `Para ${MEAL[closed]} del ${day}` : `Para el ${day}`);
+    const service = period && open ? ` para ${MEAL[closed]}` : "";
+    return [
+      `${when} ya tenemos el salón casi completo${service}. `,
+      inquiry,
+      " y te confirmamos si todavía hay lugar." +
+        (open ? ` Para ${MEAL[open]} podés reservar acá como siempre.` : ""),
+    ];
   }
 
-  if (closure.reason === "private_event" && open) {
+  if (!period && closure.reason === "private_event" && open) {
     return [`${SERVICE_LABELS[closed]} no disponible por un evento privado`];
   }
 
   const why = CLOSED_BECAUSE[closure.reason];
-  return open
-    ? [
-        `El ${day} ${TIME_OF_DAY[closed]} el restaurante está cerrado${why}. Podés reservar para ${MEAL[open]}.`,
-      ]
-    : [`El ${day} el restaurante está cerrado${why}.`];
+  if (!open) return [`${period ?? `El ${day}`} el restaurante está cerrado${why}.`];
+  if (period) {
+    return [`${period} no ofrecemos ${SERVICE_LABELS[closed].toLowerCase()}${why}. Podés reservar para ${MEAL[open]} los días de atención.`];
+  }
+  return [`El ${day} ${TIME_OF_DAY[closed]} el restaurante está cerrado${why}. Podés reservar para ${MEAL[open]}.`];
 }
 
 /** The time field's error when a closed slot of `closure`'s date is picked. */
