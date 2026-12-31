@@ -50,6 +50,9 @@ and the payment return URL before sending messages or taking payments.
 WhatsApp confirmation is sent from the restaurant's own number
 through [YCloud](https://www.ycloud.com) (WhatsApp Business App Coexistence,
 so the number keeps working in the WhatsApp Business app on the phone).
+Once a date is selected, the form waits for availability before offering
+times. If the check fails, the guest can retry. The server checks the
+service again when saving the booking.
 
 ```
 form ──► reservations.create (Convex mutation: validate incl. /admin closures, rate-limit, save)
@@ -306,6 +309,14 @@ The **Reservas** preview and the guest booking form show both dates,
 even when guests choose a day partway through an ongoing closure.
 Tuesdays stay closed for reservations even after a closure is removed.
 Bookable dates and upcoming reservations still start today.
+
+If only the first days of a vacation were saved and those days have
+passed, choose **Varios días** and select the full period. Completed
+closures appear in the range picker but stay out of **Próximos cierres**.
+An extension must include the whole earlier closure and match its service,
+reason and internal note. If the rest of the vacation has a linked notice,
+the earlier days can join it unless they already belong to a different
+notice. Review the suggested dates before updating the public message.
 
 **Avisos** also supports independent announcements. Publishing from a
 closure links that notice to its saved days. Overlapping dates alone

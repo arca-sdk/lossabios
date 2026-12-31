@@ -329,16 +329,17 @@ function ReservationForm({
     [clock.date],
   );
 
-  // Closures staff set in /admin. While they load (or if Convex can't be
-  // reached) every slot is offered; `reservations.create` checks them again
-  // and the form shows its message on the time field.
-  const { data: closures } = useQuery(
+  // An unanswered query doesn't mean every service is available. The server
+  // checks again in case staff close a service while the form is open.
+  const { data: closures, isError, isFetching, refetch } = useQuery(
     convexQuery(api.bookingClosures.listUpcoming, { from: minDate }),
   );
+  const availabilityKnown = closures !== undefined && !isError;
 
   const form = useForm({
     defaultValues: defaultReservaFormValues,
     onSubmit: async ({ value }) => {
+      if (!availabilityKnown) return;
       setSubmitted(value);
       setSubmitError(null);
       setIsSlow(false);
@@ -783,6 +784,18 @@ function ReservationForm({
               {(field) => {
                 const error = getErrorMessage(field.state.meta.errors);
 
+                if (selectedISO && !availabilityKnown) {
+                  return isError ? (
+                    <div role="alert" className={noticeClass}>
+                      No pudimos verificar los horarios.{" "}
+                      <button type="button" className="underline" disabled={isFetching} onClick={() => void refetch()}>
+                        Reintentar
+                      </button>
+                    </div>
+                  ) : (
+                    <p role="status" className={noticeClass}>Verificando horarios…</p>
+                  );
+                }
                 return (
                   <div>
                     <ReservationTimes
@@ -864,7 +877,7 @@ function ReservationForm({
 
           <button
             type="submit"
-            disabled={isSubmitting || fullyClosed}
+            disabled={isSubmitting || fullyClosed || !availabilityKnown}
             className={cn(
               buttonVariants(),
               "h-11 w-full gap-2 bg-[#5a4830] px-4 text-base font-semibold text-white shadow-md transition-colors hover:bg-[#4a3b27] focus-visible:ring-[#7c6344]/40",

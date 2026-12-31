@@ -6,9 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BookingClosure } from "../src/lib/booking-closures";
 import { Route } from "../src/routes/reserva";
 
-let closures: BookingClosure[];
+let closures: BookingClosure[] | undefined;
+let isError: boolean;
+const refetch = vi.fn();
 const mutation = vi.fn();
-vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({ data: closures }) }));
+vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({ data: closures, isError, refetch }) }));
 vi.mock("@convex-dev/react-query", () => ({ convexQuery: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (options: object) => ({
@@ -28,6 +30,7 @@ const sunday: BookingClosure = {
 beforeEach(() => {
   vi.setSystemTime(new Date("2026-12-14T12:00:00-03:00"));
   closures = [sunday];
+  isError = false;
 });
 
 afterEach(() => {
@@ -122,6 +125,35 @@ it("shows the whole vacation when a guest chooses a day in the middle of it", as
   expect(screen.queryByRole("radio")).toBeNull();
   await pickDay("20");
   expect(screen.getAllByRole("radio")).toHaveLength(12);
+});
+
+it("waits for January 4 availability and hides both services through the vacation", async () => {
+  vi.setSystemTime(new Date("2027-01-01T12:00:00-03:00"));
+  closures = undefined;
+  const view = render(createElement(Reserva));
+  await pickDay("4");
+  const confirm = screen.getByRole<HTMLButtonElement>("button", { name: "Confirmar reserva" });
+  expect(screen.getByText("Verificando horarios…")).toBeTruthy();
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(confirm.disabled).toBe(true);
+  isError = true;
+  view.rerender(createElement(Reserva));
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(confirm.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+  expect(refetch).toHaveBeenCalledOnce();
+  isError = false;
+  closures = [{
+    date: "2027-01-04", reason: "vacation", services: ["lunch", "dinner"],
+    range: { from: "2026-12-28", to: "2027-01-05" },
+  }];
+  view.rerender(createElement(Reserva));
+  expect(screen.getByText("Del lunes 28/12 al martes 05/01 el restaurante está cerrado por vacaciones.")).toBeTruthy();
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(confirm.disabled).toBe(true);
+  await pickDay("6");
+  expect(screen.getAllByRole("radio")).toHaveLength(12);
+  expect(confirm.disabled).toBe(false);
 });
 
 it("clears a future selection when it has already started on the new date", async () => {

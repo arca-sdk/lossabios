@@ -281,7 +281,7 @@ export function AdminNotices({
             <AdminNoticeList
               notices={notices}
               today={today}
-              links={links}
+              links={closures && !closureError ? links : undefined}
               busy={busy || !!request.desde || !!request.editar}
               edit={startEditing}
               remove={(notice) => {
