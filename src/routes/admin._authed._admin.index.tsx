@@ -281,7 +281,8 @@ function UpcomingView({
   });
   const days = upcomingDays(
     data?.bookings ?? [],
-    closures ?? [],
+    // The shared staff query includes the start of ongoing closures.
+    closures?.filter((day) => day.date >= today) ?? [],
     data?.missingFrom ?? undefined,
   );
   // Both, so the days with an event don't pop in after the rest. Without

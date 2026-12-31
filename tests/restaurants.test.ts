@@ -228,6 +228,118 @@ const announcement = {
   endDate: closure.to,
 };
 
+it("keeps December 28 through January 4 together for staff as the restaurant day advances", async () => {
+  const { t, primary, second } = setup();
+  const vacation = { ...closure, to: "2027-01-04" };
+  await primary.mutation(api.bookingClosures.save, { ...closure, from: "2026-12-27", to: "2026-12-27", reason: "closed" });
+  await primary.mutation(api.bookingClosures.save, vacation);
+  const dates = [
+    "2026-12-28", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03", "2027-01-04",
+  ];
+  for (const from of ["2026-12-29", "2026-12-30", "2027-01-01", "2027-01-04"]) {
+    const staffDays = await primary.query(api.bookingClosures.list, { from });
+    expect(staffDays.map((day) => day.date)).toEqual(dates);
+    const publicDays = await t.query(api.bookingClosures.listUpcoming, { from });
+    expect(publicDays.map((day) => day.date)).toEqual(dates.filter((date) => date >= from));
+  }
+  expect(await primary.query(api.bookingClosures.list, { from: "2027-01-05" })).toEqual([]);
+  expect(await second.query(api.bookingClosures.list, { from: "2026-12-30" })).toEqual([]);
+});
+
+it("keeps a completed 90-day group separate from the identical closure that follows it", async () => {
+  const { second } = setup();
+  const past = { ...closure, from: "2026-10-01", to: "2026-12-29" };
+  const current = { ...closure, from: "2026-12-30", to: "2026-12-30" };
+  await second.mutation(api.bookingClosures.save, past);
+  await second.mutation(api.bookingClosures.save, current);
+  const before = await second.query(api.bookingClosures.list, { from: past.from });
+  expect(before).toHaveLength(91);
+  vi.setSystemTime(new Date("2026-12-30T15:00:00Z"));
+  const visible = await second.query(api.bookingClosures.list, { from: current.from });
+  expect(visible.map((row) => row.date)).toEqual([current.from]);
+  await second.mutation(api.bookingClosures.save, { ...current, note: "Hoy" });
+  await second.mutation(api.bookingClosures.remove, { from: current.from, to: current.to });
+  expect(await second.query(api.bookingClosures.list, { from: past.from })).toEqual(before.slice(0, 90));
+});
+
+it("rejects stale selections that cut into a completed group of identical days", async () => {
+  const { second } = setup();
+  await second.mutation(api.bookingClosures.save, { ...closure, from: "2026-10-01", to: "2026-12-29" });
+  await second.mutation(api.bookingClosures.save, { ...closure, from: "2026-12-30", to: "2026-12-30" });
+  vi.setSystemTime(new Date("2026-12-30T15:00:00Z"));
+  const stale = { from: "2026-10-02", to: "2026-12-30" };
+  await expect(second.mutation(api.bookingClosures.remove, stale)).rejects.toThrow("ya terminó");
+  await expect(second.mutation(api.bookingClosures.save, { ...closure, ...stale, reason: "closed" }))
+    .rejects.toThrow("ya terminó");
+  await expect(second.mutation(api.bookingClosures.save, {
+    ...closure, from: stale.to, to: "2026-12-31", replace: { ...closure, ...stale },
+  })).rejects.toThrow("ya terminó");
+  await expect(second.mutation(api.notices.save, {
+    ...announcement, closure: { ...closure, ...stale },
+  })).rejects.toThrow("ya terminó");
+});
+
+it("anchors ongoing closures at the same boundary across multiple 90-day groups and Tuesdays", async () => {
+  const { primary } = setup();
+  for (const [from, to] of [
+    ["2027-01-01", "2027-03-31"], ["2027-04-01", "2027-06-29"], ["2027-06-30", "2027-07-05"],
+  ]) {
+    await primary.mutation(api.bookingClosures.save, { ...closure, from, to });
+  }
+  for (const from of ["2027-06-29", "2027-06-30", "2027-07-05"]) {
+    const days = await primary.query(api.bookingClosures.list, { from });
+    expect(days[0].date).toBe("2027-06-30");
+    expect(days.at(-1)?.date).toBe("2027-07-05");
+  }
+});
+
+it("protects finished closures from backdated selections and rejects wholly elapsed ranges", async () => {
+  const { primary } = setup();
+  const past = { from: "2026-12-27", to: "2026-12-27" };
+  await primary.mutation(api.bookingClosures.save, { ...closure, ...past, reason: "private_event" });
+  vi.setSystemTime(new Date("2026-12-30T15:00:00Z"));
+  const overlapping = { ...closure, from: past.from };
+  await expect(primary.mutation(api.bookingClosures.save, overlapping)).rejects.toThrow("ya terminó");
+  await expect(primary.mutation(api.bookingClosures.save, { ...closure, to: "2026-12-28" }))
+    .rejects.toThrow("hoy");
+  await primary.mutation(api.bookingClosures.save, closure);
+  await expect(primary.mutation(api.bookingClosures.save, { ...overlapping, replace: closure }))
+    .rejects.toThrow("otro cierre");
+  await expect(primary.mutation(api.bookingClosures.remove, { from: past.from, to: closure.to }))
+    .rejects.toThrow("ya terminó");
+  expect(await primary.query(api.bookingClosures.forDay, { date: past.from })).toMatchObject({ reason: "private_event" });
+  await primary.mutation(api.bookingClosures.remove, { from: closure.from, to: closure.to });
+  expect(await primary.query(api.bookingClosures.forDay, { date: closure.from })).toBeNull();
+});
+
+it("corrects an ongoing vacation's start without changing the linked public notice", async () => {
+  const { t, primary } = setup();
+  vi.setSystemTime(new Date("2026-12-30T15:00:00Z"));
+  const from = "2026-12-30";
+  const original = { ...closure, from, to: "2027-01-04" };
+  await primary.mutation(api.bookingClosures.save, original);
+  const message = "Volvemos en enero.";
+  const id = await primary.mutation(api.notices.save, {
+    startDate: from, endDate: original.to, message, closure: original,
+  });
+  const actual = { ...original, from: "2026-12-28" };
+  expect(await primary.mutation(api.bookingClosures.save, {
+    ...actual, replace: { ...original, noticeId: id },
+  })).toEqual({ review: [id] });
+  const days = await primary.query(api.bookingClosures.list, { from });
+  expect(days[0]).toMatchObject({ date: actual.from, noticeId: id });
+  expect(days.at(-1)?.date).toBe(actual.to);
+  expect(days.every((day) => day.noticeId === id)).toBe(true);
+  expect(await t.query(api.notices.current, { from })).toMatchObject([{ message, startDate: from }]);
+  expect((await primary.query(api.notices.list, { from }))[0].closureChangedAt).toBeDefined();
+  await primary.mutation(api.bookingClosures.save, {
+    ...actual, to: "2027-01-03", replace: { ...actual, noticeId: id },
+  });
+  const updated = await primary.query(api.bookingClosures.list, { from: "2027-01-01" });
+  expect(updated[0].date).toBe(actual.from);
+  expect(updated.at(-1)?.date).toBe("2027-01-03");
+});
+
 it("links only matching saved days and keeps announcement details out of booking data", async () => {
   const { t, primary, second } = setup();
   await primary.mutation(api.bookingClosures.save, { ...closure, note: "Interno" });

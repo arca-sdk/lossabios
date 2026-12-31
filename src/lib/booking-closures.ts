@@ -172,6 +172,12 @@ export function sharedClosure<C extends StaffClosure>(
     : undefined;
 }
 
+/** Whether two rows are consecutive parts of the same closure, before splitting long runs. */
+export function continuesClosure(previous: StaffClosure, next: StaffClosure, legacySchedule: boolean): boolean {
+  return next.date === (legacySchedule ? nextClosableDay(previous.date) : dayAfter(previous.date)) &&
+    sameClosure(previous, next);
+}
+
 /**
  * `closures`, sorted by date, in runs of the same closure on consecutive
  * days (a Tuesday in between doesn't break one): a vacation saved at once
@@ -188,8 +194,7 @@ export function groupClosures<C extends StaffClosure>(
     const last = run?.[run.length - 1];
     if (
       last &&
-      closure.date === (legacySchedule ? nextClosableDay(last.date) : dayAfter(last.date)) &&
-      sameClosure(last, closure) &&
+      continuesClosure(last, closure, legacySchedule) &&
       daysInSpan(run[0].date, closure.date) <= MAX_CLOSURE_DAYS
     ) {
       run.push(closure);

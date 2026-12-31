@@ -6,7 +6,7 @@ import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
 import { normalizeNotice, noticeConflict, noticeIndicatorValidator, validateNotice, type NoticeField } from "./lib/notices";
 import { restaurantNow } from "./lib/reservationRules";
 import { closureReasonValidator, noticeDisplayValidator, serviceValidator } from "./schema";
-import { checkSpan, closuresBetween } from "./bookingClosures";
+import { checkSpan, closuresBetween, includesFinishedClosure } from "./bookingClosures";
 import { deleteNotice, linkedNotices } from "./lib/closureNotices";
 import { closableDays, sameClosure, sharedClosure } from "../src/lib/booking-closures";
 
@@ -127,13 +127,17 @@ export const save = mutation({
       if (closure) {
         const { from, to } = closure;
         checkSpan(from, to);
-        const days = closableDays(from, to, orgId === (await restaurantOrgId(ctx)));
+        const primary = orgId === (await restaurantOrgId(ctx));
+        const days = closableDays(from, to, primary);
         const rows = await closuresBetween(ctx, orgId, from, to);
         const saved = sharedClosure(days, rows);
         if (!saved || !sameClosure(saved, { ...saved, reason: closure.reason, services: closure.services })) {
           throw new ConvexError<NoticeError>({
             message: "El cierre cambió o ya no existe. Volvé a Cierres para revisar las fechas.",
           });
+        }
+        if (await includesFinishedClosure(ctx, rows, restaurantNow().date, primary)) {
+          throw new ConvexError<NoticeError>({ message: "El cierre incluye un período que ya terminó. Volvé a Cierres para revisar las fechas." });
         }
         if ((await linkedNotices(ctx, orgId, rows)).size > 0) {
           throw new ConvexError<NoticeError>({ message: "El cierre ya tiene un aviso. Editá el aviso vinculado." });

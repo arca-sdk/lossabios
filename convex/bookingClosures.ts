@@ -1,8 +1,17 @@
 import { publicOrg } from "./restaurants";
 import { ConvexError, v } from "convex/values";
 import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
-import { MAX_CLOSURE_DAYS, closableDays, daysInSpan, sameClosure, sharedClosure } from "../src/lib/booking-closures";
+import {
+  MAX_CLOSURE_DAYS,
+  closableDays,
+  continuesClosure,
+  daysInSpan,
+  groupClosures,
+  sameClosure,
+  sharedClosure,
+} from "../src/lib/booking-closures";
 import { mutation, query, type QueryCtx } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
 import { closureReasonValidator, serviceValidator } from "./schema";
 import { MAX_UPCOMING_CLOSURES } from "./lib/upcoming";
 import { publicClosures } from "./lib/siteContent";
@@ -34,17 +43,37 @@ export const listUpcoming = query({
 });
 
 /**
- * The staff's view of the same closures, note included: in Cierres, and the
- * private events among the upcoming bookings.
+ * The 90-day groups start at the first matching day in a sequence. Walk
+ * back to that day so advancing the calendar never shifts the boundaries.
+ */
+async function groupThrough(ctx: QueryCtx, day: Doc<"bookingClosures">, primary: boolean) {
+  const days = [day];
+  const earlier = ctx.db.query("bookingClosures")
+    .withIndex("by_org_and_date", (q) => q.eq("orgId", day.orgId).lt("date", day.date))
+    .order("desc");
+  for await (const previous of earlier) {
+    if (!continuesClosure(previous, days[days.length - 1], primary)) break;
+    days.push(previous);
+  }
+  const groups = groupClosures(days.reverse(), primary);
+  return groups[groups.length - 1];
+}
+
+/**
+ * Staff need the whole range for editing and drafting notices, even after
+ * the first day has passed. Keep the full upcoming quota for reservations.
  */
 export const list = query({
   args: { from: v.string() },
   handler: async (ctx, { from }) => {
     const orgId = await requireOrgId(ctx);
-    return await ctx.db
-      .query("bookingClosures")
+    const upcoming = await ctx.db.query("bookingClosures")
       .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", from))
       .take(MAX_UPCOMING_CLOSURES);
+    if (!upcoming.length) return upcoming;
+    const primary = orgId === (await restaurantOrgId(ctx));
+    const current = await groupThrough(ctx, upcoming[0], primary);
+    return [...current, ...upcoming.slice(1)];
   },
 });
 
@@ -84,6 +113,23 @@ export function closuresBetween({ db }: QueryCtx, orgId: string, from: string, t
     .take(MAX_CLOSURE_DAYS);
 }
 
+/** A stale selection can start partway through a completed group hidden from staff. */
+export async function includesFinishedClosure(
+  ctx: QueryCtx, rows: Doc<"bookingClosures">[], today: string, primary: boolean,
+) {
+  if (!rows.length || rows[0].date >= today) return false;
+  const upcoming = rows.find((row) => row.date >= today);
+  if (!upcoming) return true;
+  const current = await groupThrough(ctx, upcoming, primary);
+  return rows[0].date < current[0].date;
+}
+
+async function checkPastClosures(ctx: QueryCtx, rows: Doc<"bookingClosures">[], today: string, primary: boolean) {
+  if (await includesFinishedClosure(ctx, rows, today, primary)) {
+    throw new ConvexError("Hay otro cierre que ya terminó en esas fechas. Revisá la fecha de inicio.");
+  }
+}
+
 /**
  * Closes `services` on every day from `from` to `to` (both included; one
  * day is `from === to`). Only Los Sabios skips Tuesdays. Each day gets its
@@ -116,6 +162,10 @@ export const save = mutation({
     if (days.length === 0) {
       throw new ConvexError("Esos días el restaurante ya está cerrado.");
     }
+    const today = restaurantNow().date;
+    if (days[days.length - 1] < today) {
+      throw new ConvexError("Elegí un cierre que incluya hoy o algún día futuro.");
+    }
     const services = [...new Set(args.services)];
     if (services.length === 0) {
       throw new Error("Elegí al menos un servicio.");
@@ -125,33 +175,33 @@ export const save = mutation({
       throw new Error(`La nota puede tener hasta ${MAX_NOTE_LENGTH} caracteres.`);
     }
 
-    const existing = new Map(
-      (await closuresBetween(ctx, orgId, args.from, args.to)).map((c) => [c.date, c]),
-    );
+    const rows = await closuresBetween(ctx, orgId, args.from, args.to);
+    const existing = new Map(rows.map((c) => [c.date, c]));
     const { replace } = args;
-    let affected = [...existing.values()].filter((day) =>
+    let affected = rows.filter((day) =>
       !sameClosure(day, { ...day, services, reason: args.reason }),
     );
     if (replace) {
       checkSpan(replace.from, replace.to);
-      const today = restaurantNow().date;
       const original = await closuresBetween(ctx, orgId, replace.from, replace.to);
       const previous = sharedClosure(closableDays(replace.from, replace.to, primary), original);
       if (
         !previous ||
         !sameClosure(previous, { ...replace, date: replace.from }) ||
-        replace.from < today ||
-        args.from < today
+        original[original.length - 1].date < today
       ) {
         throw new ConvexError("El cierre cambió. Volvé a elegirlo antes de moverlo.");
       }
       if (days.some((date) => existing.has(date) && (date < replace.from || date > replace.to))) {
         throw new ConvexError("Ya hay otro cierre en esas fechas. Elegí otras fechas para moverlo.");
       }
+      await checkPastClosures(ctx, original, today, primary);
       affected = original;
       for (const day of original) {
         if (!days.includes(day.date)) await ctx.db.delete(day._id);
       }
+    } else {
+      await checkPastClosures(ctx, rows, today, primary);
     }
     for (const date of days) {
       const closure = existing.get(date);
@@ -192,6 +242,8 @@ export const remove = mutation({
     const orgId = await requireOrgId(ctx);
     checkSpan(from, to);
     const days = await closuresBetween(ctx, orgId, from, to);
+    const today = restaurantNow().date;
+    if (from < today) await checkPastClosures(ctx, days, today, orgId === (await restaurantOrgId(ctx)));
     const linked = await linkedNotices(ctx, orgId, days);
     // Never remove an announcement the staff didn't see in the confirmation.
     const confirmed = new Set(notices?.ids);
