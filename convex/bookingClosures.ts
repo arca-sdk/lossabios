@@ -9,6 +9,7 @@ import {
   groupClosures,
   sameClosure,
   sharedClosure,
+  type BookingClosure,
 } from "../src/lib/booking-closures";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
@@ -36,9 +37,21 @@ function isCalendarDate(date: string) {
  */
 export const listUpcoming = query({
   args: { from: v.string(), slug: v.optional(v.string()) },
-  handler: async (ctx, { from, slug }) => {
+  handler: async (ctx, { from, slug }): Promise<BookingClosure[]> => {
     const orgId = await publicOrg(ctx, slug);
-    return orgId ? publicClosures(ctx, orgId, from) : [];
+    if (!orgId) return [];
+    if (slug !== undefined) return publicClosures(ctx, orgId, from);
+
+    // Los Sabios shows the full period in Reservas. Read enough to finish
+    // the last group, then return only upcoming slots and public dates.
+    const rows = await upcomingWithStart(ctx, orgId, from, true, MAX_UPCOMING_CLOSURES + MAX_CLOSURE_DAYS - 1);
+    return groupClosures(rows).flatMap((group) => {
+      const range = group.length > 1
+        ? { from: group[0].date, to: group[group.length - 1].date }
+        : undefined;
+      return group.filter((day) => day.date >= from)
+        .map(({ date, services, reason }) => ({ date, services, reason, range }));
+    }).slice(0, MAX_UPCOMING_CLOSURES);
   },
 });
 
@@ -59,21 +72,23 @@ async function groupThrough(ctx: QueryCtx, day: Doc<"bookingClosures">, primary:
   return groups[groups.length - 1];
 }
 
-/**
- * Staff need the whole range for editing and drafting notices, even after
- * the first day has passed. Keep the full upcoming quota for reservations.
- */
+/** Include the original start of an ongoing closure without using up the upcoming quota. */
+async function upcomingWithStart(ctx: QueryCtx, orgId: string, from: string, primary: boolean, limit: number) {
+  const upcoming = await ctx.db.query("bookingClosures")
+    .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", from))
+    .take(limit);
+  if (!upcoming.length) return upcoming;
+  const current = await groupThrough(ctx, upcoming[0], primary);
+  return [...current, ...upcoming.slice(1)];
+}
+
+/** Staff need the whole range for editing and drafting notices. */
 export const list = query({
   args: { from: v.string() },
   handler: async (ctx, { from }) => {
     const orgId = await requireOrgId(ctx);
-    const upcoming = await ctx.db.query("bookingClosures")
-      .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", from))
-      .take(MAX_UPCOMING_CLOSURES);
-    if (!upcoming.length) return upcoming;
     const primary = orgId === (await restaurantOrgId(ctx));
-    const current = await groupThrough(ctx, upcoming[0], primary);
-    return [...current, ...upcoming.slice(1)];
+    return upcomingWithStart(ctx, orgId, from, primary, MAX_UPCOMING_CLOSURES);
   },
 });
 
@@ -132,9 +147,8 @@ async function checkPastClosures(ctx: QueryCtx, rows: Doc<"bookingClosures">[], 
 
 /**
  * Closes `services` on every day from `from` to `to` (both included; one
- * day is `from === to`). Only Los Sabios skips Tuesdays. Each day gets its
- * own closure, replacing whatever it had, so a date never has two
- * conflicting ones.
+ * day is `from === to`). Store both endpoints even when the restaurant
+ * is normally closed. A date never has two conflicting closures.
  */
 export const save = mutation({
   args: {
@@ -158,12 +172,8 @@ export const save = mutation({
 
     checkSpan(args.from, args.to);
     const primary = orgId === (await restaurantOrgId(ctx));
-    const days = closableDays(args.from, args.to, primary);
-    if (days.length === 0) {
-      throw new ConvexError("Esos días el restaurante ya está cerrado.");
-    }
     const today = restaurantNow().date;
-    if (days[days.length - 1] < today) {
+    if (args.to < today) {
       throw new ConvexError("Elegí un cierre que incluya hoy o algún día futuro.");
     }
     const services = [...new Set(args.services)];
@@ -177,6 +187,7 @@ export const save = mutation({
 
     const rows = await closuresBetween(ctx, orgId, args.from, args.to);
     const existing = new Map(rows.map((c) => [c.date, c]));
+    const days = closableDays(args.from, args.to, primary, existing);
     const { replace } = args;
     let affected = rows.filter((day) =>
       !sameClosure(day, { ...day, services, reason: args.reason }),
@@ -184,7 +195,7 @@ export const save = mutation({
     if (replace) {
       checkSpan(replace.from, replace.to);
       const original = await closuresBetween(ctx, orgId, replace.from, replace.to);
-      const previous = sharedClosure(closableDays(replace.from, replace.to, primary), original);
+      const previous = sharedClosure(replace.from, replace.to, original, primary);
       if (
         !previous ||
         !sameClosure(previous, { ...replace, date: replace.from }) ||

@@ -37,7 +37,7 @@ import { DateInput } from "@/components/date-input";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { adminTabQuery } from "@/lib/admin-tab-query";
-import { closableDays, groupClosures, sharedClosure } from "@/lib/booking-closures";
+import { groupClosures, sharedClosure } from "@/lib/booking-closures";
 import {
   closureAnnouncement,
   closureForNotice,
@@ -221,7 +221,7 @@ export function AdminNotices({
       if (notice) startEditing(notice);
       else setOpenError("El aviso ya no está disponible.");
     } else if (desde && hasta) {
-      const saved = sharedClosure(closableDays(desde, hasta, isPrimary), closures ?? []);
+      const saved = sharedClosure(desde, hasta, closures ?? [], isPrimary);
       if (!saved) {
         setOpenError("No pudimos encontrar ese cierre. Revisá las fechas en Cierres.");
       } else {

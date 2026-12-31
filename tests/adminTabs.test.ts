@@ -844,6 +844,9 @@ it("allows December 28 as the start of an ongoing vacation on December 30 and pr
   expect(start.checkValidity()).toBe(true);
   const end = screen.getByLabelText<HTMLInputElement>("Nueva fecha de fin");
   expect(end.value).toBe("04/01/2027");
+  expect(screen.getByText("Del lunes 28/12 al lunes 04/01 el restaurante está cerrado por vacaciones.")).toBeTruthy();
+  fireEvent.change(end, { target: { value: "05/01/2027" } });
+  expect(screen.getByText("Del lunes 28/12 al martes 05/01 el restaurante está cerrado por vacaciones.")).toBeTruthy();
   fireEvent.change(end, { target: { value: "28/12/2026" } });
   expect(end.checkValidity()).toBe(false);
   fireEvent.change(end, { target: { value: "04/01/2027" } });
@@ -873,9 +876,10 @@ it("lets a range begin in the past while keeping past single days and past end d
   expect(day("28").disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Varios días" }));
   expect(day("28").disabled).toBe(false);
-  expect(day("29").disabled).toBe(true);
+  expect(day("29").disabled).toBe(false);
   fireEvent.click(day("28"));
   expect(day("27").disabled).toBe(true);
+  expect(day("29").disabled).toBe(true);
   fireEvent.click(day("31"));
   saveClosure.mockResolvedValueOnce({ review: [] });
   fireEvent.click(screen.getByRole("button", { name: "Guardar cierre" }));
@@ -883,6 +887,168 @@ it("lets a range begin in the past while keeping past single days and past end d
   expect(saveClosure.mock.calls[0][0]).toMatchObject({
     from: "2026-12-28", to: "2026-12-31", reason: "vacation",
   });
+});
+
+async function openJanuaryVacation() {
+  const { client } = await open(member, staff, undefined, "2027-01-01T15:00:00Z");
+  const from = restaurantNow().date;
+  const days = convexQuery(api.bookingClosures.list, { from }).queryKey;
+  const notices = convexQuery(api.notices.list, { from }).queryKey;
+  await waitFor(() => expect(client.getQueryData(notices)).toEqual([]));
+  client.setQueryData(days, [11, 13, 14, 15, 16, 17, 18, 19].map((day) => ({
+    ...vacationDays[0], _id: String(day), date: `2027-01-${day}`, noticeId: publicNotice._id,
+  })));
+  client.setQueryData(notices, [{ ...publicNotice, endDate: "2027-01-19" }]);
+  fireEvent.click(screen.getByRole("link", { name: "Cierres y avisos" }));
+  await screen.findByRole("button", { name: "Editar cierre" });
+  fireEvent.click(screen.getByRole("button", { name: "Varios días" }));
+  const day = (number: string) => screen.getByText(number, { selector: "button" });
+  fireEvent.click(day("13"));
+  return day;
+}
+
+it("explains when January 13–15 is part of a saved vacation and lets staff edit the whole closure", async () => {
+  const day = await openJanuaryVacation();
+  fireEvent.click(day("15"));
+
+  expect(day("14").getAttribute("data-range-middle")).toBe("true");
+  expect(screen.getByText("El cierre completo va del lunes 11/01 al martes 19/01.")).toBeTruthy();
+  expect(screen.getByText("Estás editando solo del miércoles 13/01 al viernes 15/01.")).toBeTruthy();
+  expect(screen.queryByText("Mover selección")).toBeNull();
+  expect(screen.getByText("Del lunes 11/01 al martes 19/01 el restaurante está cerrado por vacaciones.")).toBeTruthy();
+  const save = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Guardar cambios", description: "No hay cambios para guardar.",
+  });
+  expect(save.disabled).toBe(true);
+  const note = screen.getByLabelText(/Nota interna/);
+  fireEvent.change(note, { target: { value: "Horario especial" } });
+  expect(save.disabled).toBe(false);
+  expect(screen.getByText("Del miércoles 13/01 al viernes 15/01 el restaurante está cerrado por vacaciones.")).toBeTruthy();
+  expect(screen.queryByText("No hay cambios para guardar.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Editar cierre completo" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Seguir editando" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByDisplayValue("Horario especial")).toBeTruthy();
+  fireEvent.change(note, { target: { value: vacationDays[0].note } });
+  expect(save.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Editar cierre completo" }));
+  expect(screen.getByText("Cierre del lunes 11/01 al martes 19/01")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Editar cierre completo" })).toBeNull();
+  expect(day("11").getAttribute("data-range-start")).toBe("true");
+  expect(day("19").getAttribute("data-range-end")).toBe("true");
+  expect(screen.getByRole("button", { name: "Cambiar fechas" })).toBeTruthy();
+  expect(saveClosure).not.toHaveBeenCalled();
+  expect(removeClosure).not.toHaveBeenCalled();
+});
+
+it("explains which days return to regular hours before replacing January 13–14", async () => {
+  const day = await openJanuaryVacation();
+  fireEvent.click(day("14"));
+  const changeDates = () => screen.getByRole("button", { name: "Cambiar estas fechas por otras" });
+  const note = screen.getByLabelText(/Nota interna/);
+  expect(note.compareDocumentPosition(changeDates()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByLabelText("Nueva fecha de inicio")).toBeNull();
+  fireEvent.change(note, { target: { value: "Borrador" } });
+  fireEvent.click(changeDates());
+  expect(screen.getByText("El resto del cierre no cambia.")).toBeTruthy();
+  const changeStart = (value: string) => fireEvent.change(screen.getByLabelText("Nueva fecha de inicio"), { target: { value } });
+  const changeEnd = (value: string) => fireEvent.change(screen.getByLabelText("Nueva fecha de fin"), { target: { value } });
+  changeStart("14/01/2027");
+  expect(screen.getByText("Volverá a regir el horario habitual el miércoles 13/01.")).toBeTruthy();
+  changeEnd("15/01/2027");
+  expect(screen.getByRole<HTMLButtonElement>("button", {
+    name: "Guardar cambios", description: "El viernes 15/01 ya tiene un cierre. Elegí otras fechas.",
+  }).disabled).toBe(true);
+  expect(screen.queryByText(/El cierre se aplicará/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancelar cambio de fechas" }));
+  expect(screen.getByDisplayValue("Borrador")).toBeTruthy();
+  expect(screen.queryByLabelText("Nueva fecha de inicio")).toBeNull();
+  expect(saveClosure).not.toHaveBeenCalled();
+
+  fireEvent.click(changeDates());
+  changeStart("22/01/2027");
+  changeEnd("23/01/2027");
+  expect(screen.getByText("El cierre se aplicará del viernes 22/01 al sábado 23/01.")).toBeTruthy();
+  expect(screen.getByText("Volverá a regir el horario habitual del miércoles 13/01 al jueves 14/01.")).toBeTruthy();
+  saveClosure.mockResolvedValueOnce({ review: [] });
+  fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+  await screen.findByText("Cierre guardado.");
+  expect(saveClosure.mock.calls[0][0]).toMatchObject({
+    from: "2027-01-22", to: "2027-01-23", note: "Borrador",
+    replace: { from: "2027-01-13", to: "2027-01-14", noticeId: publicNotice._id },
+  });
+  expect(removeClosure).not.toHaveBeenCalled();
+});
+
+it("keeps a single-day edit inside a longer closure scoped to the chosen day", async () => {
+  await openClosures();
+  fireEvent.click(screen.getByRole("button", { name: /miércoles, 30 de diciembre/i }));
+  expect(screen.getByText("Estás editando solo el miércoles 30/12.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Cambiar esta fecha por otra" })).toBeTruthy();
+  expect(screen.getByText("No hay cambios para guardar.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Cena" }));
+  saveClosure.mockResolvedValueOnce({ review: [] });
+  fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+  await screen.findByText("Cierre guardado.");
+  expect(saveClosure.mock.calls[0][0]).toMatchObject({
+    from: "2026-12-30", to: "2026-12-30", services: ["dinner"],
+  });
+});
+
+it("shows January 11 through 19 in the Reservas preview before the closure is saved", async () => {
+  await open(member, staff, undefined, "2027-01-01T15:00:00Z");
+  fireEvent.click(screen.getByRole("link", { name: "Cierres y avisos" }));
+  await screen.findByText("No hay cierres programados.");
+  fireEvent.click(screen.getByRole("button", { name: "Varios días" }));
+  fireEvent.click(screen.getByRole("button", { name: /lunes, 11 de enero/i }));
+  fireEvent.click(screen.getByRole("button", { name: /martes, 19 de enero/i }));
+  expect(screen.getByText("Del lunes 11/01 al martes 19/01 el restaurante está cerrado por vacaciones.")).toBeTruthy();
+  expect(screen.queryByText("No hay cambios para guardar.")).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Guardar cierre" }).disabled).toBe(false);
+  expect(saveClosure).not.toHaveBeenCalled();
+  expect(saveNotice).not.toHaveBeenCalled();
+});
+
+it("allows a single Tuesday and includes it in the preview when a range starts on Tuesday", async () => {
+  await open();
+  fireEvent.click(screen.getByRole("link", { name: "Cierres y avisos" }));
+  await screen.findByText("No hay cierres programados.");
+  fireEvent.click(screen.getByText("29", { selector: "button" }));
+  expect(screen.getByText("Cerrar el martes 29/12")).toBeTruthy();
+  expect(screen.getByRole("radio", { name: "Todo el día", checked: true })).toBeTruthy();
+  expect(screen.getByRole("radio", { name: "Cerrado", checked: true })).toBeTruthy();
+  expect(screen.queryByText("Mensaje al elegir la fecha en Reservas")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Varios días" }));
+  fireEvent.click(screen.getByText("31", { selector: "button" }));
+  expect(screen.getByText("Cerrar del martes 29/12 al jueves 31/12")).toBeTruthy();
+  expect(screen.getByText("Del martes 29/12 al jueves 31/12 el restaurante está cerrado por vacaciones.")).toBeTruthy();
+});
+
+it("selects Tuesday January 5 as the inclusive vacation end for the notice and indicator", async () => {
+  const { client } = await open(member, staff, undefined, "2027-01-01T15:00:00Z");
+  const key = convexQuery(api.bookingClosures.list, { from: restaurantNow().date }).queryKey;
+  await waitFor(() => expect(client.getQueryData(key)).toEqual([]));
+  fireEvent.click(screen.getByRole("link", { name: "Cierres y avisos" }));
+  await screen.findByText("No hay cierres programados.");
+  fireEvent.click(screen.getByRole("button", { name: "Varios días" }));
+  fireEvent.click(screen.getByRole("button", { name: /28 de diciembre/i }));
+  const end = screen.getByRole<HTMLButtonElement>("button", { name: /martes, 5 de enero/i });
+  expect(end.disabled).toBe(false);
+  fireEvent.click(end);
+  expect(screen.getByText("Cerrar del lunes 28/12 al martes 05/01")).toBeTruthy();
+  expect(screen.getByText(/Abarca 9 días/)).toBeTruthy();
+  saveClosure.mockImplementationOnce(async () => {
+    const dates = ["2027-01-01", "2027-01-02", "2027-01-03", "2027-01-04", "2027-01-05"];
+    client.setQueryData(key, [...vacationDays, ...dates.map((date) => ({ ...vacationDays[0], date, _id: date }))]);
+    return { review: [] };
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: /Informar a los clientes/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Guardar y preparar aviso" }));
+  const message = await screen.findByLabelText<HTMLTextAreaElement>("Aviso");
+  expect(message.value).toBe("Del lunes 28 de diciembre al martes 5 de enero estamos cerrados por vacaciones.");
+  expect(screen.getByLabelText<HTMLInputElement>("Hasta el (incluido)").value).toBe("05/01/2027");
+  expect(screen.getByLabelText<HTMLInputElement>("Mostrar indicador hasta (incluido)").value).toBe("05/01/2027");
+  expect(saveNotice).not.toHaveBeenCalled();
 });
 
 it("moves a closure and offers a reviewed update without replacing custom text automatically", async () => {
