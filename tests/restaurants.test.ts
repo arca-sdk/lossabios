@@ -440,6 +440,138 @@ it("protects finished closures from backdated selections and rejects wholly elap
   expect(await primary.query(api.bookingClosures.forDay, { date: closure.from })).toBeNull();
 });
 
+it("completes a vacation that only has its first day saved, even when that day is already past", async () => {
+  const { t, primary, second } = setup();
+  const vacation = { ...closure, to: "2027-01-05" };
+  await primary.mutation(api.bookingClosures.save, { ...closure, to: closure.from });
+  const first = await primary.query(api.bookingClosures.forDay, { date: closure.from });
+  const popup = {
+    message: "Del 28 de diciembre al 5 de enero estamos cerrados por vacaciones.",
+    startDate: vacation.from, endDate: vacation.to, display: "popup" as const,
+  };
+  const id = await primary.mutation(api.notices.save, popup);
+  vi.setSystemTime(new Date("2026-12-31T15:00:00Z"));
+  const from = "2026-12-31";
+  expect(await primary.query(api.bookingClosures.list, { from })).toEqual([]);
+  expect(await primary.query(api.bookingClosures.recent, { before: from })).toEqual([first]);
+  expect(await second.query(api.bookingClosures.recent, { before: from })).toEqual([]);
+  await expect(t.query(api.bookingClosures.recent, { before: from })).rejects.toThrow("No autenticado");
+  expect(await t.query(api.notices.current, { from })).toEqual([{ ...popup, _id: id }]);
+  expect(await t.query(api.bookingClosures.listUpcoming, { from })).toEqual([]);
+  expect(await primary.mutation(api.bookingClosures.save, vacation)).toEqual({ review: [] });
+  const days = await primary.query(api.bookingClosures.list, { from });
+  expect(days.every((day) => !day.noticeId)).toBe(true);
+  expect(days[0]).toEqual(first);
+  expect(days.map((day) => day.date)).toEqual([
+    "2026-12-28", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03", "2027-01-04", "2027-01-05",
+  ]);
+  const publicDays = await t.query(api.bookingClosures.listUpcoming, { from });
+  expect(publicDays.find((day) => day.date === "2027-01-04")).toEqual({
+    date: "2027-01-04", reason: "vacation", services: closure.services,
+    range: { from: vacation.from, to: vacation.to },
+  });
+  for (const time of ["12:00", "20:00"]) {
+    await expect(t.mutation(api.reservations.create, { ...booking, date: "2027-01-04", time }))
+      .rejects.toThrow("vacaciones");
+  }
+  await expect(t.mutation(api.reservations.create, { ...booking, date: "2027-01-06" }))
+    .resolves.toHaveProperty("reservationId");
+});
+
+it("protects the whole earlier closure and its details when extending a vacation", async () => {
+  const { primary } = setup();
+  const first = { ...closure, from: "2026-12-27", to: closure.from };
+  await primary.mutation(api.bookingClosures.save, first);
+  vi.setSystemTime(new Date("2026-12-31T15:00:00Z"));
+  const rest = { ...closure, from: "2026-12-31", to: "2027-01-05" };
+  await primary.mutation(api.bookingClosures.save, rest);
+  const id = await primary.mutation(api.notices.save, { ...announcement, endDate: rest.to, closure: rest });
+  const replace = { ...rest, noticeId: id };
+  const full = { ...rest, from: first.from };
+  for (const edit of [
+    { ...full, from: closure.from }, { ...full, note: "Otro evento" },
+    { ...full, services: ["dinner" as const] }, { ...full, reason: "private_event" as const },
+  ]) {
+    await expect(primary.mutation(api.bookingClosures.save, edit)).rejects.toThrow("ya terminó");
+    await expect(primary.mutation(api.bookingClosures.save, { ...edit, replace })).rejects.toThrow("otro cierre");
+  }
+  await expect(primary.mutation(api.bookingClosures.save, { ...full, replace, to: "2027-01-04" }))
+    .rejects.toThrow("otro cierre");
+  expect(await primary.query(api.bookingClosures.forDay, { date: "2026-12-30" })).toBeNull();
+  expect((await primary.query(api.bookingClosures.list, { from: rest.from }))[0].date).toBe(rest.from);
+  expect((await primary.query(api.notices.list, { from: rest.from }))[0].closureRevision).toBeUndefined();
+});
+
+it("leaves two independently linked vacations intact even when their services and reasons match", async () => {
+  const { primary } = setup();
+  const first = { ...closure, to: closure.from };
+  const rest = { ...closure, from: "2026-12-31", to: "2027-01-05" };
+  for (const period of [first, rest]) {
+    await primary.mutation(api.bookingClosures.save, period);
+    await primary.mutation(api.notices.save, { ...announcement, endDate: rest.to, closure: period });
+  }
+  vi.setSystemTime(new Date("2026-12-31T15:00:00Z"));
+  const rows = await primary.query(api.bookingClosures.list, { from: first.from });
+  const full = { ...rest, from: first.from };
+  await expect(primary.mutation(api.bookingClosures.save, full)).rejects.toThrow("ya terminó");
+  await expect(primary.mutation(api.bookingClosures.save, {
+    ...full, replace: { ...rest, noticeId: rows[1].noticeId },
+  })).rejects.toThrow("otro cierre");
+  expect(await primary.query(api.bookingClosures.list, { from: first.from })).toEqual(rows);
+});
+
+it("does not adopt a future event's notice just because a new range includes its date", async () => {
+  const { primary } = setup();
+  const future = { ...closure, from: "2027-01-03", to: "2027-01-03" };
+  await primary.mutation(api.bookingClosures.save, future);
+  const id = await primary.mutation(api.notices.save, { ...announcement, endDate: future.to, closure: future });
+  vi.setSystemTime(new Date("2026-12-31T15:00:00Z"));
+  const saved = await primary.mutation(api.bookingClosures.save, { ...closure, to: "2027-01-05" });
+  expect(saved.review).toEqual([]);
+  const days = await primary.query(api.bookingClosures.list, { from: closure.from });
+  expect(days.filter((day) => day.noticeId === id).map((day) => day.date)).toEqual([future.from]);
+});
+
+it("recognizes the ongoing link when the extension ends today on an implicit Tuesday", async () => {
+  const { primary } = setup();
+  const first = "2026-12-26";
+  await primary.mutation(api.bookingClosures.save, { ...closure, from: first, to: first });
+  await primary.mutation(api.bookingClosures.save, closure);
+  const id = await primary.mutation(api.notices.save, { ...announcement, closure });
+  vi.setSystemTime(new Date("2026-12-29T15:00:00Z"));
+  const today = "2026-12-29";
+  expect(await primary.query(api.bookingClosures.forDay, { date: today })).toBeNull();
+  expect(await primary.mutation(api.bookingClosures.save, { ...closure, from: first, to: today }))
+    .toEqual({ review: [id] });
+  const days = await primary.query(api.bookingClosures.list, { from: today });
+  expect(days[0].date).toBe(first);
+  expect(days.at(-1)?.date).toBe(closure.to);
+  expect(days.every((day) => day.noticeId === id)).toBe(true);
+});
+
+it.each(["calendar", "change dates"])("joins the saved vacation start to its linked remainder via %s", async (method) => {
+  const { t, primary } = setup();
+  await primary.mutation(api.bookingClosures.save, { ...closure, to: closure.from });
+  vi.setSystemTime(new Date("2026-12-31T15:00:00Z"));
+  const rest = { ...closure, from: "2026-12-31", to: "2027-01-05" };
+  await primary.mutation(api.bookingClosures.save, rest);
+  const popup = { message: "Del 31 al 5 estamos cerrados.", startDate: rest.from, endDate: rest.to, display: "popup" as const };
+  const id = await primary.mutation(api.notices.save, { ...popup, closure: rest });
+  const from = rest.from;
+  expect((await primary.query(api.bookingClosures.list, { from }))[0].date).toBe(rest.from);
+  const edit = method === "calendar" ? closure : {
+    ...closure, to: rest.to, replace: { ...rest, noticeId: id },
+  };
+  expect(await primary.mutation(api.bookingClosures.save, edit)).toEqual({ review: [id] });
+  const days = await primary.query(api.bookingClosures.list, { from });
+  expect(days.map((day) => day.date)).toEqual([
+    "2026-12-28", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03", "2027-01-04", "2027-01-05",
+  ]);
+  expect(days.every((day) => day.noticeId === id)).toBe(true);
+  expect(await primary.query(api.notices.list, { from })).toMatchObject([{ _id: id, closureRevision: 1 }]);
+  expect(await t.query(api.notices.current, { from })).toEqual([{ ...popup, _id: id }]);
+});
+
 it("corrects an ongoing vacation's start without changing the linked public notice", async () => {
   const { t, primary } = setup();
   vi.setSystemTime(new Date("2026-12-30T15:00:00Z"));

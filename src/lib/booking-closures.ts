@@ -168,6 +168,30 @@ export function sameClosure(a: StaffClosure, b: StaffClosure): boolean {
 }
 
 /**
+ * A backdated range can fill a gap between the first saved day and the
+ * rest of a vacation. Only unlinked past days can take on the current
+ * closure's link. Never infer a link from an announcement's dates or text.
+ */
+export function backdatedExtension<C extends StaffClosure>(
+  from: string, to: string, rows: readonly C[], today: string, legacySchedule: boolean,
+): C | undefined {
+  if (from >= today || to < today) return;
+  const selected = rows.filter((day) => day.date >= from && day.date <= to);
+  if (!selected.length) return;
+  // When the pick ends on a Tuesday, Wednesday can confirm the link
+  // across the day off without becoming part of the edit.
+  const current = selected.find((day) => day.date === today)
+    ?? (legacySchedule ? closureAcrossDayOff(today, rows) : undefined);
+  const source = current ?? selected[0];
+  if (source.date > today) return;
+  const matches = selected.every((day) => {
+    const canLink = current?.noticeId && day.date < today && !day.noticeId;
+    return sameClosure(source, canLink ? { ...day, noticeId: current.noticeId } : day);
+  });
+  return matches ? source : undefined;
+}
+
+/**
  * Linking a notice requires the same saved closure across the range.
  * A saved Tuesday inside the range must match, even though it can be absent.
  */

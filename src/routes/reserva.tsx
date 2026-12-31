@@ -63,6 +63,7 @@ import {
 import { findClosure, isClosedSlot } from "@/lib/booking-closures";
 import { reportUnexpected } from "@/lib/monitoring";
 import { track } from "@/lib/posthog";
+import { useReceiptStalled } from "@/lib/receipt";
 import {
   missingConfirmationMessage,
   typedBookingMessage,
@@ -329,16 +330,17 @@ function ReservationForm({
     [clock.date],
   );
 
-  // Closures staff set in /admin. While they load (or if Convex can't be
-  // reached) every slot is offered; `reservations.create` checks them again
-  // and the form shows its message on the time field.
-  const { data: closures } = useQuery(
+  // An unanswered query doesn't mean every service is available. The server
+  // checks again in case staff close a service while the form is open.
+  const { data: closures, isError, isFetching, refetch } = useQuery(
     convexQuery(api.bookingClosures.listUpcoming, { from: minDate }),
   );
+  const availabilityKnown = closures !== undefined && !isError;
 
   const form = useForm({
     defaultValues: defaultReservaFormValues,
     onSubmit: async ({ value }) => {
+      if (!availabilityKnown) return;
       setSubmitted(value);
       setSubmitError(null);
       setIsSlow(false);
@@ -376,6 +378,9 @@ function ReservationForm({
   const selectedISO = useStore(form.store, (state) => state.values.date);
   const selectedTime = useStore(form.store, (state) => state.values.time);
   const isSubmitting = useStore(form.store, (state) => state.isSubmitting);
+  // Convex can keep waiting while offline. Leave the query live so a late
+  // answer replaces the inquiry link with the actual availability.
+  const availabilityStalled = useReceiptStalled(!!selectedISO && !availabilityKnown && !isError);
   const selectedDate = useMemo(
     () => (selectedISO ? parseLocalDate(selectedISO) : null),
     [selectedISO],
@@ -783,6 +788,33 @@ function ReservationForm({
               {(field) => {
                 const error = getErrorMessage(field.state.meta.errors);
 
+                if (selectedISO && !availabilityKnown) {
+                  if (!isError && !availabilityStalled) {
+                    return <p role="status" className={noticeClass}>Verificando horarios…</p>;
+                  }
+                  return (
+                    <div role={isError ? "alert" : "status"} className={noticeClass}>
+                      <p>{isError ? "No pudimos verificar los horarios." : "Estamos tardando en verificar los horarios."}</p>
+                      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
+                        {isError && (
+                          <button
+                            type="button"
+                            className="underline underline-offset-2"
+                            disabled={isFetching}
+                            onClick={() => void refetch()}
+                          >
+                            Reintentar
+                          </button>
+                        )}
+                        <WhatsappInquiryLink
+                          message={`¡Hola! ¿Tienen disponibilidad para el ${formatLongDate(selectedISO)}?`}
+                        >
+                          Consultá por WhatsApp
+                        </WhatsappInquiryLink>
+                      </div>
+                    </div>
+                  );
+                }
                 return (
                   <div>
                     <ReservationTimes
@@ -864,7 +896,7 @@ function ReservationForm({
 
           <button
             type="submit"
-            disabled={isSubmitting || fullyClosed}
+            disabled={isSubmitting || fullyClosed || !availabilityKnown}
             className={cn(
               buttonVariants(),
               "h-11 w-full gap-2 bg-[#5a4830] px-4 text-base font-semibold text-white shadow-md transition-colors hover:bg-[#4a3b27] focus-visible:ring-[#7c6344]/40",

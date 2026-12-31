@@ -19,7 +19,7 @@ export function AdminNoticeList({
 }: {
   today: string;
   notices?: Notice[];
-  links: Map<string, ClosureForNotice[]>;
+  links?: Map<string, ClosureForNotice[]>;
   busy: boolean;
   edit: (notice?: Notice) => void;
   remove: (notice: Notice) => void;
@@ -74,7 +74,12 @@ export function AdminNoticeList({
                   </span>
                 </div>
               )}
-              {links.get(notice._id)?.map((closure) => (
+              {links && !links.has(notice._id) && (
+                <p className="text-sm text-muted-foreground">
+                  Sin cierre vigente o programado vinculado. Este aviso no bloquea reservas.
+                </p>
+              )}
+              {links?.get(notice._id)?.map((closure) => (
                 <div key={closure.from} className="flex items-center gap-2 text-xs text-muted-foreground">
                   <Link2 aria-hidden="true" className="size-4 shrink-0" />
                   Cierre vinculado · {closureSummary(closure)}

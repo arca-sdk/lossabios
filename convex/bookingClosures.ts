@@ -3,6 +3,7 @@ import { ConvexError, v } from "convex/values";
 import { requireOrg, requireOrgId, restaurantOrgId } from "./auth";
 import {
   MAX_CLOSURE_DAYS,
+  backdatedExtension,
   closableDays,
   closureAcrossDayOff,
   closureForEdit,
@@ -19,7 +20,7 @@ import { closureReasonValidator, serviceValidator } from "./schema";
 import { MAX_UPCOMING_CLOSURES } from "./lib/upcoming";
 import { publicClosures } from "./lib/siteContent";
 import { deleteNotice, linkedNotices, markClosureChanged } from "./lib/closureNotices";
-import { addDays, restaurantNow } from "./lib/reservationRules";
+import { addDays, formatShortDate, restaurantNow } from "./lib/reservationRules";
 
 const MAX_NOTE_LENGTH = 200;
 const ISO_DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
@@ -74,14 +75,18 @@ async function groupThrough(ctx: QueryCtx, day: Doc<"bookingClosures">, primary:
   return groups[groups.length - 1];
 }
 
-/** Include the original start of an ongoing closure without using up the upcoming quota. */
+/** Anchor the first group without using up the quota for the requested dates. */
+async function withGroupStart(ctx: QueryCtx, rows: Doc<"bookingClosures">[], primary: boolean) {
+  if (!rows.length) return rows;
+  const current = await groupThrough(ctx, rows[0], primary);
+  return [...current, ...rows.slice(1)];
+}
+
 async function upcomingWithStart(ctx: QueryCtx, orgId: string, from: string, primary: boolean, limit: number) {
   const upcoming = await ctx.db.query("bookingClosures")
     .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", from))
     .take(limit);
-  if (!upcoming.length) return upcoming;
-  const current = await groupThrough(ctx, upcoming[0], primary);
-  return [...current, ...upcoming.slice(1)];
+  return withGroupStart(ctx, upcoming, primary);
 }
 
 /** Staff need the whole range for editing and drafting notices. */
@@ -91,6 +96,20 @@ export const list = query({
     const orgId = await requireOrgId(ctx);
     const primary = orgId === (await restaurantOrgId(ctx));
     return upcomingWithStart(ctx, orgId, from, primary, MAX_UPCOMING_CLOSURES);
+  },
+});
+
+/** Only the range picker needs past dates outside the ongoing closure. */
+export const recent = query({
+  args: { before: v.string() },
+  handler: async (ctx, { before }) => {
+    const orgId = await requireOrgId(ctx);
+    const earliest = addDays(before, 1 - MAX_CLOSURE_DAYS);
+    const rows = await ctx.db.query("bookingClosures")
+      .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", earliest).lt("date", before))
+      .take(MAX_CLOSURE_DAYS - 1);
+    if (!rows.length) return rows;
+    return withGroupStart(ctx, rows, orgId === (await restaurantOrgId(ctx)));
   },
 });
 
@@ -158,7 +177,7 @@ export async function includesFinishedClosure(
 
 async function checkPastClosures(ctx: QueryCtx, rows: Doc<"bookingClosures">[], today: string, primary: boolean) {
   if (await includesFinishedClosure(ctx, rows, today, primary)) {
-    throw new ConvexError("Hay otro cierre que ya terminó en esas fechas. Revisá la fecha de inicio.");
+    throw new ConvexError(`El ${formatShortDate(rows[0].date)} tiene un cierre que ya terminó. Revisá la fecha de inicio.`);
   }
 }
 
@@ -206,6 +225,16 @@ export const save = mutation({
     const existing = new Map(rows.map((c) => [c.date, c]));
     const days = closableDays(args.from, args.to, primary, existing);
     const { replace } = args;
+    // A matching first day may have dropped out of the upcoming list before
+    // staff entered the rest. Reuse it only as part of a complete group,
+    // never when a stale selection cuts into a previous 90-day group.
+    const source = !match || match.extendsRange
+      ? backdatedExtension(args.from, args.to, nearby, today, primary)
+      : undefined;
+    const extension = source &&
+      sameClosure(source, { ...source, services, reason: args.reason, note }) &&
+      (rows[0].date >= today || (await groupThrough(ctx, rows[0], primary))[0].date >= args.from)
+      ? source : undefined;
     let affected = rows.filter((day) =>
       !sameClosure(day, { ...day, services, reason: args.reason }),
     );
@@ -220,26 +249,37 @@ export const save = mutation({
       ) {
         throw new ConvexError("El cierre cambió. Volvé a elegirlo antes de moverlo.");
       }
-      if (days.some((date) => existing.has(date) && (date < replace.from || date > replace.to))) {
-        throw new ConvexError("Ya hay otro cierre en esas fechas. Elegí otras fechas para moverlo.");
+      const overlap = rows.filter(({ date }) => date < replace.from || date > replace.to);
+      if (overlap.length) {
+        // Only an earlier start can include matching, completed days. Moving
+        // a selection onto the rest of its own closure is still a conflict.
+        const start = (await groupThrough(ctx, original[0], primary))[0].date;
+        if (!extension || args.to < replace.to || overlap.some(({ date }) => date >= today || date >= start)) {
+          throw new ConvexError("Ya hay otro cierre en esas fechas. Elegí otras fechas para moverlo.");
+        }
       }
       await checkPastClosures(ctx, originalHistory, today, primary);
       affected = original;
       for (const day of original) {
         if (!days.includes(day.date)) await ctx.db.delete(day._id);
       }
+    } else if (extension) {
+      affected.push(extension);
     } else {
       await checkPastClosures(ctx, history, today, primary);
     }
     for (const date of days) {
       const closure = existing.get(date);
       if (closure) {
-        await ctx.db.patch(closure._id, { services, reason: args.reason, note });
+        if (!extension) await ctx.db.patch(closure._id, { services, reason: args.reason, note });
+        else if (extension.noticeId && !closure.noticeId) {
+          await ctx.db.patch(closure._id, { noticeId: extension.noticeId });
+        }
       } else {
         // Infer the link from the original rows, before applying any edits.
         // An explicit move always carries its own link to the new dates.
-        let noticeId = replace?.noticeId;
-        if (!replace && primary && !isOpenWeekday(date)) {
+        let noticeId = replace?.noticeId ?? extension?.noticeId;
+        if (!replace && !extension && primary && !isOpenWeekday(date)) {
           const inside = closureAcrossDayOff(date, nearby);
           const source = inside ?? match?.closure;
           noticeId = source?.noticeId;

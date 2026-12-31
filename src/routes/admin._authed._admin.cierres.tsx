@@ -45,6 +45,7 @@ import { parseLocalDate, toLocalISODate } from "@/lib/booking";
 import {
   MAX_CLOSURE_DAYS,
   REASON_LABELS,
+  backdatedExtension,
   closureForEdit,
   daysInSpan,
   firstServiceDay,
@@ -197,6 +198,16 @@ function ClosuresPage() {
   const [removal, setRemoval] = useState<Doc<"notices">[]>();
   const [mode, setMode] = useState<Mode>("day");
   const [selection, setSelection] = useState<Selection>();
+  const { data: recent, isError: recentError } = useQuery(
+    adminTabQuery(api.bookingClosures.recent, isAuthenticated && (mode === "range" || moving)
+      ? { before: today } : "skip"),
+  );
+  // The live list already includes the start of an ongoing closure. Earlier
+  // days belong in the calendar, never in "Próximos cierres" or "Quitar".
+  const finished = useMemo(() => (recent ?? []).filter(
+    (day) => day.date < (closures?.[0]?.date ?? today),
+  ), [recent, closures, today]);
+  const calendarRows = useMemo(() => [...finished, ...(closures ?? [])], [finished, closures]);
   // The calendar's month, so a date picked from outside it (`?dia=`, or a
   // closure's "Editar") brings it to that date's month.
   const [month, setMonth] = useState<Date>();
@@ -221,13 +232,42 @@ function ClosuresPage() {
         : [],
     [closures, from, to],
   );
-  const edit = from && to ? closureForEdit(from, to, closures ?? [], isPrimary) : undefined;
+  function editForRange(start: string, end: string) {
+    const saved = closureForEdit(start, end, closures ?? [], isPrimary);
+    if (saved) return saved;
+    // A selection partway through the ongoing group is a partial edit.
+    if (closures?.length && closures[0].date < start) return;
+    const source = backdatedExtension(start, end, calendarRows, today, isPrimary);
+    return source && { closure: source, extendsRange: true };
+  }
+  const edit = from && to ? editForRange(from, to) : undefined;
   const existing = edit?.closure;
   const linked = (notices ?? []).filter((notice) =>
     existing?.noticeId === notice._id || picked.some((day) => day.noticeId === notice._id),
   );
   const prepare = inform && !!notices && linked.length === 0;
   const datesChanged = !!moving && (moving.from !== from || moving.to !== to);
+  const previewStart = moving?.from ?? from;
+  const previewEnd = moving?.to ?? to;
+  const past = previewStart && previewEnd && previewStart < today && previewEnd >= today
+    ? groupClosures(finished, isPrimary).find((run) => run[run.length - 1].date >= previewStart)?.[0]
+    : undefined;
+  const extension = past && previewStart && previewEnd
+    ? backdatedExtension(previewStart, previewEnd, calendarRows, today, isPrimary)
+    : undefined;
+  let pastConflict: string | undefined;
+  if (past && previewStart) {
+    if (past.date < previewStart) {
+      pastConflict = "Incluí el cierre anterior completo o elegí una fecha de inicio posterior al cierre.";
+    } else if (!extension) {
+      pastConflict = "Los cierres tienen datos o avisos distintos. Elegí una fecha de inicio posterior al cierre anterior.";
+    } else if (moving && to && moving.to < to) {
+      pastConflict = "Para unir los cierres, mantené la fecha de fin o elegí una posterior.";
+    } else if (!sameValues(values, valuesOf(extension))) {
+      pastConflict = "Para ampliarlo, mantené el mismo servicio, motivo y nota.";
+    }
+  }
+  const checkingPast = !!previewStart && previewStart < today && (recent === undefined || recentError);
   // The server won't replace a closure outside the original selection.
   const conflict = datesChanged && from && to && moving.from && moving.to
     ? closures?.find(({ date }) =>
@@ -244,6 +284,7 @@ function ClosuresPage() {
   const remove = useMutation({ mutationFn: removeClosure });
   // One request at a time: each resets the other's result when it starts.
   const busy = isPlaceholderData || !isAuthenticated || save.isPending || remove.isPending;
+  const canSave = !busy && !unchanged && !conflict && !pastConflict && !checkingPast;
 
   function editValues(changes: Partial<FormValues>) {
     setValues((current) => ({ ...current, ...changes }));
@@ -263,7 +304,7 @@ function ClosuresPage() {
     }
     if (next.selection?.to) {
       const { from, to } = next.selection;
-      const shared = closureForEdit(from, to, closures ?? [], isPrimary)?.closure;
+      const shared = editForRange(from, to)?.closure;
       const loaded = shared
         ? valuesOf(shared)
         : isPrimary && from === to && !isOpenWeekday(from)
@@ -383,7 +424,7 @@ function ClosuresPage() {
 
   function onSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (!isOpen || !from || !to || busy || unchanged || conflict) return;
+    if (!isOpen || !from || !to || !canSave) return;
     remove.reset();
     const submitted = { ...values, note: values.note.trim() };
     const start = moving?.from ?? from;
@@ -418,7 +459,7 @@ function ClosuresPage() {
           else if (prepare) {
             // The guard may still see the previous render's dirty state.
             void navigate({
-              to: "/admin/avisos", search: { desde: start, hasta: end }, ignoreBlocker: true,
+              to: "/admin/avisos", search: { desde: start, hasta: announcedEnd ?? end }, ignoreBlocker: true,
             });
           }
         },
@@ -458,25 +499,31 @@ function ClosuresPage() {
             : unchanged ? "No hay cambios para guardar." : null;
   const closedDates = useMemo(
     () =>
-      (closures ?? []).flatMap((c) => {
+      calendarRows.flatMap((c) => {
         const d = parseLocalDate(c.date);
         return d ? [d] : [];
       }),
-    [closures],
+    [calendarRows],
   );
   // A vacation is one row, not one per day.
   const runs = useMemo(() => groupClosures(closures ?? [], isPrimary), [closures, isPrimary]);
   // A calendar selection can cover just part of a saved closure. Use the
   // staff's actual closure dates, independent of any linked notice.
   const widerRange = from && to && existing ? enclosingClosure(runs, from, to) : undefined;
+  // Picking the missing start through the first day of an ongoing vacation
+  // keeps the rest of the vacation. Show the period guests will actually see.
+  const continuation = edit?.extendsRange && !moving && !closureChanged && from && to && from < today
+    ? runs.find((run) => run[0].date <= to && run[run.length - 1].date > to)
+    : undefined;
+  const extendedTo = continuation?.[continuation.length - 1].date;
+  const announcedEnd = from && extendedTo && daysInSpan(from, extendedTo) <= MAX_CLOSURE_DAYS
+    ? extendedTo : previewEnd;
   const span = from && to ? formatClosureDays(from, to) : undefined;
   const selectedPeriod = from && to ? closurePeriod(from, to) : undefined;
   // Days of the range that already had another closure, which saving
   // replaces.
   const replaced = existing ? 0 : picked.length;
   // A Tuesday can be in the announcement, but guests can't pick it in Reservas.
-  const previewStart = moving?.from ?? from;
-  const previewEnd = moving?.to ?? to;
   const previewDay = isPrimary && previewStart ? firstServiceDay(previewStart) : undefined;
   const tuesdaySelected = isPrimary && (
     (previewStart && !isOpenWeekday(previewStart)) || (previewEnd && !isOpenWeekday(previewEnd))
@@ -492,9 +539,11 @@ function ClosuresPage() {
     onMonthChange: setMonth,
     // Picked before the closures load, a date would open with the defaults
     // and saving would overwrite its closure.
-    disabled: (day: Date) =>
-      isPlaceholderData || closures === undefined ||
-      toLocalISODate(day) < firstSelectable,
+    disabled: (day: Date) => {
+      const date = toLocalISODate(day);
+      return isPlaceholderData || closures === undefined ||
+        date < firstSelectable || (date < today && (!recent || recentError));
+    },
     modifiers: { closed: closedDates },
     modifiersClassNames: {
       closed: "[&:not([data-selected])_button]:font-semibold [&:not([data-selected])_button]:text-destructive",
@@ -542,7 +591,7 @@ function ClosuresPage() {
           <p id="closure-date-conflict" className="text-destructive">
             El {formatClosureDay(conflict.date)} ya tiene un cierre. Elegí otras fechas.
           </p>
-        ) : datesChanged && moving.from >= earliestStart && moving.to >= today &&
+        ) : !pastConflict && !checkingPast && datesChanged && moving.from >= earliestStart && moving.to >= today &&
           moving.from <= moving.to && daysInSpan(moving.from, moving.to) <= MAX_CLOSURE_DAYS ? (
           <DateChangeSummary from={from} to={to} next={moving} />
         ) : (
@@ -565,6 +614,13 @@ function ClosuresPage() {
         </Alert>
       )}
 
+      {recentError && (
+        <Alert variant="destructive">
+          <AlertTitle>No se pudieron cargar los cierres anteriores.</AlertTitle>
+          <AlertDescription>Recargá la página para elegir una fecha de inicio anterior a hoy.</AlertDescription>
+        </Alert>
+      )}
+
       {isError ? (
         <Alert variant="destructive">
           <AlertTitle>No se pudieron cargar los cierres</AlertTitle>
@@ -583,9 +639,11 @@ function ClosuresPage() {
                 ? `Cerrar desde el ${formatClosureDay(from)}`
                 : widerRange
                   ? "Editar parte de un cierre"
-                  : existing
-                    ? `Cierre del ${span}`
-                    : `Cerrar ${selectedPeriod}`}
+                  : edit?.extendsRange
+                    ? "Ampliar cierre"
+                    : existing
+                      ? `Cierre del ${span}`
+                      : `Cerrar ${selectedPeriod}`}
           </CardTitle>
           <CardDescription>
             {tooLong
@@ -596,11 +654,13 @@ function ClosuresPage() {
                   ? "Ahora tocá el último día, de hoy en adelante."
                   : widerRange
                     ? "Podés cambiar el servicio, el motivo y la nota de los días seleccionados."
-                    : existing
-                      ? "Podés editar el cierre existente o elegir otras fechas para crear uno nuevo."
-                      : calendarDays > 1
-                        ? rangeSummary(calendarDays, replaced)
-                        : "Elegí qué días y servicios no aceptan reservas. Las fechas en rojo ya tienen un cierre."}
+                    : edit?.extendsRange && !pastConflict && from && announcedEnd
+                      ? `El cierre se aplicará ${closurePeriod(from, announcedEnd)}.`
+                      : existing
+                        ? "Podés editar el cierre existente o elegir otras fechas para crear uno nuevo."
+                        : calendarDays > 1
+                          ? rangeSummary(calendarDays, replaced)
+                          : "Elegí qué días y servicios no aceptan reservas. Las fechas en rojo ya tienen un cierre."}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -658,6 +718,9 @@ function ClosuresPage() {
                     Podés incluir el martes en el aviso. Ese día sigue cerrado para reservas.
                   </p>
                 )}
+                {mode === "range" && !recent && !recentError && (
+                  <p role="status" className="text-sm text-muted-foreground">Cargando cierres anteriores…</p>
+                )}
               </div>
 
               {isOpen ? (
@@ -674,11 +737,7 @@ function ClosuresPage() {
                         </Button>
                       </div>
                     </div>
-                  ) : edit?.extendsRange ? (
-                    <p className="text-sm font-medium" role="status">
-                      Al guardar, se ampliará el cierre para incluir las fechas seleccionadas.
-                    </p>
-                  ) : moving ? dateEditor : from && to && existing && (
+                  ) : moving ? dateEditor : from && to && existing && !edit?.extendsRange && (
                     <div className="flex flex-wrap items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-800 dark:bg-blue-950/50">
                       <div className="flex min-w-0 flex-1 basis-80 items-start gap-2 text-blue-950 dark:text-blue-100" aria-live="polite">
                         <CalendarCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
@@ -789,7 +848,15 @@ function ClosuresPage() {
                     </Button>
                   ))}
 
-                  {!conflict && previewStart && previewEnd && previewDay && previewDay <= previewEnd && (
+                  {past && (
+                    <p id="closure-past" role={pastConflict ? "alert" : "status"}
+                      className={cn("text-sm", pastConflict && "text-destructive")}>
+                      Cierre anterior del {formatClosureDay(past.date)} · {REASON_LABELS[past.reason]} · {formatServices(past.services)}.{" "}
+                      {pastConflict ?? "Se conservará al ampliar el período."}
+                    </p>
+                  )}
+
+                  {!conflict && !pastConflict && previewStart && announcedEnd && previewDay && previewDay <= announcedEnd && (
                     <div className="flex flex-col gap-2">
                       <p className="text-sm font-medium">
                         Mensaje al elegir la fecha en Reservas
@@ -800,7 +867,7 @@ function ClosuresPage() {
                             date: previewDay,
                             range: widerRange && !closureChanged
                               ? widerRange
-                              : { from: previewStart, to: previewEnd },
+                              : { from: previewStart, to: announcedEnd },
                             services,
                             reason: values.reason,
                           }}
@@ -839,8 +906,8 @@ function ClosuresPage() {
                     <div className="flex flex-wrap items-center gap-3">
                       <Button
                         type="submit"
-                        disabled={busy || unchanged || !!conflict}
-                        aria-describedby={conflict ? "closure-date-conflict" : unchanged ? "closure-save-status" : undefined}
+                        disabled={!canSave}
+                        aria-describedby={conflict ? "closure-date-conflict" : pastConflict ? "closure-past" : unchanged ? "closure-save-status" : undefined}
                       >
                         {save.isPending
                           ? "Guardando…"
@@ -859,7 +926,7 @@ function ClosuresPage() {
                       >
                         Cancelar
                       </Button>
-                      {picked.length > 0 && !edit?.extendsRange ? (
+                      {picked.length > 0 && !edit?.extendsRange && !past && !checkingPast ? (
                         // Away from "Guardar", so it isn't tapped instead.
                         <Button
                           type="button"
@@ -910,9 +977,10 @@ function ClosuresPage() {
           {isError ? null : closures === undefined ? (
             <p className="text-sm text-muted-foreground">Cargando…</p>
           ) : closures.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No hay cierres programados.
-            </p>
+            <div className="space-y-2 text-sm text-muted-foreground">
+              <p>No hay cierres programados.</p>
+              {!!notices?.length && <p>Los avisos del sitio no bloquean reservas. Para cerrarlas, elegí las fechas en el calendario.</p>}
+            </div>
           ) : (
             <ul className="divide-y">
               {runs.map((run) => {
