@@ -246,6 +246,53 @@ it("keeps December 28 through January 4 together for staff as the restaurant day
   expect(await second.query(api.bookingClosures.list, { from: "2026-12-30" })).toEqual([]);
 });
 
+it("keeps a completed 90-day group separate from the identical closure that follows it", async () => {
+  const { second } = setup();
+  const past = { ...closure, from: "2026-10-01", to: "2026-12-29" };
+  const current = { ...closure, from: "2026-12-30", to: "2026-12-30" };
+  await second.mutation(api.bookingClosures.save, past);
+  await second.mutation(api.bookingClosures.save, current);
+  const before = await second.query(api.bookingClosures.list, { from: past.from });
+  expect(before).toHaveLength(91);
+  vi.setSystemTime(new Date("2026-12-30T15:00:00Z"));
+  const visible = await second.query(api.bookingClosures.list, { from: current.from });
+  expect(visible.map((row) => row.date)).toEqual([current.from]);
+  await second.mutation(api.bookingClosures.save, { ...current, note: "Hoy" });
+  await second.mutation(api.bookingClosures.remove, { from: current.from, to: current.to });
+  expect(await second.query(api.bookingClosures.list, { from: past.from })).toEqual(before.slice(0, 90));
+});
+
+it("rejects stale selections that cut into a completed group of identical days", async () => {
+  const { second } = setup();
+  await second.mutation(api.bookingClosures.save, { ...closure, from: "2026-10-01", to: "2026-12-29" });
+  await second.mutation(api.bookingClosures.save, { ...closure, from: "2026-12-30", to: "2026-12-30" });
+  vi.setSystemTime(new Date("2026-12-30T15:00:00Z"));
+  const stale = { from: "2026-10-02", to: "2026-12-30" };
+  await expect(second.mutation(api.bookingClosures.remove, stale)).rejects.toThrow("ya terminó");
+  await expect(second.mutation(api.bookingClosures.save, { ...closure, ...stale, reason: "closed" }))
+    .rejects.toThrow("ya terminó");
+  await expect(second.mutation(api.bookingClosures.save, {
+    ...closure, from: stale.to, to: "2026-12-31", replace: { ...closure, ...stale },
+  })).rejects.toThrow("ya terminó");
+  await expect(second.mutation(api.notices.save, {
+    ...announcement, closure: { ...closure, ...stale },
+  })).rejects.toThrow("ya terminó");
+});
+
+it("anchors ongoing closures at the same boundary across multiple 90-day groups and Tuesdays", async () => {
+  const { primary } = setup();
+  for (const [from, to] of [
+    ["2027-01-01", "2027-03-31"], ["2027-04-01", "2027-06-29"], ["2027-06-30", "2027-07-05"],
+  ]) {
+    await primary.mutation(api.bookingClosures.save, { ...closure, from, to });
+  }
+  for (const from of ["2027-06-29", "2027-06-30", "2027-07-05"]) {
+    const days = await primary.query(api.bookingClosures.list, { from });
+    expect(days[0].date).toBe("2027-06-30");
+    expect(days.at(-1)?.date).toBe("2027-07-05");
+  }
+});
+
 it("protects finished closures from backdated selections and rejects wholly elapsed ranges", async () => {
   const { primary } = setup();
   const past = { from: "2026-12-27", to: "2026-12-27" };
