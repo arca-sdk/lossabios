@@ -1009,6 +1009,46 @@ it("shows January 11 through 19 in the Reservas preview before the closure is sa
   expect(saveNotice).not.toHaveBeenCalled();
 });
 
+it("keeps the note and notice when picking an implicit Tuesday inside a vacation", async () => {
+  await openClosures();
+  const day = (value: string) => screen.getByRole("button", { name: new RegExp(`, ${value} de diciembre`, "i") });
+  fireEvent.click(day("29"));
+  expect(screen.getByText("Estás editando solo el martes 29/12.")).toBeTruthy();
+  expect(screen.getByDisplayValue("Solo equipo")).toBeTruthy();
+  expect(screen.getByText("Aviso vinculado")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Varios días" }));
+  fireEvent.click(day("30"));
+  expect(screen.getByText("Estás editando solo del martes 29/12 al miércoles 30/12.")).toBeTruthy();
+  fireEvent.click(day("28"));
+  fireEvent.click(day("29"));
+  expect(screen.getByText("Estás editando solo del lunes 28/12 al martes 29/12.")).toBeTruthy();
+  expect(screen.getByDisplayValue("Solo equipo")).toBeTruthy();
+  expect(screen.getByText("No hay cambios para guardar.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Cena" }));
+  saveClosure.mockResolvedValueOnce({ review: [] });
+  fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+  await screen.findByText("Cierre guardado.");
+  expect(saveClosure.mock.calls[0][0]).toMatchObject({
+    from: "2026-12-28", to: "2026-12-29", services: ["dinner"], note: "Solo equipo",
+  });
+});
+
+it("offers to extend a Monday closure through Tuesday without clearing its note", async () => {
+  const { client, daysKey } = await openClosures();
+  client.setQueryData(daysKey, [{ ...vacationDays[0], noticeId: publicNotice._id }]);
+  fireEvent.click(screen.getByRole("button", { name: "Varios días" }));
+  fireEvent.click(screen.getByText("28", { selector: "button" }));
+  fireEvent.click(screen.getByText("29", { selector: "button" }));
+  expect(screen.getByDisplayValue("Solo equipo")).toBeTruthy();
+  expect(screen.getByText("Aviso vinculado")).toBeTruthy();
+  saveClosure.mockResolvedValueOnce({ review: [] });
+  fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+  await screen.findByText("Cierre guardado.");
+  expect(saveClosure.mock.calls[0][0]).toMatchObject({
+    from: "2026-12-28", to: "2026-12-29", reason: "vacation", note: "Solo equipo",
+  });
+});
+
 it("allows a single Tuesday and includes it in the preview when a range starts on Tuesday", async () => {
   await open();
   fireEvent.click(screen.getByRole("link", { name: "Cierres y avisos" }));

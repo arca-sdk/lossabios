@@ -3,6 +3,7 @@ import {
   MAX_CLOSURE_DAYS,
   closableDays,
   closedSlotMessage,
+  closureForEdit,
   closureNotice,
   daysInSpan,
   findClosure,
@@ -230,6 +231,31 @@ describe("sharedClosure", () => {
         vacation("2026-12-23", ""),
       ]),
     ).toBeDefined();
+  });
+});
+
+describe("closureForEdit", () => {
+  const monday = { ...vacation("2026-12-28", "Interno"), noticeId: "one" };
+  const tuesday = "2026-12-29";
+  const wednesday = { ...monday, date: "2026-12-30" };
+
+  it("only fills a lone Tuesday from matching neighbours at Los Sabios", () => {
+    expect(closureForEdit(tuesday, tuesday, [monday, wednesday])).toEqual({
+      closure: monday, extendsRange: false,
+    });
+    expect(closureForEdit(tuesday, tuesday, [monday])).toBeUndefined();
+    expect(closureForEdit(tuesday, tuesday, [monday, { ...wednesday, noticeId: "two" }])).toBeUndefined();
+    expect(closureForEdit(tuesday, tuesday, [monday, wednesday], false)).toBeUndefined();
+  });
+
+  it("distinguishes an extension at either end from an edit within the original dates", () => {
+    expect(closureForEdit(monday.date, tuesday, [monday])).toEqual({ closure: monday, extendsRange: true });
+    expect(closureForEdit(tuesday, wednesday.date, [wednesday])).toEqual({ closure: wednesday, extendsRange: true });
+    expect(closureForEdit(tuesday, wednesday.date, [monday, wednesday])).toEqual({
+      closure: wednesday, extendsRange: false,
+    });
+    expect(closureForEdit(monday.date, tuesday, [monday, vacation(tuesday)])).toBeUndefined();
+    expect(closureForEdit(monday.date, tuesday, [monday], false)).toBeUndefined();
   });
 });
 

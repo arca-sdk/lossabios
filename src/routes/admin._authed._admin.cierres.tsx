@@ -45,6 +45,7 @@ import { parseLocalDate, toLocalISODate } from "@/lib/booking";
 import {
   MAX_CLOSURE_DAYS,
   REASON_LABELS,
+  closureForEdit,
   daysInSpan,
   firstServiceDay,
   formatClosureDay,
@@ -52,7 +53,6 @@ import {
   formatServices,
   groupClosures,
   isOpenWeekday,
-  sharedClosure,
   type ClosureReason,
   type Service,
 } from "@/lib/booking-closures";
@@ -221,9 +221,10 @@ function ClosuresPage() {
         : [],
     [closures, from, to],
   );
-  const existing = from && to ? sharedClosure(from, to, picked, isPrimary) : undefined;
+  const edit = from && to ? closureForEdit(from, to, closures ?? [], isPrimary) : undefined;
+  const existing = edit?.closure;
   const linked = (notices ?? []).filter((notice) =>
-    picked.some((day) => day.noticeId === notice._id),
+    existing?.noticeId === notice._id || picked.some((day) => day.noticeId === notice._id),
   );
   const prepare = inform && !!notices && linked.length === 0;
   const datesChanged = !!moving && (moving.from !== from || moving.to !== to);
@@ -235,7 +236,7 @@ function ClosuresPage() {
     : undefined;
   const closureChanged = datesChanged || !sameValues(values, savedValues);
   const isDirty = isOpen && (closureChanged || prepare);
-  const unchanged = !!existing && !isDirty;
+  const unchanged = !!edit && !edit.extendsRange && !isDirty;
 
   const saveClosure = useConvexMutation(api.bookingClosures.save);
   const save = useMutation({ mutationFn: saveClosure });
@@ -262,7 +263,7 @@ function ClosuresPage() {
     }
     if (next.selection?.to) {
       const { from, to } = next.selection;
-      const shared = sharedClosure(from, to, closures ?? [], isPrimary);
+      const shared = closureForEdit(from, to, closures ?? [], isPrimary)?.closure;
       const loaded = shared
         ? valuesOf(shared)
         : isPrimary && from === to && !isOpenWeekday(from)
@@ -673,6 +674,10 @@ function ClosuresPage() {
                         </Button>
                       </div>
                     </div>
+                  ) : edit?.extendsRange ? (
+                    <p className="text-sm font-medium" role="status">
+                      Al guardar, se ampliará el cierre para incluir las fechas seleccionadas.
+                    </p>
                   ) : moving ? dateEditor : from && to && existing && (
                     <div className="flex flex-wrap items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-800 dark:bg-blue-950/50">
                       <div className="flex min-w-0 flex-1 basis-80 items-start gap-2 text-blue-950 dark:text-blue-100" aria-live="polite">
@@ -776,7 +781,7 @@ function ClosuresPage() {
                     </FieldDescription>
                   </Field>
 
-                  {widerRange && from && to && existing && (moving ? dateEditor : (
+                  {widerRange && picked.length > 0 && from && to && existing && (moving ? dateEditor : (
                     <Button type="button" variant="outline" className="self-start" disabled={busy}
                       onClick={() => setMoving({ from, to, original: existing })}>
                       <CalendarDays aria-hidden="true" />
@@ -854,7 +859,7 @@ function ClosuresPage() {
                       >
                         Cancelar
                       </Button>
-                      {picked.length > 0 ? (
+                      {picked.length > 0 && !edit?.extendsRange ? (
                         // Away from "Guardar", so it isn't tapped instead.
                         <Button
                           type="button"

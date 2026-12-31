@@ -114,6 +114,10 @@ function dayAfter(date: string): string {
   return new Date(utcOf(date) + DAY_MS).toISOString().slice(0, 10);
 }
 
+function dayBefore(date: string): string {
+  return new Date(utcOf(date) - DAY_MS).toISOString().slice(0, 10);
+}
+
 /** Whether `date` takes bookings at all: Tuesdays don't. */
 export function isOpenWeekday(date: string): boolean {
   return !CLOSED_WEEKDAYS.has(new Date(utcOf(date)).getUTCDay());
@@ -164,7 +168,7 @@ export function sameClosure(a: StaffClosure, b: StaffClosure): boolean {
 }
 
 /**
- * Editing and linking a notice require the same closure across the range.
+ * Linking a notice requires the same saved closure across the range.
  * A saved Tuesday inside the range must match, even though it can be absent.
  */
 export function sharedClosure<C extends StaffClosure>(
@@ -184,6 +188,44 @@ export function sharedClosure<C extends StaffClosure>(
   })
     ? first
     : undefined;
+}
+
+/** An unsaved Tuesday belongs to a closure only when both neighbours agree. */
+export function closureAcrossDayOff<C extends StaffClosure>(date: string, rows: readonly C[]) {
+  if (isOpenWeekday(date)) return undefined;
+  const before = dayBefore(date);
+  const after = dayAfter(date);
+  const previous = rows.find((row) => row.date === before);
+  const next = rows.find((row) => row.date === after);
+  return previous && next && sameClosure(previous, next) ? previous : undefined;
+}
+
+/**
+ * Include neighbours for editing. A Tuesday without a row can be inside the
+ * saved period, or extend it by one day. Only the latter needs a date change.
+ * Publishing a notice still requires both endpoints to have been saved.
+ */
+export function closureForEdit<C extends StaffClosure>(
+  from: string, to: string, rows: readonly C[], legacySchedule = true,
+) {
+  if (to < from || daysInSpan(from, to) > MAX_CLOSURE_DAYS) return undefined;
+  const missing = (date: string) =>
+    legacySchedule && !isOpenWeekday(date) && !rows.some((row) => row.date === date);
+  const startMissing = missing(from);
+  const endMissing = missing(to);
+  if (from === to && startMissing) {
+    const closure = closureAcrossDayOff(from, rows);
+    return closure && { closure, extendsRange: false };
+  }
+  const closure = sharedClosure(
+    startMissing ? dayAfter(from) : from,
+    endMissing ? dayBefore(to) : to,
+    rows, legacySchedule,
+  );
+  if (!closure) return undefined;
+  const extendsRange = (startMissing && !closureAcrossDayOff(from, rows)) ||
+    (endMissing && !closureAcrossDayOff(to, rows));
+  return { closure, extendsRange };
 }
 
 /** Whether two rows are consecutive parts of the same closure, before splitting long runs. */
