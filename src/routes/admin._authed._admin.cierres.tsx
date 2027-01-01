@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Tabs } from "@base-ui/react/tabs";
 import { useConvexMutation } from "@convex-dev/react-query";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, useBlocker } from "@tanstack/react-router";
@@ -12,7 +13,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import type { Doc, Id } from "../../convex/_generated/dataModel";
 import { ClosureNotice } from "@/components/closure-notice";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
+import { ClosureBadges, ClosureHistory } from "@/components/admin-closure-history";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import {
@@ -129,6 +130,9 @@ type Mode = "day" | "range";
 const MODE_OPTION =
   "px-4 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary/80 aria-pressed:hover:text-primary-foreground";
 
+const LIST_TAB =
+  "min-h-11 border-b-2 border-transparent px-1 font-medium text-muted-foreground hover:bg-muted data-active:border-primary data-active:text-foreground";
+
 /**
  * The days the form is for, both included: one (`from === to`) or several.
  * In "Varios días", `to` is missing until the second tap.
@@ -202,11 +206,12 @@ function ClosuresPage() {
     adminTabQuery(api.bookingClosures.recent, isAuthenticated && (mode === "range" || moving)
       ? { before: today } : "skip"),
   );
-  // The live list already includes the start of an ongoing closure. Earlier
-  // days belong in the calendar, never in "Próximos cierres" or "Quitar".
+  // The live list already includes the start of an ongoing closure. Keep
+  // those days out of both the history and the range picker's extra rows.
+  const historyBefore = closures?.[0] && closures[0].date < today ? closures[0].date : today;
   const finished = useMemo(() => (recent ?? []).filter(
-    (day) => day.date < (closures?.[0]?.date ?? today),
-  ), [recent, closures, today]);
+    (day) => day.date < historyBefore,
+  ), [recent, historyBefore]);
   const calendarRows = useMemo(() => [...finished, ...(closures ?? [])], [finished, closures]);
   // The calendar's month, so a date picked from outside it (`?dia=`, or a
   // closure's "Editar") brings it to that date's month.
@@ -616,7 +621,7 @@ function ClosuresPage() {
 
       {recentError && (
         <Alert variant="destructive">
-          <AlertTitle>No se pudieron cargar los cierres anteriores.</AlertTitle>
+          <AlertTitle>No se pudieron cargar los cierres anteriores en el calendario.</AlertTitle>
           <AlertDescription>Recargá la página para elegir una fecha de inicio anterior a hoy.</AlertDescription>
         </Alert>
       )}
@@ -969,11 +974,14 @@ function ClosuresPage() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Tabs.Root defaultValue="upcoming" render={<Card />}>
         <CardHeader>
-          <CardTitle>Próximos cierres</CardTitle>
+          <Tabs.List aria-label="Listado de cierres" className="grid grid-cols-2 border-b">
+            <Tabs.Tab value="upcoming" className={LIST_TAB}>Próximos cierres</Tabs.Tab>
+            <Tabs.Tab value="history" className={LIST_TAB}>Cierres anteriores</Tabs.Tab>
+          </Tabs.List>
         </CardHeader>
-        <CardContent>
+        <Tabs.Panel value="upcoming" render={<CardContent />}>
           {isError ? null : closures === undefined ? (
             <p className="text-sm text-muted-foreground">Cargando…</p>
           ) : closures.length === 0 ? (
@@ -996,14 +1004,7 @@ function ClosuresPage() {
                       <span className="font-medium first-letter:uppercase">
                         {formatClosureDays(closure.date, last.date)}
                       </span>
-                      <div className="flex flex-wrap gap-1.5">
-                        <Badge variant="secondary">
-                          {formatServices(closure.services)}
-                        </Badge>
-                        <Badge variant="outline">
-                          {REASON_LABELS[closure.reason]}
-                        </Badge>
-                      </div>
+                      <ClosureBadges closure={closure} />
                       {notices && (
                         <span className={notice?.closureChangedAt !== undefined
                           ? "text-sm text-amber-700"
@@ -1055,8 +1056,17 @@ function ClosuresPage() {
               })}
             </ul>
           )}
-        </CardContent>
-      </Card>
+        </Tabs.Panel>
+        <Tabs.Panel value="history" render={<CardContent />}>
+          {!isError && (
+            <ClosureHistory
+              key={historyBefore}
+              busy={busy}
+              before={isAuthenticated && closures && !isPlaceholderData ? historyBefore : undefined}
+            />
+          )}
+        </Tabs.Panel>
+      </Tabs.Root>
 
       {removal && (
         <Dialog open onOpenChange={(open) => { if (!open) setRemoval(undefined); }}>

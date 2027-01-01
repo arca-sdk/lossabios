@@ -1,5 +1,6 @@
 import { byOrg, contact, publicOrg, publishedRestaurant } from "./restaurants";
 import { availableTimes } from "./lib/restaurant";
+import { activeClosures } from "./lib/siteContent";
 import { readiness } from "./lib/restaurantConfig";
 import { ConvexError, v } from "convex/values";
 import { mutation, query, type QueryCtx } from "./_generated/server";
@@ -92,10 +93,7 @@ export const create = mutation({
 
     // The staff's closures from /admin; the page hides closed slots, but a
     // stale page or a direct call must not book one.
-    const closure = await ctx.db
-      .query("bookingClosures")
-      .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).eq("date", args.date))
-      .unique();
+    const closure = await activeClosures(ctx, orgId, (q) => q.eq("date", args.date)).unique();
 
     const profile = site?.profile;
     const timeError = profile

@@ -11,7 +11,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Route as Guard } from "@/routes/admin._authed";
 import { Route as Shell } from "@/routes/admin._authed._admin";
@@ -53,6 +53,8 @@ const saveNotice = vi.fn();
 const removeNotice = vi.fn();
 const saveClosure = vi.fn();
 const removeClosure = vi.fn();
+const softDeleteClosure = vi.fn();
+const restoreClosure = vi.fn();
 vi.mock("#/server/functions", () => ({ getAuthState, listPendingMembers, removePendingMember }));
 vi.mock("@/components/restaurant-switcher", () => ({ RestaurantSwitcher: () => null }));
 vi.mock("@clerk/tanstack-react-start", () => ({
@@ -76,6 +78,8 @@ vi.mock("@convex-dev/react-query", async (original) => ({
       "notices:remove": removeNotice,
       "bookingClosures:save": saveClosure,
       "bookingClosures:remove": removeClosure,
+      "bookingClosures:softDelete": softDeleteClosure,
+      "bookingClosures:restore": restoreClosure,
     }[getFunctionName(fn)] ?? vi.fn()),
 }));
 
@@ -149,6 +153,9 @@ async function open(
         return { bookings: [], truncated: false };
       case "bookingClosures:forDay":
         return null;
+      case "bookingClosures:history":
+      case "bookingClosures:trash":
+        return { entries: [], nextBefore: null };
       case "menu:forStaff":
         return { content: EMPTY_MENU, version: 0, updatedAt: null };
       default:
@@ -916,7 +923,155 @@ it("lets staff finish a vacation when only its first day and an independent popu
   expect(saveNotice).not.toHaveBeenCalled();
 });
 
-it("shows a matching past start only in the range picker and reviews the entire extended vacation", async () => {
+it("shows finished closures on demand without counting the past days of an ongoing vacation twice", async () => {
+  const { client } = await open(member, staff, undefined, "2026-12-31T15:00:00Z");
+  const from = restaurantNow().date;
+  const days = convexQuery(api.bookingClosures.list, { from }).queryKey;
+  await waitFor(() => expect(client.getQueryData(days)).toEqual([]));
+  client.setQueryData(days, vacationDays);
+  fireEvent.click(screen.getByRole("link", { name: "Cierres y avisos" }));
+  await screen.findByText("lunes 28/12 al jueves 31/12");
+  const key = (before: string) => convexQuery(api.bookingClosures.history, { before }).queryKey;
+  expect(client.getQueryState(key("2026-12-28"))).toBeUndefined();
+  const event = {
+    id: "event", from: "2026-12-24", to: "2026-12-25", services: ["dinner"], reason: "private_event", note: "Fin de año",
+  };
+  client.setQueryDefaults(key("2026-12-28"), {
+    queryFn: async () => ({ entries: [event], nextBefore: event.from }),
+  });
+  client.setQueryDefaults(key(event.from), {
+    queryFn: async () => ({
+      entries: [{ id: "older", from: "2025-12-20", to: "2025-12-20", services: ["lunch"], reason: "closed" }],
+      nextBefore: null,
+    }),
+  });
+
+  fireEvent.click(screen.getByRole("tab", { name: "Cierres anteriores" }));
+  const history = within(await screen.findByRole("tabpanel", { name: "Cierres anteriores" }));
+  await history.findByText("jueves 24/12/2026 al viernes 25/12/2026");
+  expect(history.getByText("Cena")).toBeTruthy();
+  expect(history.getByText("Evento privado")).toBeTruthy();
+  expect(history.getByText("Fin de año")).toBeTruthy();
+  expect(history.queryByText("Solo equipo")).toBeNull();
+  expect(history.queryByText(/aviso/i)).toBeNull();
+  expect(client.getQueryState(key(event.from))).toBeUndefined();
+  fireEvent.click(history.getByRole("button", { name: "Ver más cierres" }));
+  await history.findByText("sábado 20/12/2025");
+  expect(history.getAllByRole("listitem")).toHaveLength(2);
+  expect(history.getAllByRole("button", { name: "Eliminar" })).toHaveLength(2);
+  expect(history.queryByRole("button", { name: "Ver más cierres" })).toBeNull();
+  expect(history.queryByRole("button", { name: "Editar cierre" })).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "Próximos cierres" }));
+  expect(await screen.findByRole("button", { name: "Editar cierre" })).toBeTruthy();
+  await waitFor(() => {
+    expect(client.getQueryState(key("2026-12-28"))).toBeUndefined();
+    expect(client.getQueryState(key(event.from))).toBeUndefined();
+  });
+  expect(saveClosure).not.toHaveBeenCalled();
+  expect(removeClosure).not.toHaveBeenCalled();
+});
+
+it("confirms a complete history entry, moves it to the trash and restores it without changing a notice", async () => {
+  const { client } = await open();
+  const historyKey = convexQuery(api.bookingClosures.history, { before: "2026-12-25" }).queryKey;
+  const trashKey = convexQuery(api.bookingClosures.trash, { cursor: null }).queryKey;
+  const item = { id: "first", from: "2026-12-20", to: "2026-12-21", services: ["dinner"], reason: "private_event" };
+  const empty = { entries: [], nextBefore: null };
+  const deletedAt = Date.now();
+  let deleted = false;
+  client.setQueryDefaults(historyKey, { queryFn: async () => deleted ? empty : { ...empty, entries: [item] } });
+  client.setQueryDefaults(trashKey, {
+    queryFn: async () => deleted ? { ...empty, entries: [{ ...item, deletedAt }] } : empty,
+  });
+  softDeleteClosure.mockImplementationOnce(async () => {
+    deleted = true;
+    client.setQueryData(historyKey, empty);
+  });
+  restoreClosure.mockImplementationOnce(async () => {
+    deleted = false;
+    client.setQueryData(trashKey, empty);
+  });
+
+  fireEvent.click(screen.getByRole("link", { name: "Cierres y avisos" }));
+  await screen.findByText("No hay cierres programados.");
+  fireEvent.click(screen.getByRole("tab", { name: "Cierres anteriores" }));
+  const dates = "domingo 20/12/2026 al lunes 21/12/2026";
+  const remove = await screen.findByRole("button", { name: "Eliminar", description: dates });
+  const viewTrash = screen.getByRole("button", { name: "Ver papelera" });
+  expect(viewTrash.classList.contains("underline")).toBe(true);
+  expect(viewTrash.querySelector(".lucide-arrow-right")).toBeTruthy();
+  expect(viewTrash.querySelector(".lucide-trash")).toBeNull();
+  expect(remove.querySelector(".lucide-trash")).toBeTruthy();
+  expect(remove.getAttribute("aria-haspopup")).toBe("dialog");
+  expect(client.getQueryState(trashKey)).toBeUndefined();
+  fireEvent.click(remove);
+  const dialog = await screen.findByRole("dialog", { name: "¿Eliminar este cierre?" });
+  expect(dialog.textContent).toContain(dates);
+  expect(dialog.textContent).toContain("Podés restaurarlo");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+  expect(softDeleteClosure).not.toHaveBeenCalled();
+  fireEvent.click(remove);
+  fireEvent.click(await screen.findByRole("button", { name: "Mover a la papelera" }));
+  await screen.findByText("Cierre enviado a la papelera.");
+  expect(softDeleteClosure.mock.calls[0][0]).toEqual({ id: item.id, from: item.from, to: item.to });
+  await screen.findByText("No hay cierres anteriores.");
+  fireEvent.click(screen.getByRole("button", { name: "Ver papelera" }));
+  expect(screen.getByRole("heading", { name: "Cierres eliminados" })).toBeTruthy();
+  expect(softDeleteClosure).toHaveBeenCalledOnce();
+  expect(restoreClosure).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "Restaurar", description: dates }));
+  await screen.findByText("La papelera está vacía.");
+  expect(restoreClosure.mock.calls[0][0]).toEqual({ id: item.id, deletedAt });
+  fireEvent.click(screen.getByRole("button", { name: "Volver al historial" }));
+  await screen.findByText(dates);
+  expect(removeClosure).not.toHaveBeenCalled();
+  expect(removeNotice).not.toHaveBeenCalled();
+});
+
+it("keeps the confirmation open on a stale history entry and clears the error on cancel", async () => {
+  const { client } = await open();
+  const key = convexQuery(api.bookingClosures.history, { before: "2026-12-25" }).queryKey;
+  const item = { id: "first", from: "2026-12-20", to: "2026-12-20", services: ["lunch"], reason: "closed" };
+  client.setQueryDefaults(key, { queryFn: async () => ({ entries: [item], nextBefore: null }) });
+  softDeleteClosure.mockRejectedValueOnce(new ConvexError("El cierre cambió."));
+  fireEvent.click(screen.getByRole("link", { name: "Cierres y avisos" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Cierres anteriores" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Eliminar" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Mover a la papelera" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("El cierre cambió.");
+  fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("Cierre enviado a la papelera.")).toBeNull();
+});
+
+it("lets staff check history even when no closures are scheduled, using the restaurant's day", async () => {
+  const { queryFn } = await open();
+  fireEvent.click(screen.getByRole("link", { name: "Cierres y avisos" }));
+  await screen.findByText("No hay cierres programados.");
+  fireEvent.click(screen.getByRole("tab", { name: "Cierres anteriores" }));
+  await screen.findByText("No hay cierres anteriores.");
+  expect(queryFn.mock.calls.map(([{ queryKey }]) => queryKey.slice(1))).toContainEqual(
+    ["bookingClosures:history", { before: "2026-12-25" }],
+  );
+});
+
+it("retries history without discarding an unsaved closure", async () => {
+  const { queryFn } = await open();
+  fireEvent.click(screen.getByRole("link", { name: "Cierres y avisos" }));
+  await screen.findByText("No hay cierres programados.");
+  fireEvent.click(screen.getByRole("button", { name: /28 de diciembre/i }));
+  fireEvent.change(screen.getByLabelText(/Nota interna/), { target: { value: "Borrador" } });
+  queryFn.mockRejectedValueOnce(new Error("Offline"));
+  fireEvent.click(screen.getByRole("tab", { name: "Cierres anteriores" }));
+  await screen.findByText("No se pudieron cargar los cierres anteriores.");
+  fireEvent.click(screen.getByRole("button", { name: "Volver a intentar" }));
+  await screen.findByText("No hay cierres anteriores.");
+  expect(screen.getByDisplayValue("Borrador")).toBeTruthy();
+  expect(screen.getByText("Cambios sin guardar.")).toBeTruthy();
+  expect(saveClosure).not.toHaveBeenCalled();
+});
+
+it("keeps a matching past start out of upcoming closures and reviews the entire extended vacation", async () => {
   const { client } = await open(member, staff, undefined, "2026-12-31T15:00:00Z");
   const from = restaurantNow().date;
   const daysKey = convexQuery(api.bookingClosures.list, { from }).queryKey;

@@ -247,6 +247,153 @@ it("keeps December 28 through January 4 together for staff as the restaurant day
   expect(await second.query(api.bookingClosures.list, { from: "2026-12-30" })).toEqual([]);
 });
 
+it("lists finished closures newest first, with full dates and notes only for that restaurant's staff", async () => {
+  const { t, primary, second } = setup();
+  const event = {
+    from: "2026-12-20", to: "2026-12-20", services: ["dinner" as const],
+    reason: "private_event" as const, note: "Cumpleaños",
+  };
+  await primary.mutation(api.bookingClosures.save, event);
+  await primary.mutation(api.bookingClosures.save, closure);
+  const before = "2027-05-01";
+  await primary.mutation(api.bookingClosures.save, { ...closure, from: before, to: before });
+  expect(await primary.query(api.bookingClosures.history, { before })).toMatchObject({
+    entries: [closure, event], nextBefore: null,
+  });
+  expect(await second.query(api.bookingClosures.history, { before })).toEqual({
+    entries: [], nextBefore: null,
+  });
+  await expect(t.query(api.bookingClosures.history, { before })).rejects.toThrow("No autenticado");
+});
+
+it("pages back through complete closures even when the first page cuts into a 90-day run", async () => {
+  const { second } = setup();
+  const earlier = { ...closure, from: "2026-12-16", to: "2026-12-16" };
+  const first = { ...closure, from: "2027-01-01", to: "2027-03-31" };
+  const last = { ...closure, from: "2027-04-01", to: "2027-06-29" };
+  for (const period of [earlier, first, last]) await second.mutation(api.bookingClosures.save, period);
+  const history = (before: string) => second.query(api.bookingClosures.history, { before });
+  expect(await history("2027-06-30")).toMatchObject({ entries: [last], nextBefore: last.from });
+  expect(await history(last.from)).toMatchObject({ entries: [first], nextBefore: first.from });
+  expect(await history(first.from)).toMatchObject({ entries: [earlier], nextBefore: null });
+});
+
+it("hides a completed vacation as one item and restores the original days, notes and notice links", async () => {
+  const { t, primary, second } = setup();
+  await primary.mutation(api.bookingClosures.save, { ...closure, note: "Solo equipo" });
+  const noticeId = await primary.mutation(api.notices.save, {
+    ...announcement, endDate: "2027-01-05", closure,
+  });
+  const before = "2027-01-01";
+  vi.setSystemTime(new Date(before + "T14:00:00Z"));
+  const original = await primary.query(api.bookingClosures.list, { from: closure.from });
+  expect(original).toHaveLength(3); // Tuesday is implicit.
+  const notices = await primary.query(api.notices.list, { from: before });
+  const { id, from, to } = (await primary.query(api.bookingClosures.history, { before })).entries[0];
+  const selection = { id, from, to };
+  await expect(second.mutation(api.bookingClosures.softDelete, selection)).rejects.toThrow();
+  await expect(t.mutation(api.bookingClosures.softDelete, selection)).rejects.toThrow("No autenticado");
+  await primary.mutation(api.bookingClosures.softDelete, selection);
+  expect(await primary.query(api.bookingClosures.history, { before })).toEqual({ entries: [], nextBefore: null });
+  expect(await primary.query(api.bookingClosures.recent, { before })).toEqual([]);
+  expect(await primary.query(api.bookingClosures.forDay, { date: from })).toBeNull();
+  expect(await primary.query(api.bookingClosures.list, { from })).toEqual([]);
+  expect(await t.query(api.bookingClosures.listUpcoming, { from })).toEqual([]);
+  expect(await primary.query(api.notices.list, { from: before })).toEqual(notices);
+  for (const day of original) {
+    expect(await t.run((ctx) => ctx.db.get(day._id))).toMatchObject({
+      ...day, noticeId, deleted: { groupId: id, by: "user_1", at: Date.now() },
+    });
+  }
+
+  const trash = { cursor: null };
+  const deletedAt = Date.now();
+  expect(await primary.query(api.bookingClosures.trash, trash)).toEqual({
+    entries: [{ ...closure, id, deletedAt, note: "Solo equipo" }], nextBefore: null,
+  });
+  expect(await second.query(api.bookingClosures.trash, trash)).toEqual({ entries: [], nextBefore: null });
+  await expect(t.query(api.bookingClosures.trash, trash)).rejects.toThrow("No autenticado");
+  await expect(second.mutation(api.bookingClosures.restore, { id, deletedAt })).rejects.toThrow("papelera");
+  await expect(primary.mutation(api.bookingClosures.restore, { id, deletedAt: deletedAt - 1 })).rejects.toThrow("papelera");
+  await primary.mutation(api.bookingClosures.restore, { id, deletedAt });
+  expect(await primary.query(api.bookingClosures.list, { from })).toEqual(original);
+  expect(await primary.query(api.bookingClosures.trash, trash)).toEqual({ entries: [], nextBefore: null });
+  expect(await primary.query(api.notices.list, { from: before })).toEqual(notices);
+});
+
+it("rejects partial, stale, ongoing and future deletions, including a continuation across Tuesday", async () => {
+  const { primary } = setup();
+  await primary.mutation(api.bookingClosures.save, closure);
+  const original = await primary.query(api.bookingClosures.list, { from: closure.from });
+  const remove = (start: number, end: number) => primary.mutation(api.bookingClosures.softDelete, {
+    id: original[start]._id, from: original[start].date, to: original[end].date,
+  });
+  await expect(remove(0, 2)).rejects.toThrow("ya terminaron");
+  vi.setSystemTime(new Date("2026-12-29T14:00:00Z"));
+  await expect(remove(0, 0)).rejects.toThrow("cambió");
+  await expect(remove(0, 2)).rejects.toThrow("ya terminaron");
+  vi.setSystemTime(new Date("2027-01-01T14:00:00Z"));
+  await expect(remove(0, 1)).rejects.toThrow("cambió");
+  await expect(remove(1, 2)).rejects.toThrow("cambió");
+  expect(await primary.query(api.bookingClosures.list, { from: closure.from })).toEqual(original);
+  await remove(0, 2);
+  await expect(remove(0, 2)).rejects.toThrow("cambió");
+});
+
+it("never overwrites a soft-deleted day or a replacement when a closure is backdated", async () => {
+  const { primary } = setup();
+  const from = closure.from;
+  await primary.mutation(api.bookingClosures.save, { ...closure, to: from });
+  const first = await primary.query(api.bookingClosures.forDay, { date: from });
+  vi.setSystemTime(new Date("2026-12-31T14:00:00Z"));
+  const id = first!._id;
+  await primary.mutation(api.bookingClosures.softDelete, { id, from, to: from });
+  await primary.mutation(api.bookingClosures.save, { ...closure, note: "Nuevo" });
+  const replacement = await primary.query(api.bookingClosures.forDay, { date: from });
+  expect(replacement?._id).not.toBe(id);
+  expect(replacement?.note).toBe("Nuevo");
+  const restore = () => primary.mutation(api.bookingClosures.restore, { id, deletedAt: Date.now() });
+  await expect(restore()).rejects.toThrow("otro cierre");
+  expect(await primary.query(api.bookingClosures.forDay, { date: from })).toEqual(replacement);
+  await primary.mutation(api.bookingClosures.remove, { from, to: closure.to });
+  await restore();
+  expect(await primary.query(api.bookingClosures.forDay, { date: from })).toEqual(first);
+});
+
+it("rolls back a restore that would extend an ongoing vacation across a regular Tuesday", async () => {
+  const { primary } = setup();
+  const from = closure.from;
+  await primary.mutation(api.bookingClosures.save, { ...closure, to: from });
+  const today = "2026-12-30";
+  vi.setSystemTime(new Date(today + "T14:00:00Z"));
+  const [day] = (await primary.query(api.bookingClosures.history, { before: today })).entries;
+  await primary.mutation(api.bookingClosures.softDelete, { id: day.id, from, to: from });
+  await primary.mutation(api.bookingClosures.save, { ...closure, from: today });
+  await expect(primary.mutation(api.bookingClosures.restore, { id: day.id, deletedAt: Date.now() }))
+    .rejects.toThrow("cierre en curso");
+  expect((await primary.query(api.bookingClosures.list, { from: today }))[0].date).toBe(today);
+  expect(await primary.query(api.bookingClosures.forDay, { date: from })).toBeNull();
+  expect((await primary.query(api.bookingClosures.trash, { cursor: null })).entries[0].id).toBe(day.id);
+});
+
+it("pages through separate deleted groups even if they were deleted at the same instant", async () => {
+  const { second } = setup();
+  for (let day = 1; day <= 21; day++) {
+    const date = `2027-01-${String(day).padStart(2, "0")}`;
+    await second.mutation(api.bookingClosures.save, { ...closure, from: date, to: date, note: String(day) });
+  }
+  const days = await second.query(api.bookingClosures.list, { from: "2027-01-01" });
+  vi.setSystemTime(new Date("2027-02-01T14:00:00Z"));
+  for (const day of days) {
+    await second.mutation(api.bookingClosures.softDelete, { id: day._id, from: day.date, to: day.date });
+  }
+  const first = await second.query(api.bookingClosures.trash, { cursor: null });
+  expect(first.nextBefore).toBeTruthy();
+  const last = await second.query(api.bookingClosures.trash, { cursor: first.nextBefore });
+  expect(last.nextBefore).toBeNull();
+  expect([...first.entries, ...last.entries].map((entry) => entry.id)).toEqual(days.reverse().map((day) => day._id));
+});
+
 it("shows the full January 11–19 range to guests and keeps adjacent closures separate", async () => {
   const { t, primary } = setup();
   const range = { from: "2027-01-11", to: "2027-01-19" };

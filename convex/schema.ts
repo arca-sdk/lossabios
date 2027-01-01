@@ -190,8 +190,8 @@ export default defineSchema({
   }).index("by_org_and_end", ["orgId", "endDate"]),
 
   /**
-   * Services of a specific day that can't be booked online. One row per
-   * restaurant and date; a row closing both services closes the whole day.
+   * Services of a specific day that can't be booked online. At most one
+   * active row per restaurant and date.
    */
   bookingClosures: defineTable({
     orgId: v.string(),
@@ -205,8 +205,16 @@ export default defineSchema({
     noticeId: v.optional(v.id("notices")),
     /** Clerk user id of whoever created it; informational only. */
     createdBy: v.string(),
+    /** Keep every original day. Only the first day has a trash listing. */
+    deleted: v.optional(v.object({
+      at: v.number(),
+      by: v.string(),
+      groupId: v.id("bookingClosures"),
+      through: v.optional(v.string()),
+    })),
   })
-    .index("by_org_and_date", ["orgId", "date"])
+    .index("by_org_deletion_date", ["orgId", "deleted.groupId", "date"])
+    .index("by_org_deleted_end", ["orgId", "deleted.through"])
     .index("by_org_and_notice", ["orgId", "noticeId"]),
 
   /**
