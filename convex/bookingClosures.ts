@@ -220,16 +220,17 @@ export const restore = mutation({
     if (to >= today || (await closuresBetween(ctx, orgId, first.date, to)).length) {
       throw new ConvexError("Ya hay otro cierre en esas fechas. No se pudo restaurar.");
     }
+    const primary = orgId === (await restaurantOrgId(ctx));
+    const [before] = await upcomingWithStart(ctx, orgId, today, primary, 1);
     const days = await ctx.db.query("bookingClosures")
       .withIndex("by_org_deletion_date", (q) => q.eq("orgId", orgId).eq("deleted.groupId", id))
       .take(MAX_CLOSURE_DAYS);
     for (const day of days) await ctx.db.patch(day._id, { deleted: undefined });
 
-    // A new, adjacent closure might otherwise absorb the restored days.
-    const primary = orgId === (await restaurantOrgId(ctx));
-    const current = await upcomingWithStart(ctx, orgId, today, primary, 1);
-    if (current.length && current[0].date <= to) {
-      throw new ConvexError("No se pudo restaurar porque se uniría a un cierre en curso.");
+    // Restoring earlier days can shift a later 90-day boundary even without overlap.
+    const [after] = await upcomingWithStart(ctx, orgId, today, primary, 1);
+    if (after && (after.date <= to || after.date !== before?.date)) {
+      throw new ConvexError("No se pudo restaurar porque cambiaría un cierre en curso.");
     }
   },
 });

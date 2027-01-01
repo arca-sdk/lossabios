@@ -318,10 +318,13 @@ Use **Ver más cierres** for older records.
 
 Choose **Eliminar** and confirm **Mover a la papelera** to hide a completed
 closure from the history, calendar and reservation day view. The database
-keeps the original days, including their notes and notice links, and records
-who removed them and when. **Ver papelera → Restaurar** brings the whole period
-back unless it would conflict with a newer closure. Neither action changes
-reservations or published notices.
+keeps the original days and notes. It also records who removed the closure
+and when.
+
+**Ver papelera → Restaurar** brings the whole period back unless it would
+conflict with a newer closure. Neither action changes reservations or
+published notices. If staff delete a linked notice while the closure is in
+the trash, restoring the closure won't recreate the notice or its link.
 
 If only the first days of a vacation were saved and those days have
 passed, choose **Varios días** and select the full period in the calendar.

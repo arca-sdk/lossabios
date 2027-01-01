@@ -376,6 +376,26 @@ it("rolls back a restore that would extend an ongoing vacation across a regular 
   expect((await primary.query(api.bookingClosures.trash, { cursor: null })).entries[0].id).toBe(day.id);
 });
 
+it("rejects a restore that shifts the start of an ongoing closure across a 90-day boundary", async () => {
+  const { second } = setup();
+  const past = { from: "2027-01-01", to: "2027-01-10" };
+  await second.mutation(api.bookingClosures.save, { ...closure, ...past });
+  vi.setSystemTime(new Date("2027-01-11T14:00:00Z"));
+  const [entry] = (await second.query(api.bookingClosures.history, { before: "2027-01-11" })).entries;
+  await second.mutation(api.bookingClosures.softDelete, { id: entry.id, ...past });
+  const deletedAt = Date.now();
+  await second.mutation(api.bookingClosures.save, { ...closure, from: "2027-01-11", to: "2027-04-10" });
+  await second.mutation(api.bookingClosures.save, { ...closure, from: "2027-04-11", to: "2027-04-20" });
+
+  vi.setSystemTime(new Date("2027-04-16T14:00:00Z"));
+  const ongoing = () => second.query(api.bookingClosures.list, { from: "2027-04-16" });
+  expect((await ongoing())[0].date).toBe("2027-04-11");
+  await expect(second.mutation(api.bookingClosures.restore, { id: entry.id, deletedAt }))
+    .rejects.toThrow("cierre en curso");
+  expect((await ongoing())[0].date).toBe("2027-04-11");
+  expect((await second.query(api.bookingClosures.trash, { cursor: null })).entries).toMatchObject([past]);
+});
+
 it("pages through separate deleted groups even if they were deleted at the same instant", async () => {
   const { second } = setup();
   for (let day = 1; day <= 21; day++) {
