@@ -311,9 +311,23 @@ even when guests choose a day partway through an ongoing closure.
 Tuesdays stay closed for reservations even after a closure is removed.
 Bookable dates and upcoming reservations still start today.
 
+Below the calendar, **Próximos cierres** includes ongoing and scheduled
+closures. Choose **Cierres anteriores** to review completed closures,
+newest first, with their dates, services, reasons and internal notes.
+Use **Ver más cierres** for older records.
+
+Choose **Eliminar** and confirm **Mover a la papelera** to hide a completed
+closure from the history, calendar and reservation day view. The database
+keeps the original days and notes. It also records who removed the closure
+and when.
+
+**Ver papelera → Restaurar** brings the whole period back unless it would
+conflict with a newer closure. Neither action changes reservations or
+published notices. If staff delete a linked notice while the closure is in
+the trash, restoring the closure won't recreate the notice or its link.
+
 If only the first days of a vacation were saved and those days have
-passed, choose **Varios días** and select the full period. Completed
-closures appear in the range picker but stay out of **Próximos cierres**.
+passed, choose **Varios días** and select the full period in the calendar.
 An extension must include the whole earlier closure and match its service,
 reason and internal note. If the rest of the vacation has a linked notice,
 the earlier days can join it unless they already belong to a different

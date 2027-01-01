@@ -18,11 +18,12 @@ import { mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { closureReasonValidator, serviceValidator } from "./schema";
 import { MAX_UPCOMING_CLOSURES } from "./lib/upcoming";
-import { publicClosures } from "./lib/siteContent";
+import { activeClosures, publicClosures } from "./lib/siteContent";
 import { deleteNotice, linkedNotices, markClosureChanged } from "./lib/closureNotices";
 import { addDays, formatShortDate, restaurantNow } from "./lib/reservationRules";
 
 const MAX_NOTE_LENGTH = 200;
+const HISTORY_PAGE_DAYS = 20;
 const ISO_DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
 /** `YYYY-MM-DD` naming a day that exists (no 2026-02-30). */
@@ -58,16 +59,17 @@ export const listUpcoming = query({
   },
 });
 
+function closuresBefore(ctx: QueryCtx, orgId: string, before: string) {
+  return activeClosures(ctx, orgId, (q) => q.lt("date", before)).order("desc");
+}
+
 /**
  * The 90-day groups start at the first matching day in a sequence. Walk
  * back to that day so advancing the calendar never shifts the boundaries.
  */
 async function groupThrough(ctx: QueryCtx, day: Doc<"bookingClosures">, primary: boolean) {
   const days = [day];
-  const earlier = ctx.db.query("bookingClosures")
-    .withIndex("by_org_and_date", (q) => q.eq("orgId", day.orgId).lt("date", day.date))
-    .order("desc");
-  for await (const previous of earlier) {
+  for await (const previous of closuresBefore(ctx, day.orgId, day.date)) {
     if (!continuesClosure(previous, days[days.length - 1], primary)) break;
     days.push(previous);
   }
@@ -83,9 +85,7 @@ async function withGroupStart(ctx: QueryCtx, rows: Doc<"bookingClosures">[], pri
 }
 
 async function upcomingWithStart(ctx: QueryCtx, orgId: string, from: string, primary: boolean, limit: number) {
-  const upcoming = await ctx.db.query("bookingClosures")
-    .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", from))
-    .take(limit);
+  const upcoming = await activeClosures(ctx, orgId, (q) => q.gte("date", from)).take(limit);
   return withGroupStart(ctx, upcoming, primary);
 }
 
@@ -99,17 +99,56 @@ export const list = query({
   },
 });
 
-/** Only the range picker needs past dates outside the ongoing closure. */
+/** The range picker needs every saved day that could be part of a backdated edit. */
 export const recent = query({
   args: { before: v.string() },
   handler: async (ctx, { before }) => {
     const orgId = await requireOrgId(ctx);
     const earliest = addDays(before, 1 - MAX_CLOSURE_DAYS);
-    const rows = await ctx.db.query("bookingClosures")
-      .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", earliest).lt("date", before))
+    const rows = await activeClosures(ctx, orgId, (q) => q.gte("date", earliest).lt("date", before))
       .take(MAX_CLOSURE_DAYS - 1);
     if (!rows.length) return rows;
     return withGroupStart(ctx, rows, orgId === (await restaurantOrgId(ctx)));
+  },
+});
+
+function historyEntry(first: Doc<"bookingClosures">, to: string) {
+  const { _id, date, reason, services, note, deleted } = first;
+  return { id: _id, from: date, to, reason, services, note, deletedAt: deleted?.at };
+}
+
+/** Page backwards from the start of the ongoing closure, or today if there isn't one. */
+export const history = query({
+  args: { before: v.string() },
+  handler: async (ctx, { before }) => {
+    const orgId = await requireOrgId(ctx);
+    const rows = await closuresBefore(ctx, orgId, before).take(HISTORY_PAGE_DAYS);
+    if (!rows.length) return { entries: [], nextBefore: null };
+    const primary = orgId === (await restaurantOrgId(ctx));
+    // Complete the oldest group before choosing the next page boundary.
+    const days = await withGroupStart(ctx, rows.reverse(), primary);
+    const entries = groupClosures(days, primary).reverse().map((run) =>
+      historyEntry(run[0], run[run.length - 1].date),
+    );
+    const oldest = days[0].date;
+    const hasMore = rows.length === HISTORY_PAGE_DAYS && (await closuresBefore(ctx, orgId, oldest).first()) !== null;
+    return { entries, nextBefore: hasMore ? oldest : null };
+  },
+});
+
+/** A deleted range has one listing even when its dates have since been reused. */
+export const trash = query({
+  args: { cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { cursor }) => {
+    const orgId = await requireOrgId(ctx);
+    const { page, isDone, continueCursor } = await ctx.db.query("bookingClosures")
+      .withIndex("by_org_deleted_end", (q) => q.eq("orgId", orgId).gt("deleted.through", undefined))
+      .order("desc")
+      .paginate({ cursor, numItems: HISTORY_PAGE_DAYS });
+    return {
+      entries: page.map((day) => historyEntry(day, day.deleted!.through!)),
+      nextBefore: isDone ? null : continueCursor,
+    };
   },
 });
 
@@ -121,10 +160,7 @@ export const forDay = query({
   args: { date: v.string() },
   handler: async (ctx, { date }) => {
     const orgId = await requireOrgId(ctx);
-    return await ctx.db
-      .query("bookingClosures")
-      .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).eq("date", date))
-      .unique();
+    return activeClosures(ctx, orgId, (q) => q.eq("date", date)).unique();
   },
 });
 
@@ -142,12 +178,62 @@ export function checkSpan(from: string, to: string) {
 }
 
 /** The closures from `from` to `to`, both included (a checked span). */
-export function closuresBetween({ db }: QueryCtx, orgId: string, from: string, to: string) {
-  return db
-    .query("bookingClosures")
-    .withIndex("by_org_and_date", (q) => q.eq("orgId", orgId).gte("date", from).lte("date", to))
+export function closuresBetween(ctx: QueryCtx, orgId: string, from: string, to: string) {
+  return activeClosures(ctx, orgId, (q) => q.gte("date", from).lte("date", to))
     .take(MAX_CLOSURE_DAYS + 2);
 }
+
+/** Only the whole, still-finished group the staff confirmed can go to the trash. */
+export const softDelete = mutation({
+  args: { id: v.id("bookingClosures"), from: v.string(), to: v.string() },
+  handler: async (ctx, { id, from, to }) => {
+    const { orgId, userId } = await requireOrg(ctx);
+    checkSpan(from, to);
+    if (to >= restaurantNow().date) {
+      throw new ConvexError("Solo podés eliminar cierres que ya terminaron.");
+    }
+    const primary = orgId === (await restaurantOrgId(ctx));
+    // Check both boundaries, including a continuation across an unsaved Tuesday.
+    const nearby = await closuresBetween(ctx, orgId, from, addDays(to, 2));
+    const [run] = groupClosures(await withGroupStart(ctx, nearby, primary), primary);
+    if (!run || run[0]._id !== id || run[0].date !== from || run[run.length - 1].date !== to) {
+      throw new ConvexError("El cierre cambió o ya no está en el historial. Volvé a revisarlo.");
+    }
+    const deletion = { at: Date.now(), by: userId, groupId: id };
+    for (const day of run) {
+      await ctx.db.patch(day._id, { deleted: day._id === id ? { ...deletion, through: to } : deletion });
+    }
+  },
+});
+
+/** Restore the original rows together without replacing a newer closure. */
+export const restore = mutation({
+  args: { id: v.id("bookingClosures"), deletedAt: v.number() },
+  handler: async (ctx, { id, deletedAt }) => {
+    const orgId = await requireOrgId(ctx);
+    const first = await ctx.db.get(id);
+    if (!first || first.orgId !== orgId || !first.deleted?.through || first.deleted.at !== deletedAt) {
+      throw new ConvexError("El cierre ya no está en la papelera. Volvé a revisarla.");
+    }
+    const to = first.deleted.through;
+    const today = restaurantNow().date;
+    if (to >= today || (await closuresBetween(ctx, orgId, first.date, to)).length) {
+      throw new ConvexError("Ya hay otro cierre en esas fechas. No se pudo restaurar.");
+    }
+    const primary = orgId === (await restaurantOrgId(ctx));
+    const [before] = await upcomingWithStart(ctx, orgId, today, primary, 1);
+    const days = await ctx.db.query("bookingClosures")
+      .withIndex("by_org_deletion_date", (q) => q.eq("orgId", orgId).eq("deleted.groupId", id))
+      .take(MAX_CLOSURE_DAYS);
+    for (const day of days) await ctx.db.patch(day._id, { deleted: undefined });
+
+    // Restoring earlier days can shift a later 90-day boundary even without overlap.
+    const [after] = await upcomingWithStart(ctx, orgId, today, primary, 1);
+    if (after && (after.date <= to || after.date !== before?.date)) {
+      throw new ConvexError("No se pudo restaurar porque cambiaría un cierre en curso.");
+    }
+  },
+});
 
 /** Read one neighbour past a Tuesday endpoint, but never edit that extra row. */
 async function selectionForEdit(
@@ -164,7 +250,7 @@ async function selectionForEdit(
   return { rows, nearby, match, history };
 }
 
-/** A stale selection can start partway through a completed group hidden from staff. */
+/** A stale selection can start partway through a completed group. */
 export async function includesFinishedClosure(
   ctx: QueryCtx, rows: Doc<"bookingClosures">[], today: string, primary: boolean,
 ) {
